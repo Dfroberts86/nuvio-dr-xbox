@@ -1,0 +1,208 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using NuvioXbox.Models;
+using NuvioXbox.Services;
+using QRCoder;
+using Windows.Storage.Streams;
+using Windows.UI.Core;
+using Windows.UI.Popups;
+using Windows.UI.Xaml;
+using Windows.UI.Xaml.Controls;
+using Windows.UI.Xaml.Media.Imaging;
+using Windows.UI.Xaml.Navigation;
+
+namespace NuvioXbox.Views
+{
+    public sealed class AddonListItem
+    {
+        public string Name { get; set; }
+        public string Version { get; set; }
+        public string Description { get; set; }
+        public string BaseUrl { get; set; }
+        public bool Enabled { get; set; }
+    }
+
+    public sealed partial class AddonManagerPage : Page
+    {
+        private bool _suppressToggles;
+        private bool _loading;
+
+        public AddonManagerPage()
+        {
+            InitializeComponent();
+        }
+
+        protected override async void OnNavigatedTo(NavigationEventArgs e)
+        {
+            base.OnNavigatedTo(e);
+            SettingsService.Instance.AddonsChanged += OnAddonsChanged;
+            RemoteManagerService.Instance.PhoneConnected += OnPhoneConnected;
+            await LoadAddonsAsync(false);
+            await StartPhoneManagerAsync();
+            AddonUrlBox.Focus(FocusState.Programmatic);
+        }
+
+        protected override void OnNavigatedFrom(NavigationEventArgs e)
+        {
+            base.OnNavigatedFrom(e);
+            SettingsService.Instance.AddonsChanged -= OnAddonsChanged;
+            RemoteManagerService.Instance.PhoneConnected -= OnPhoneConnected;
+            RemoteManagerService.Instance.Stop();
+        }
+
+        private async void OnAddonsChanged(object sender, EventArgs e)
+        {
+            // Fires for changes made here and from the phone; refresh the list.
+            await Dispatcher.RunAsync(CoreDispatcherPriority.Normal, async () =>
+            {
+                await LoadAddonsAsync(false);
+            });
+        }
+
+        private async void OnPhoneConnected(object sender, EventArgs e)
+        {
+            await Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
+            {
+                QrStatusText.Text = "Phone connected. Changes apply right away.";
+            });
+        }
+
+        private async Task StartPhoneManagerAsync()
+        {
+            try
+            {
+                string url = await RemoteManagerService.Instance.StartAsync();
+                if (url == null)
+                {
+                    QrStatusText.Text = "Could not start the phone manager. Check the Xbox network connection.";
+                    return;
+                }
+
+                QrUrlText.Text = url;
+                QrStatusText.Text = "Waiting for your phone...";
+
+                byte[] pngBytes = PngByteQRCodeHelper.GetQRCode(
+                    url, QRCodeGenerator.ECCLevel.M, 12);
+
+                var stream = new InMemoryRandomAccessStream();
+                using (var writer = new DataWriter(stream.GetOutputStreamAt(0)))
+                {
+                    writer.WriteBytes(pngBytes);
+                    await writer.StoreAsync();
+                    writer.DetachStream();
+                }
+                stream.Seek(0);
+                var bitmap = new BitmapImage();
+                await bitmap.SetSourceAsync(stream);
+                QrImage.Source = bitmap;
+            }
+            catch
+            {
+                QrStatusText.Text = "Could not start the phone manager. Check the Xbox network connection.";
+            }
+        }
+
+        private async Task LoadAddonsAsync(bool forceRefresh)
+        {
+            if (_loading)
+                return;
+            _loading = true;
+            _suppressToggles = true;
+            try
+            {
+                var manifests = await AddonService.Instance.GetInstalledAddonsAsync(forceRefresh);
+                var items = new List<AddonListItem>();
+
+                foreach (var cfg in SettingsService.Instance.Addons)
+                {
+                    var m = manifests.FirstOrDefault(x => string.Equals(x.BaseUrl, cfg.Url, StringComparison.OrdinalIgnoreCase));
+                    items.Add(new AddonListItem
+                    {
+                        Name = m?.Name ?? "Unavailable Addon",
+                        Version = m != null ? $"v{m.Version}" : string.Empty,
+                        Description = m?.Description ?? "Could not fetch manifest. Check URL or connection.",
+                        BaseUrl = cfg.Url,
+                        Enabled = cfg.Enabled
+                    });
+                }
+
+                AddonsList.ItemsSource = items;
+            }
+            finally
+            {
+                _suppressToggles = false;
+                _loading = false;
+            }
+        }
+
+        private async void InstallButton_Click(object sender, RoutedEventArgs e)
+        {
+            string raw = AddonUrlBox.Text?.Trim();
+            if (string.IsNullOrWhiteSpace(raw)) return;
+
+            InstallButton.IsEnabled = false;
+            try
+            {
+                string canonical = SettingsService.CanonicalizeAddonUrl(raw);
+                var manifest = await AddonService.Instance.FetchManifestAsync(canonical, forceRefresh: true);
+                if (manifest == null)
+                {
+                    var dlg = new MessageDialog("Could not fetch a valid Stremio manifest.json from that URL.", "Invalid Addon");
+                    await dlg.ShowAsync();
+                    return;
+                }
+
+                await SettingsService.Instance.AddAddonAsync(canonical);
+                AddonUrlBox.Text = string.Empty;
+                await LoadAddonsAsync(false);
+            }
+            finally
+            {
+                InstallButton.IsEnabled = true;
+            }
+        }
+
+        private async void RefreshButton_Click(object sender, RoutedEventArgs e)
+        {
+            await LoadAddonsAsync(true);
+        }
+
+        private async void AddonToggle_Toggled(object sender, RoutedEventArgs e)
+        {
+            if (_suppressToggles) return;
+            if (sender is ToggleSwitch sw && sw.Tag is string url)
+            {
+                await SettingsService.Instance.SetAddonEnabledAsync(url, sw.IsOn);
+            }
+        }
+
+        private async void MoveUp_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button btn && btn.Tag is string url)
+            {
+                await SettingsService.Instance.MoveAddonAsync(url, -1);
+                await LoadAddonsAsync(false);
+            }
+        }
+
+        private async void MoveDown_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button btn && btn.Tag is string url)
+            {
+                await SettingsService.Instance.MoveAddonAsync(url, 1);
+                await LoadAddonsAsync(false);
+            }
+        }
+
+        private async void Remove_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button btn && btn.Tag is string url)
+            {
+                await SettingsService.Instance.RemoveAddonAsync(url);
+                await LoadAddonsAsync(false);
+            }
+        }
+    }
+}

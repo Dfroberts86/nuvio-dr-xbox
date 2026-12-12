@@ -1,0 +1,735 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
+using Newtonsoft.Json.Linq;
+using NuvioXbox.Helpers;
+using NuvioXbox.Models;
+
+namespace NuvioXbox.Services
+{
+    public sealed class AddonService
+    {
+        public static readonly AddonService Instance = new AddonService();
+
+        private readonly HttpClient _http;
+        private readonly ConcurrentDictionary<string, Addon> _manifestCache = new ConcurrentDictionary<string, Addon>(StringComparer.OrdinalIgnoreCase);
+
+        private AddonService()
+        {
+            _http = new HttpClient
+            {
+                // Stream aggregation addons can take a while to answer.
+                Timeout = TimeSpan.FromSeconds(45)
+            };
+            _http.DefaultRequestHeaders.UserAgent.ParseAdd("Nuvio/1.1.1");
+            _http.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/json");
+            _http.DefaultRequestHeaders.TryAddWithoutValidation("Accept-Language", "en-US,en;q=0.7");
+            // Never serve a cached addon response: an empty stream result
+            // cached before an addon was reconfigured would stick around.
+            _http.DefaultRequestHeaders.TryAddWithoutValidation("Cache-Control", "no-cache");
+        }
+
+        public async Task<List<Addon>> GetInstalledAddonsAsync(bool forceRefresh = false)
+        {
+            var configs = SettingsService.Instance.Addons.ToList();
+            var tasks = configs.Select(async cfg =>
+            {
+                var addon = await FetchManifestAsync(cfg.Url, forceRefresh);
+                if (addon != null)
+                {
+                    addon.Enabled = cfg.Enabled;
+                }
+                return addon;
+            });
+
+            var results = await Task.WhenAll(tasks);
+            return results.Where(a => a != null).ToList();
+        }
+
+        public async Task<Addon> FetchManifestAsync(string rawBaseUrl, bool forceRefresh = false)
+        {
+            string baseUrl = SettingsService.CanonicalizeAddonUrl(rawBaseUrl);
+            if (string.IsNullOrWhiteSpace(baseUrl)) return null;
+
+            if (!forceRefresh && _manifestCache.TryGetValue(baseUrl, out var cached))
+            {
+                return cached;
+            }
+
+            string manifestUrl = BuildAddonUrl(baseUrl, "/manifest.json");
+            try
+            {
+                string json = await _http.GetStringAsync(manifestUrl);
+                var obj = JObject.Parse(json);
+                var addon = ParseManifest(obj, baseUrl);
+                _manifestCache[baseUrl] = addon;
+                return addon;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public async Task<CatalogRow> GetCatalogAsync(
+            Addon addon,
+            AddonCatalogDescriptor catalog,
+            int skip = 0,
+            Dictionary<string, string> extraArgs = null)
+        {
+            var args = extraArgs != null
+                ? new Dictionary<string, string>(extraArgs)
+                : new Dictionary<string, string>();
+
+            if (skip > 0 && !args.ContainsKey("skip"))
+            {
+                args["skip"] = skip.ToString();
+            }
+
+            string path;
+            if (args.Count == 0)
+            {
+                path = $"/catalog/{Uri.EscapeDataString(catalog.Type)}/{Uri.EscapeDataString(catalog.Id)}.json";
+            }
+            else
+            {
+                string encoded = string.Join("&", args.Select(kv =>
+                    $"{Uri.EscapeDataString(kv.Key)}={Uri.EscapeDataString(kv.Value)}"));
+                path = $"/catalog/{Uri.EscapeDataString(catalog.Type)}/{Uri.EscapeDataString(catalog.Id)}/{encoded}.json";
+            }
+
+            string url = BuildAddonUrl(addon.BaseUrl, path);
+            string json = await _http.GetStringAsync(url);
+            var root = JObject.Parse(json);
+            var metas = root["metas"] as JArray ?? new JArray();
+
+            var items = new List<MetaPreview>();
+            var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var token in metas)
+            {
+                if (!(token is JObject m)) continue;
+                string id = m.Value<string>("id");
+                if (string.IsNullOrWhiteSpace(id) || !seenIds.Add(id)) continue;
+
+                items.Add(new MetaPreview
+                {
+                    Id = id,
+                    Type = ReadScalarAsString(m["type"]) ?? catalog.Type,
+                    Name = ReadScalarAsString(m["name"]) ?? id,
+                    Poster = ImageUrlHelper.SanitizeHttpUrl(ReadScalarAsString(m["poster"])),
+                    PosterShape = ReadScalarAsString(m["posterShape"]) ?? "poster",
+                    Background = ImageUrlHelper.SanitizeHttpUrl(ReadScalarAsString(m["background"]) ?? ReadScalarAsString(m["landscapePoster"])),
+                    Logo = ImageUrlHelper.SanitizeHttpUrl(ReadScalarAsString(m["logo"])),
+                    Description = ReadScalarAsString(m["description"]),
+                    ReleaseInfo = ReadScalarAsString(m["releaseInfo"]),
+                    ImdbRating = ReadScalarAsString(m["imdbRating"]),
+                    Genres = ParseStringList(m["genres"]),
+                    Runtime = ReadScalarAsString(m["runtime"]),
+                    AddonBaseUrl = addon.BaseUrl
+                });
+            }
+
+            return new CatalogRow
+            {
+                AddonId = addon.Id,
+                AddonName = addon.Name,
+                AddonBaseUrl = addon.BaseUrl,
+                CatalogId = catalog.Id,
+                CatalogName = catalog.Name,
+                Type = catalog.Type,
+                Items = items
+            };
+        }
+
+        public async Task<Meta> GetMetaAsync(string type, string id, string preferredAddonBaseUrl = null)
+        {
+            var addons = await GetInstalledAddonsAsync();
+            var candidates = addons
+                .Where(a => a.Enabled && a.SupportsResource("meta", type, id))
+                .OrderByDescending(a => string.Equals(a.BaseUrl, preferredAddonBaseUrl, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            if (candidates.Count == 0 && !string.IsNullOrWhiteSpace(preferredAddonBaseUrl))
+            {
+                var pref = await FetchManifestAsync(preferredAddonBaseUrl);
+                if (pref != null) candidates.Add(pref);
+            }
+
+            foreach (var addon in candidates)
+            {
+                try
+                {
+                    string path = $"/meta/{Uri.EscapeDataString(type)}/{Uri.EscapeDataString(id)}.json";
+                    string url = BuildAddonUrl(addon.BaseUrl, path);
+                    string json = await _http.GetStringAsync(url);
+                    var root = JObject.Parse(json);
+                    if (root["meta"] is JObject m)
+                    {
+                        return ParseMeta(m, type, addon.BaseUrl);
+                    }
+                }
+                catch
+                {
+                    // Try next supporting meta addon
+                }
+            }
+
+            return null;
+        }
+
+        public Task<List<AddonStreamsGroup>> GetStreamsAsync(string type, string videoId)
+        {
+            return GetStreamsProgressiveAsync(type, videoId, null, forceRefreshManifests: false, CancellationToken.None);
+        }
+
+        public async Task<List<AddonStreamsGroup>> GetStreamsProgressiveAsync(
+            string type,
+            string videoId,
+            Action<AddonStreamsGroup> onAddonCompleted,
+            bool forceRefreshManifests = false,
+            CancellationToken cancellationToken = default)
+        {
+            var enabledConfigs = SettingsService.Instance.Addons
+                .Where(c => c.Enabled)
+                .ToList();
+
+            var tasks = enabledConfigs.Select(async cfg =>
+            {
+                AddonStreamsGroup group;
+                try
+                {
+                    var addon = await FetchManifestAsync(cfg.Url, forceRefresh: forceRefreshManifests);
+                    if (addon == null)
+                    {
+                        group = new AddonStreamsGroup
+                        {
+                            AddonName = UrlShapeOf(SettingsService.CanonicalizeAddonUrl(cfg.Url)),
+                            ErrorMessage = "Failed to fetch manifest.json (check addon URL or network)."
+                        };
+                        onAddonCompleted?.Invoke(group);
+                        return group;
+                    }
+                    addon.Enabled = true;
+
+                    group = new AddonStreamsGroup
+                    {
+                        AddonName = addon.Name,
+                        AddonLogo = addon.Logo
+                    };
+
+                    if (addon.Resources.Count > 0 && !addon.DeclaresResource("stream"))
+                    {
+                        string declared = string.Join(", ", addon.Resources
+                            .Select(r => r.Name)
+                            .Where(n => !string.IsNullOrWhiteSpace(n))
+                            .Distinct(StringComparer.OrdinalIgnoreCase));
+                        group.ErrorMessage =
+                            $"Skipped: manifest declares no stream resource (declared: {declared}) for type '{type}' / id '{videoId}'.";
+                        onAddonCompleted?.Invoke(group);
+                        return group;
+                    }
+
+                    string path = $"/stream/{Uri.EscapeDataString(type)}/{Uri.EscapeDataString(videoId)}.json";
+                    string url = BuildAddonUrl(addon.BaseUrl, path);
+                    int statusCode;
+                    string json;
+                    using (var addonCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+                    {
+                        addonCts.CancelAfter(TimeSpan.FromSeconds(18));
+                        using (var response = await _http.GetAsync(url, addonCts.Token))
+                        {
+                            statusCode = (int)response.StatusCode;
+                            json = await response.Content.ReadAsStringAsync();
+                        }
+                    }
+
+                    var root = JObject.Parse(json);
+                    var arr = root["streams"] as JArray ?? new JArray();
+
+                    foreach (var token in arr)
+                    {
+                        if (!(token is JObject s)) continue;
+                        group.Streams.Add(ParseStream(s, addon));
+                    }
+
+                    // Parity with NuvioTV: if /stream returned 0 results and the addon
+                    // supports meta for this type/id, try inline streams from /meta.
+                    if (group.Streams.Count == 0 && addon.SupportsResource("meta", type, videoId))
+                    {
+                        var inlineStreams = await FetchInlineStreamsFromMetaAsync(addon, type, videoId, cancellationToken);
+                        if (inlineStreams.Count > 0)
+                        {
+                            group.Streams.AddRange(inlineStreams);
+                        }
+                    }
+
+                    if (group.Streams.Count == 0)
+                    {
+                        string snippet = (json ?? string.Empty)
+                            .Replace("\r", " ").Replace("\n", " ").Trim();
+                        if (snippet.Length > 180) snippet = snippet.Substring(0, 180) + "...";
+                        group.ErrorMessage =
+                            $"Returned 0 streams (HTTP {statusCode}): {snippet} " +
+                            $"[manifest stream types: {StreamTypesOf(addon)}; " +
+                            $"url shape: {UrlShapeOf(addon.BaseUrl)}]";
+                    }
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    group = new AddonStreamsGroup
+                    {
+                        AddonName = UrlShapeOf(SettingsService.CanonicalizeAddonUrl(cfg.Url)),
+                        ErrorMessage = "Timed out after 18s."
+                    };
+                }
+                catch (Exception ex)
+                {
+                    group = new AddonStreamsGroup
+                    {
+                        AddonName = UrlShapeOf(SettingsService.CanonicalizeAddonUrl(cfg.Url)),
+                        ErrorMessage = "Request failed: " + ex.Message
+                    };
+                }
+
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    onAddonCompleted?.Invoke(group);
+                }
+                return group;
+            });
+
+            var results = await Task.WhenAll(tasks);
+            return results.ToList();
+        }
+
+        private async Task<List<StreamItem>> FetchInlineStreamsFromMetaAsync(
+            Addon addon,
+            string type,
+            string videoId,
+            CancellationToken cancellationToken)
+        {
+            var list = new List<StreamItem>();
+            try
+            {
+                string metaId = ExtractMetaId(videoId);
+                string path = $"/meta/{Uri.EscapeDataString(type)}/{Uri.EscapeDataString(metaId)}.json";
+                string url = BuildAddonUrl(addon.BaseUrl, path);
+                using (var metaCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+                {
+                    metaCts.CancelAfter(TimeSpan.FromSeconds(4));
+                    using (var response = await _http.GetAsync(url, metaCts.Token))
+                    {
+                        if (!response.IsSuccessStatusCode) return list;
+                        string json = await response.Content.ReadAsStringAsync();
+                        var root = JObject.Parse(json);
+                        var metaObj = root["meta"] as JObject;
+                        if (metaObj == null) return list;
+
+                        if (metaObj["videos"] is JArray videos)
+                        {
+                            var match = videos.OfType<JObject>()
+                                .FirstOrDefault(v => string.Equals(v.Value<string>("id"), videoId, StringComparison.OrdinalIgnoreCase));
+                            if (match?["streams"] is JArray vidStreams)
+                            {
+                                foreach (var token in vidStreams.OfType<JObject>())
+                                {
+                                    list.Add(ParseStream(token, addon));
+                                }
+                            }
+                        }
+
+                        if (list.Count == 0 && metaObj["streams"] is JArray topStreams)
+                        {
+                            foreach (var token in topStreams.OfType<JObject>())
+                            {
+                                list.Add(ParseStream(token, addon));
+                            }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Best-effort fallback matching NuvioTV.
+            }
+            return list;
+        }
+
+        private static string ExtractMetaId(string videoId)
+        {
+            if (string.IsNullOrWhiteSpace(videoId)) return videoId;
+            var parts = videoId.Split(':');
+            if (parts.Length <= 1) return videoId;
+
+            int trailingNumeric = 0;
+            for (int i = parts.Length - 1; i >= 0; i--)
+            {
+                if (int.TryParse(parts[i], out _)) trailingNumeric++;
+                else break;
+            }
+
+            bool isImdbOrNumeric = parts[0].StartsWith("tt", StringComparison.OrdinalIgnoreCase)
+                || int.TryParse(parts[0], out _);
+            int minSegments = isImdbOrNumeric ? 1 : 2;
+            int toDrop = Math.Min(trailingNumeric, Math.Max(0, parts.Length - minSegments));
+            return toDrop > 0 ? string.Join(":", parts.Take(parts.Length - toDrop)) : videoId;
+        }
+
+        private static string StreamTypesOf(Addon addon)
+        {
+            var streamResources = addon.Resources
+                .Where(r => string.Equals(r.Name, "stream", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (streamResources.Count == 0) return "none declared";
+
+            var types = streamResources
+                .SelectMany(r => r.Types.Count > 0 ? r.Types : addon.Types)
+                .Where(t => !string.IsNullOrWhiteSpace(t))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            return types.Count > 0 ? string.Join(",", types) : "any";
+        }
+
+        // Host + first path segment + query keys only; never the token.
+        private static string UrlShapeOf(string baseUrl)
+        {
+            try
+            {
+                var uri = new Uri(baseUrl);
+                string[] segments = uri.AbsolutePath.Split(
+                    new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
+                string shape = uri.Host + "/"
+                    + (segments.Length > 0 ? segments[0] + "/<...>" : string.Empty);
+                if (!string.IsNullOrEmpty(uri.Query))
+                {
+                    string keys = string.Join(",", uri.Query.TrimStart('?')
+                        .Split('&')
+                        .Select(pair => pair.Split('=')[0])
+                        .Where(k => k.Length > 0));
+                    shape += "?" + keys;
+                }
+                return shape;
+            }
+            catch
+            {
+                return "unparseable";
+            }
+        }
+
+        public async Task<List<SubtitleTrack>> GetSubtitlesAsync(string type, string videoId)
+        {
+            var addons = await GetInstalledAddonsAsync();
+            var subAddons = addons
+                .Where(a => a.Enabled && a.SupportsResource("subtitles", type, videoId))
+                .ToList();
+
+            var tasks = subAddons.Select(async addon =>
+            {
+                var list = new List<SubtitleTrack>();
+                try
+                {
+                    string path = $"/subtitles/{Uri.EscapeDataString(type)}/{Uri.EscapeDataString(videoId)}.json";
+                    string url = BuildAddonUrl(addon.BaseUrl, path);
+                    string json = await _http.GetStringAsync(url);
+                    var root = JObject.Parse(json);
+                    var arr = root["subtitles"] as JArray ?? new JArray();
+                    foreach (var token in arr)
+                    {
+                        if (!(token is JObject sub)) continue;
+                        string subUrl = sub.Value<string>("url");
+                        if (string.IsNullOrWhiteSpace(subUrl)) continue;
+                        list.Add(new SubtitleTrack
+                        {
+                            Id = sub.Value<string>("id"),
+                            Url = subUrl,
+                            Lang = sub.Value<string>("lang") ?? sub.Value<string>("language") ?? "und",
+                            AddonName = addon.Name
+                        });
+                    }
+                }
+                catch
+                {
+                    // Ignore failing subtitle addon
+                }
+                return list;
+            });
+
+            var all = await Task.WhenAll(tasks);
+            return all.SelectMany(x => x).ToList();
+        }
+
+        private static string BuildAddonUrl(string baseUrl, string pathSuffix)
+        {
+            int qIdx = baseUrl.IndexOf('?');
+            string basePath = qIdx >= 0 ? baseUrl.Substring(0, qIdx).TrimEnd('/') : baseUrl.TrimEnd('/');
+            string query = qIdx >= 0 ? baseUrl.Substring(qIdx) : string.Empty;
+            return basePath + pathSuffix + query;
+        }
+
+        private static Addon ParseManifest(JObject obj, string baseUrl)
+        {
+            var addon = new Addon
+            {
+                Id = obj.Value<string>("id") ?? baseUrl,
+                Name = obj.Value<string>("name") ?? "Addon",
+                Version = obj.Value<string>("version") ?? "1.0.0",
+                Description = obj.Value<string>("description"),
+                Logo = ImageUrlHelper.SanitizeHttpUrl(ReadScalarAsString(obj["logo"])),
+                Background = ImageUrlHelper.SanitizeHttpUrl(ReadScalarAsString(obj["background"])),
+                BaseUrl = baseUrl,
+                Types = ParseStringList(obj["types"]),
+                IdPrefixes = ParseStringList(obj["idPrefixes"])
+            };
+
+            if (obj["behaviorHints"] is JObject hints)
+            {
+                addon.BehaviorHints = new AddonBehaviorHints
+                {
+                    Configurable = hints.Value<bool?>("configurable"),
+                    ConfigurationRequired = hints.Value<bool?>("configurationRequired")
+                };
+            }
+
+            if (obj["resources"] is JArray resArr)
+            {
+                foreach (var item in resArr)
+                {
+                    if (item.Type == JTokenType.String)
+                    {
+                        addon.Resources.Add(new AddonResource { Name = item.Value<string>() });
+                    }
+                    else if (item is JObject rObj)
+                    {
+                        addon.Resources.Add(new AddonResource
+                        {
+                            Name = rObj.Value<string>("name") ?? string.Empty,
+                            Types = ParseStringList(rObj["types"]),
+                            IdPrefixes = ParseStringList(rObj["idPrefixes"])
+                        });
+                    }
+                }
+            }
+
+            if (obj["catalogs"] is JArray catArr)
+            {
+                foreach (var item in catArr)
+                {
+                    if (!(item is JObject cObj)) continue;
+                    var cat = new AddonCatalogDescriptor
+                    {
+                        Type = cObj.Value<string>("type") ?? "movie",
+                        Id = cObj.Value<string>("id") ?? string.Empty,
+                        Name = cObj.Value<string>("name") ?? string.Empty,
+                        PageSize = cObj.Value<int?>("pageSize"),
+                        ShowInHome = cObj.Value<bool?>("showInHome") ?? true
+                    };
+
+                    if (cObj["extra"] is JArray exArr)
+                    {
+                        foreach (var ex in exArr)
+                        {
+                            if (ex is JObject exObj)
+                            {
+                                cat.Extra.Add(new AddonCatalogExtra
+                                {
+                                    Name = exObj.Value<string>("name") ?? string.Empty,
+                                    IsRequired = exObj.Value<bool?>("isRequired") ?? false,
+                                    Options = ParseStringList(exObj["options"]),
+                                    DefaultValue = exObj.Value<string>("default")
+                                });
+                            }
+                            else if (ex.Type == JTokenType.String)
+                            {
+                                cat.Extra.Add(new AddonCatalogExtra { Name = ex.Value<string>() });
+                            }
+                        }
+                    }
+
+                    if (cObj["extraSupported"] is JArray supArr)
+                    {
+                        foreach (var s in supArr)
+                        {
+                            var name = s.Value<string>();
+                            if (!string.IsNullOrWhiteSpace(name) && !cat.Extra.Any(e => e.Name == name))
+                            {
+                                cat.Extra.Add(new AddonCatalogExtra { Name = name });
+                            }
+                        }
+                    }
+
+                    addon.Catalogs.Add(cat);
+                }
+            }
+
+            return addon;
+        }
+
+        private static Meta ParseMeta(JObject m, string fallbackType, string addonBaseUrl)
+        {
+            var meta = new Meta
+            {
+                Id = m.Value<string>("id") ?? string.Empty,
+                Type = m.Value<string>("type") ?? fallbackType,
+                Name = m.Value<string>("name") ?? string.Empty,
+                Poster = ImageUrlHelper.SanitizeHttpUrl(ReadScalarAsString(m["poster"])),
+                Background = ImageUrlHelper.SanitizeHttpUrl(ReadScalarAsString(m["background"]) ?? ReadScalarAsString(m["landscapePoster"])),
+                Logo = ImageUrlHelper.SanitizeHttpUrl(ReadScalarAsString(m["logo"])),
+                Description = m.Value<string>("description"),
+                ReleaseInfo = m.Value<string>("releaseInfo"),
+                Status = m.Value<string>("status"),
+                ImdbRating = ReadScalarAsString(m["imdbRating"]),
+                ImdbId = m.Value<string>("imdb_id"),
+                Genres = ParseStringList(m["genres"]),
+                Runtime = ReadScalarAsString(m["runtime"]),
+                Directors = ParseStringList(m["director"]),
+                Writers = ParseStringList(m["writer"] ?? m["writers"]),
+                Country = m.Value<string>("country"),
+                Language = m.Value<string>("language"),
+                AddonBaseUrl = addonBaseUrl
+            };
+
+            if (m["app_extras"]?["cast"] is JArray appCast && appCast.Count > 0)
+            {
+                foreach (var c in appCast.OfType<JObject>())
+                {
+                    meta.Cast.Add(new MetaCastMember
+                    {
+                        Name = c.Value<string>("name") ?? string.Empty,
+                        Character = c.Value<string>("character"),
+                        Photo = c.Value<string>("photo")
+                    });
+                }
+            }
+            else
+            {
+                foreach (var name in ParseStringList(m["cast"]))
+                {
+                    meta.Cast.Add(new MetaCastMember { Name = name });
+                }
+            }
+
+            if (m["videos"] is JArray vids)
+            {
+                foreach (var v in vids.OfType<JObject>())
+                {
+                    meta.Videos.Add(new VideoEpisode
+                    {
+                        Id = v.Value<string>("id") ?? string.Empty,
+                        Title = v.Value<string>("name") ?? v.Value<string>("title") ?? string.Empty,
+                        Released = v.Value<string>("released"),
+                        Thumbnail = ImageUrlHelper.SanitizeHttpUrl(ReadScalarAsString(v["thumbnail"])),
+                        Season = v.Value<int?>("season"),
+                        Episode = v.Value<int?>("episode") ?? v.Value<int?>("number"),
+                        Overview = v.Value<string>("overview") ?? v.Value<string>("description"),
+                        Runtime = ReadScalarAsString(v["runtime"]),
+                        Available = v.Value<bool?>("available")
+                    });
+                }
+            }
+
+            return meta;
+        }
+
+        private static StreamItem ParseStream(JObject s, Addon addon)
+        {
+            var stream = new StreamItem
+            {
+                Name = s.Value<string>("name"),
+                Title = s.Value<string>("title"),
+                Description = s.Value<string>("description"),
+                Url = s.Value<string>("url"),
+                YtId = s.Value<string>("ytId"),
+                InfoHash = s.Value<string>("infoHash"),
+                FileIdx = s.Value<int?>("fileIdx"),
+                ExternalUrl = s.Value<string>("externalUrl"),
+                Sources = ParseStringList(s["sources"]),
+                AddonName = addon.Name,
+                AddonLogo = addon.Logo
+            };
+
+            if (s["behaviorHints"] is JObject bh)
+            {
+                stream.BehaviorHints = new StreamBehaviorHints
+                {
+                    NotWebReady = bh.Value<bool?>("notWebReady"),
+                    BingeGroup = bh.Value<string>("bingeGroup"),
+                    Filename = bh.Value<string>("filename"),
+                    VideoSize = bh.Value<long?>("videoSize"),
+                    VideoHash = bh.Value<string>("videoHash")
+                };
+
+                if (bh["proxyHeaders"]?["request"] is JObject reqHeaders)
+                {
+                    stream.BehaviorHints.ProxyHeaders = new ProxyHeaders();
+                    foreach (var prop in reqHeaders.Properties())
+                    {
+                        stream.BehaviorHints.ProxyHeaders.Request[prop.Name] = prop.Value?.ToString();
+                    }
+                }
+            }
+
+            if (s["clientResolve"] is JObject cr)
+            {
+                stream.ClientResolve = new StreamClientResolve
+                {
+                    Type = cr.Value<string>("type"),
+                    InfoHash = cr.Value<string>("infoHash"),
+                    FileIdx = cr.Value<int?>("fileIdx"),
+                    MagnetUri = cr.Value<string>("magnetUri"),
+                    Service = cr.Value<string>("service"),
+                    IsCached = cr.Value<bool?>("isCached")
+                };
+            }
+
+            if (s["subtitles"] is JArray subs)
+            {
+                foreach (var sub in subs.OfType<JObject>())
+                {
+                    string subUrl = sub.Value<string>("url");
+                    if (string.IsNullOrWhiteSpace(subUrl)) continue;
+                    stream.InlineSubtitles.Add(new SubtitleTrack
+                    {
+                        Id = sub.Value<string>("id"),
+                        Url = subUrl,
+                        Lang = sub.Value<string>("lang") ?? "und",
+                        AddonName = addon.Name
+                    });
+                }
+            }
+
+            return stream;
+        }
+
+        private static List<string> ParseStringList(JToken token)
+        {
+            var list = new List<string>();
+            if (token == null || token.Type == JTokenType.Null) return list;
+            if (token.Type == JTokenType.String)
+            {
+                var str = token.Value<string>();
+                if (!string.IsNullOrWhiteSpace(str)) list.Add(str);
+                return list;
+            }
+            if (token is JArray arr)
+            {
+                foreach (var item in arr)
+                {
+                    var val = item?.ToString();
+                    if (!string.IsNullOrWhiteSpace(val)) list.Add(val);
+                }
+            }
+            return list;
+        }
+
+        private static string ReadScalarAsString(JToken token)
+        {
+            if (token == null || token.Type == JTokenType.Null) return null;
+            return token.ToString();
+        }
+    }
+}

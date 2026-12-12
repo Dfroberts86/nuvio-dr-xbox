@@ -1,0 +1,75 @@
+<Application
+    x:Class="NuvioXbox.App"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:helpers="using:NuvioXbox.Helpers"
+    RequestedTheme="Dark">
+
+    <Application.Resources>
+        <ResourceDictionary>
+            <helpers:BoolToVisibilityConverter x:Key="BoolToVis" />
+            <helpers:BoolToVisibilityConverter x:Key="InverseBoolToVis" Invert="True" />
+            <helpers:StringNotEmptyToVisibilityConverter x:Key="StringNotEmptyToVis" />
+            <helpers:SafeImageSourceConverter x:Key="SafeImageSource" />
+
+            <!-- Nuvio Dynamic Theme Brushes (mutated live by ThemeService) -->
+            <SolidColorBrush x:Key="NuvioBackgroundBrush" Color="#FF000000" />
+            <SolidColorBrush x:Key="NuvioElevatedBrush" Color="#FF1A1A1A" />
+            <SolidColorBrush x:Key="NuvioCardBrush" Color="#FF241A1A" />
+            <SolidColorBrush x:Key="NuvioSurfaceBrush" Color="#FF1E1E1E" />
+            <SolidColorBrush x:Key="NuvioAccentBrush" Color="#FFE53935" />
+            <SolidColorBrush x:Key="NuvioAccentDarkBrush" Color="#FFC62828" />
+            <SolidColorBrush x:Key="NuvioOnAccentBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="NuvioFocusRingBrush" Color="#FFFF5252" />
+            <SolidColorBrush x:Key="NuvioFocusBackgroundBrush" Color="#FF3D1A1A" />
+            <SolidColorBrush x:Key="NuvioTextPrimaryBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="NuvioTextSecondaryBrush" Color="#FFB3B3B3" />
+            <SolidColorBrush x:Key="NuvioTextMutedBrush" Color="#FF808080" />
+            <SolidColorBrush x:Key="NuvioBorderBrush" Color="#33FFFFFF" />
+
+            <Style x:Key="NuvioPrimaryButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="{StaticResource NuvioAccentBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource NuvioOnAccentBrush}" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="2" />
+                <Setter Property="CornerRadius" Value="10" />
+                <Setter Property="Padding" Value="22,12" />
+                <Setter Property="FontSize" Value="16" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+            </Style>
+
+            <Style x:Key="NuvioSecondaryButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="#26FFFFFF" />
+                <Setter Property="Foreground" Value="#FFFFFFFF" />
+                <Setter Property="BorderBrush" Value="#33FFFFFF" />
+                <Setter Property="BorderThickness" Value="1.5" />
+                <Setter Property="CornerRadius" Value="10" />
+                <Setter Property="Padding" Value="20,12" />
+                <Setter Property="FontSize" Value="16" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+            </Style>
+
+            <Style x:Key="NuvioSidebarItemStyle" TargetType="Button">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="#FFB3B3B3" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="CornerRadius" Value="10" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Left" />
+                <Setter Property="Padding" Value="14,12" />
+                <Setter Property="Height" Value="50" />
+            </Style>
+
+            <Style x:Key="NuvioCardButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="{StaticResource NuvioCardBrush}" />
+                <Setter Property="Foreground" Value="#FFFFFFFF" />
+                <Setter Property="BorderBrush" Value="#22FFFFFF" />
+                <Setter Property="BorderThickness" Value="2" />
+                <Setter Property="CornerRadius" Value="12" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            </Style>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

@@ -1,0 +1,58 @@
+<Page
+    x:Class="NuvioXbox.Views.AccountPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="{StaticResource NuvioBackgroundBrush}">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Padding="36,28,44,48" Spacing="26" MaxWidth="920" HorizontalAlignment="Left">
+            <TextBlock Text="Nuvio Account" Foreground="White" FontSize="32" FontWeight="Bold" />
+
+            <!-- Signed in -->
+            <Border x:Name="SignedInPanel" Background="{StaticResource NuvioSurfaceBrush}" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="14" Padding="22" Visibility="Collapsed">
+                <StackPanel Spacing="14">
+                    <TextBlock x:Name="SignedInText" Foreground="White" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <TextBlock x:Name="ActiveProfileText" Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="14" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Button x:Name="SwitchProfileButton" Content="Switch Profile" Style="{StaticResource NuvioPrimaryButtonStyle}" Click="SwitchProfile_Click" />
+                        <Button Content="Sign Out" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="SignOut_Click" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- QR sign-in -->
+            <Border x:Name="SignInPanel" Background="{StaticResource NuvioSurfaceBrush}" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="14" Padding="22">
+                <StackPanel Spacing="14">
+                    <TextBlock Text="Sign in with your phone" Foreground="White" FontSize="20" FontWeight="SemiBold" />
+                    <TextBlock Text="Scan the QR code, or go to the link below and enter the code. Your profiles and each profile's addons will sync to this Xbox."
+                               Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="14" TextWrapping="Wrap" />
+                    <Grid ColumnSpacing="28">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Border Background="White" CornerRadius="10" Padding="12" Grid.Column="0">
+                            <Image x:Name="QrImage" Width="248" Height="248" />
+                        </Border>
+                        <StackPanel Grid.Column="1" Spacing="10" VerticalAlignment="Center">
+                            <TextBlock x:Name="LinkText" Foreground="{StaticResource NuvioAccentBrush}" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <TextBlock x:Name="CodeText" Foreground="White" FontSize="44" FontWeight="Bold" />
+                            <TextBlock x:Name="StatusText" Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="14" TextWrapping="Wrap" Text="Starting sign-in..." />
+                            <Button x:Name="RetryButton" Content="Get a New Code" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="Retry_Click" Visibility="Collapsed" HorizontalAlignment="Left" />
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Email fallback -->
+            <Border x:Name="EmailPanel" Background="{StaticResource NuvioSurfaceBrush}" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="14" Padding="22">
+                <StackPanel Spacing="14">
+                    <TextBlock Text="Or sign in with email" Foreground="White" FontSize="20" FontWeight="SemiBold" />
+                    <TextBox x:Name="EmailBox" Header="Email" InputScope="EmailSmtpAddress" />
+                    <PasswordBox x:Name="PasswordBox" Header="Password" />
+                    <Button x:Name="EmailSignInButton" Content="Sign In" Style="{StaticResource NuvioPrimaryButtonStyle}" Click="EmailSignIn_Click" HorizontalAlignment="Left" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

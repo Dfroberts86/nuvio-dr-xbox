@@ -1,0 +1,207 @@
+using System;
+using System.Threading.Tasks;
+using NuvioXbox.Models;
+using NuvioXbox.Services;
+using Windows.UI;
+using Windows.UI.Xaml;
+using Windows.UI.Xaml.Controls;
+using Windows.UI.Xaml.Media;
+using Windows.UI.Xaml.Navigation;
+using Windows.UI.Xaml.Shapes;
+
+namespace NuvioXbox.Views
+{
+    public sealed partial class ProfilePickerPage : Page
+    {
+        private bool _busy;
+
+        public ProfilePickerPage()
+        {
+            InitializeComponent();
+        }
+
+        protected override async void OnNavigatedTo(NavigationEventArgs e)
+        {
+            base.OnNavigatedTo(e);
+            RenderProfiles();
+            try
+            {
+                await NuvioAccountService.Instance.PullProfilesAsync();
+                RenderProfiles();
+            }
+            catch
+            {
+                // Cached profiles are already on screen.
+            }
+        }
+
+        private void RenderProfiles()
+        {
+            ProfilesPanel.Children.Clear();
+            var account = NuvioAccountService.Instance;
+            int count = account.Profiles.Count;
+            double avatarSize = count >= 7 ? 76 : (count >= 5 ? 88 : 110);
+            double initialFontSize = count >= 7 ? 34 : (count >= 5 ? 40 : 48);
+            double nameFontSize = count >= 7 ? 15 : (count >= 5 ? 17 : 20);
+            ProfilesPanel.Spacing = count >= 7 ? 12 : (count >= 5 ? 16 : 24);
+
+            Button first = null;
+
+            foreach (var profile in account.Profiles)
+            {
+                var button = BuildProfileButton(profile, avatarSize, initialFontSize, nameFontSize);
+                ProfilesPanel.Children.Add(button);
+                if (first == null) first = button;
+                if (profile.ProfileIndex == account.ActiveProfileIndex)
+                    first = button;
+            }
+
+            StatusText.Text = account.Profiles.Count == 0
+                ? "No profiles found on this account."
+                : "Each profile has its own addons.";
+            first?.Focus(FocusState.Programmatic);
+        }
+
+        private Button BuildProfileButton(NuvioProfile profile, double avatarSize, double initialFontSize, double nameFontSize)
+        {
+            var avatarGrid = new Grid { Width = avatarSize, Height = avatarSize };
+            avatarGrid.Children.Add(new Ellipse
+            {
+                Width = avatarSize,
+                Height = avatarSize,
+                Fill = new SolidColorBrush(ParseColor(profile.AvatarColorHex))
+            });
+            avatarGrid.Children.Add(new TextBlock
+            {
+                Text = profile.Initial,
+                Foreground = new SolidColorBrush(Colors.White),
+                FontSize = initialFontSize,
+                FontWeight = Windows.UI.Text.FontWeights.Bold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+
+            var content = new StackPanel { Spacing = 8, Width = avatarSize + 20 };
+            content.Children.Add(avatarGrid);
+            content.Children.Add(new TextBlock
+            {
+                Text = profile.DisplayName,
+                Foreground = new SolidColorBrush(Colors.White),
+                FontSize = nameFontSize,
+                FontWeight = Windows.UI.Text.FontWeights.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxLines = 1
+            });
+            if (profile.PinEnabled)
+            {
+                content.Children.Add(new TextBlock
+                {
+                    Text = "PIN locked",
+                    Foreground = new SolidColorBrush(Color.FromArgb(255, 0xB3, 0xB3, 0xB3)),
+                    FontSize = 12,
+                    HorizontalAlignment = HorizontalAlignment.Center
+                });
+            }
+
+            var button = new Button
+            {
+                Content = content,
+                Background = new SolidColorBrush(Colors.Transparent),
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(8),
+                Tag = profile
+            };
+            button.Click += ProfileButton_Click;
+            return button;
+        }
+
+        private async void ProfileButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_busy) return;
+            if (!(sender is Button button) || !(button.Tag is NuvioProfile profile)) return;
+
+            _busy = true;
+            try
+            {
+                if (profile.PinEnabled && !await UnlockAsync(profile)) return;
+
+                StatusText.Text = $"Loading {profile.DisplayName}'s addons...";
+                await NuvioAccountService.Instance.SetActiveProfileAsync(profile.ProfileIndex);
+                NuvioAccountService.Instance.ProfilePickedThisRun = true;
+                MainShellPage.Current.NavigateSection("Home");
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = ex.Message;
+            }
+            finally
+            {
+                _busy = false;
+            }
+        }
+
+        private async Task<bool> UnlockAsync(NuvioProfile profile)
+        {
+            var pinBox = new PasswordBox
+            {
+                Header = "PIN",
+                MaxLength = 8
+            };
+            var dialog = new ContentDialog
+            {
+                Title = $"PIN for {profile.DisplayName}",
+                Content = pinBox,
+                PrimaryButtonText = "Unlock",
+                CloseButtonText = "Cancel"
+            };
+
+            var result = await dialog.ShowAsync();
+            if (result != ContentDialogResult.Primary) return false;
+
+            try
+            {
+                var verify = await NuvioAccountService.Instance
+                    .VerifyProfilePinAsync(profile.ProfileIndex, pinBox.Password);
+                if (verify.Unlocked) return true;
+                StatusText.Text = !string.IsNullOrEmpty(verify.Message)
+                    ? verify.Message
+                    : verify.RetryAfterSeconds > 0
+                        ? $"Too many tries. Wait {verify.RetryAfterSeconds}s."
+                        : "Wrong PIN.";
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = "Could not check the PIN: " + ex.Message;
+            }
+            return false;
+        }
+
+        private static Color ParseColor(string hex)
+        {
+            if (!string.IsNullOrWhiteSpace(hex))
+            {
+                string value = hex.Trim().TrimStart('#');
+                try
+                {
+                    if (value.Length == 6)
+                    {
+                        return Color.FromArgb(255,
+                            Convert.ToByte(value.Substring(0, 2), 16),
+                            Convert.ToByte(value.Substring(2, 2), 16),
+                            Convert.ToByte(value.Substring(4, 2), 16));
+                    }
+                    if (value.Length == 3)
+                    {
+                        return Color.FromArgb(255,
+                            Convert.ToByte(new string(value[0], 2), 16),
+                            Convert.ToByte(new string(value[1], 2), 16),
+                            Convert.ToByte(new string(value[2], 2), 16));
+                    }
+                }
+                catch { }
+            }
+            return Color.FromArgb(255, 0x2F, 0x6F, 0xED);
+        }
+    }
+}

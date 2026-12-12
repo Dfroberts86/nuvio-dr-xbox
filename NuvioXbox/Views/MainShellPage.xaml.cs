@@ -1,0 +1,267 @@
+using System;
+using NuvioXbox.Helpers;
+using NuvioXbox.Models;
+using NuvioXbox.Services;
+using Windows.UI;
+using Windows.UI.Core;
+using Windows.UI.Xaml;
+using Windows.UI.Xaml.Controls;
+using Windows.UI.Xaml.Media;
+using Windows.UI.Xaml.Navigation;
+
+namespace NuvioXbox.Views
+{
+    public sealed class DetailNavigationArgs
+    {
+        public string Id { get; set; }
+        public string Type { get; set; }
+        public string AddonBaseUrl { get; set; }
+        public MetaPreview Preview { get; set; }
+    }
+
+    public sealed class StreamNavigationArgs
+    {
+        public Meta Meta { get; set; }
+        public VideoEpisode Episode { get; set; }
+        public string VideoId { get; set; }
+        public string ContentType { get; set; }
+        public string Title { get; set; }
+        public string EpisodeTitle { get; set; }
+        public int? Season { get; set; }
+        public int? EpisodeNumber { get; set; }
+    }
+
+    public sealed class PlayerNavigationArgs
+    {
+        public string StreamUrl { get; set; }
+        public StreamItem Stream { get; set; }
+        public Meta Meta { get; set; }
+        public VideoEpisode Episode { get; set; }
+        public string VideoId { get; set; }
+        public string ContentType { get; set; }
+        public string Title { get; set; }
+        public string EpisodeTitle { get; set; }
+        public int? Season { get; set; }
+        public int? EpisodeNumber { get; set; }
+        public long StartPositionMs { get; set; }
+    }
+
+    public sealed partial class MainShellPage : Page
+    {
+        public static MainShellPage Current { get; private set; }
+
+        private string _activeSection = "Home";
+
+        public MainShellPage()
+        {
+            InitializeComponent();
+            Current = this;
+            SystemNavigationManager.GetForCurrentView().BackRequested += OnBackRequested;
+            Loaded += MainShellPage_Loaded;
+        }
+
+        private async void MainShellPage_Loaded(object sender, RoutedEventArgs e)
+        {
+            if (ContentFrame.Content == null)
+            {
+                var account = NuvioAccountService.Instance;
+                if (account.IsSignedIn
+                    && account.Profiles.Count > 1
+                    && !account.ProfilePickedThisRun
+                    && SettingsService.Instance.Settings.AskProfileAtLaunch)
+                {
+                    NavigateToProfilePicker();
+                }
+                else
+                {
+                    NavigateSection("Home");
+                    if (account.IsSignedIn)
+                    {
+                        try
+                        {
+                            await account.PullProfileAddonsAsync();
+                        }
+                        catch
+                        {
+                            // Best-effort sync at launch; keep cached local addons on failure.
+                        }
+                    }
+                }
+            }
+        }
+
+        private void OnBackRequested(object sender, BackRequestedEventArgs e)
+        {
+            if (ContentFrame.Content is PlayerPage player && player.HandleBackPressed())
+            {
+                e.Handled = true;
+                return;
+            }
+
+            if (ContentFrame.CanGoBack)
+            {
+                ContentFrame.GoBack();
+                e.Handled = true;
+            }
+        }
+
+        public void NavigateSection(string section)
+        {
+            _activeSection = section;
+            UpdateNavHighlight();
+
+            Type target = typeof(HomePage);
+            switch (section)
+            {
+                case "Search": target = typeof(SearchPage); break;
+                case "Discover": target = typeof(DiscoverPage); break;
+                case "Library": target = typeof(LibraryPage); break;
+                case "Addons": target = typeof(AddonManagerPage); break;
+                case "Settings": target = typeof(SettingsPage); break;
+                case "Home":
+                default:
+                    target = typeof(HomePage);
+                    break;
+            }
+
+            if (ContentFrame.CurrentSourcePageType != target)
+            {
+                ContentFrame.Navigate(target);
+            }
+        }
+
+        public void NavigateToDetail(DetailNavigationArgs args)
+        {
+            ContentFrame.Navigate(typeof(DetailPage), args);
+        }
+
+        public void NavigateToStreams(StreamNavigationArgs args)
+        {
+            ContentFrame.Navigate(typeof(StreamSelectionPage), args);
+        }
+
+        public void NavigateToPlayer(PlayerNavigationArgs args)
+        {
+            ContentFrame.Navigate(typeof(PlayerPage), args);
+        }
+
+        public void NavigateToAccount()
+        {
+            ContentFrame.Navigate(typeof(AccountPage));
+        }
+
+        public void NavigateToProfilePicker()
+        {
+            ContentFrame.Navigate(typeof(ProfilePickerPage));
+        }
+
+        public void GoBack()
+        {
+            if (ContentFrame.CanGoBack)
+            {
+                ContentFrame.GoBack();
+            }
+        }
+
+        private void NavButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button btn && btn.Tag is string tag)
+            {
+                NavigateSection(tag);
+                FocusContentArea();
+            }
+        }
+
+        private void Sidebar_GotFocus(object sender, RoutedEventArgs e)
+        {
+            SetSidebarExpanded(true);
+        }
+
+        private void Sidebar_LostFocus(object sender, RoutedEventArgs e)
+        {
+            var focused = Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() as DependencyObject;
+            if (!IsChildOf(focused, SidebarPanel))
+            {
+                SetSidebarExpanded(false);
+            }
+        }
+
+        private void SetSidebarExpanded(bool expanded)
+        {
+            SidebarPanel.Width = expanded ? 224 : 76;
+            var vis = expanded ? Visibility.Visible : Visibility.Collapsed;
+            BrandWordmark.Visibility = vis;
+            LabelHome.Visibility = vis;
+            LabelSearch.Visibility = vis;
+            LabelDiscover.Visibility = vis;
+            LabelLibrary.Visibility = vis;
+            LabelAddons.Visibility = vis;
+            LabelSettings.Visibility = vis;
+        }
+
+        private static bool IsChildOf(DependencyObject child, DependencyObject parent)
+        {
+            while (child != null)
+            {
+                if (child == parent) return true;
+                child = VisualTreeHelper.GetParent(child);
+            }
+            return false;
+        }
+
+        private void ContentFrame_Navigated(object sender, NavigationEventArgs e)
+        {
+            bool isPlayer = e.SourcePageType == typeof(PlayerPage)
+                            || e.SourcePageType == typeof(ProfilePickerPage);
+            SidebarPanel.Visibility = isPlayer ? Visibility.Collapsed : Visibility.Visible;
+
+            if (e.SourcePageType == typeof(HomePage)) _activeSection = "Home";
+            else if (e.SourcePageType == typeof(SearchPage)) _activeSection = "Search";
+            else if (e.SourcePageType == typeof(DiscoverPage)) _activeSection = "Discover";
+            else if (e.SourcePageType == typeof(LibraryPage)) _activeSection = "Library";
+            else if (e.SourcePageType == typeof(AddonManagerPage)) _activeSection = "Addons";
+            else if (e.SourcePageType == typeof(SettingsPage)) _activeSection = "Settings";
+
+            UpdateNavHighlight();
+            SetSidebarExpanded(false);
+            FocusContentArea();
+        }
+
+        public async void FocusContentArea()
+        {
+            try
+            {
+                await Dispatcher.RunAsync(CoreDispatcherPriority.Low, () =>
+                {
+                    if (ContentFrame.Content == null) return;
+                    var focused = Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() as DependencyObject;
+                    if (focused != null && IsChildOf(focused, ContentFrame))
+                        return;
+
+                    var first = Windows.UI.Xaml.Input.FocusManager.FindFirstFocusableElement(ContentFrame) as Control;
+                    first?.Focus(FocusState.Programmatic);
+                });
+            }
+            catch
+            {
+            }
+        }
+
+        private void UpdateNavHighlight()
+        {
+            var accentBrush = Application.Current.Resources["NuvioAccentBrush"] as Brush;
+            var focusBg = Application.Current.Resources["NuvioFocusBackgroundBrush"] as Brush;
+            var transparent = new SolidColorBrush(Colors.Transparent);
+            var muted = new SolidColorBrush(Color.FromArgb(255, 0xB3, 0xB3, 0xB3));
+            var white = new SolidColorBrush(Colors.White);
+
+            Button[] buttons = { NavHome, NavSearch, NavDiscover, NavLibrary, NavAddons, NavSettings };
+            foreach (var btn in buttons)
+            {
+                bool active = string.Equals(btn.Tag as string, _activeSection, StringComparison.OrdinalIgnoreCase);
+                btn.Background = active ? (focusBg ?? transparent) : transparent;
+                btn.Foreground = active ? (accentBrush ?? white) : muted;
+            }
+        }
+    }
+}

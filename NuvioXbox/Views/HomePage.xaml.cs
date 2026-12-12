@@ -1,0 +1,239 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using NuvioXbox.Helpers;
+using NuvioXbox.Models;
+using NuvioXbox.Services;
+using Windows.UI.Xaml;
+using Windows.UI.Xaml.Controls;
+using Windows.UI.Xaml.Media.Imaging;
+using Windows.UI.Xaml.Navigation;
+
+namespace NuvioXbox.Views
+{
+    public sealed partial class HomePage : Page
+    {
+        private MetaPreview _heroItem;
+        private bool _hasLoadedOnce;
+        private bool _isActive;
+        private bool _needsReload;
+        private int _loadGeneration;
+
+        public HomePage()
+        {
+            InitializeComponent();
+            SettingsService.Instance.AddonsChanged += OnAddonsChanged;
+            SettingsService.Instance.ProgressChanged += OnProgressChanged;
+        }
+
+        private async void OnAddonsChanged(object sender, EventArgs e)
+        {
+            try
+            {
+                await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, async () =>
+                {
+                    if (_isActive)
+                    {
+                        _needsReload = false;
+                        await LoadHomeAsync(true);
+                    }
+                    else
+                    {
+                        _needsReload = true;
+                    }
+                });
+            }
+            catch
+            {
+                // Ignore dispatcher failures if window is closing.
+            }
+        }
+
+        private async void OnProgressChanged(object sender, EventArgs e)
+        {
+            try
+            {
+                await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, RefreshContinueWatching);
+            }
+            catch
+            {
+                // Ignore dispatcher failures if window is closing.
+            }
+        }
+
+        protected override async void OnNavigatedTo(NavigationEventArgs e)
+        {
+            base.OnNavigatedTo(e);
+            _isActive = true;
+            RefreshContinueWatching();
+            if (!_hasLoadedOnce || _needsReload)
+            {
+                bool force = _needsReload;
+                _hasLoadedOnce = true;
+                _needsReload = false;
+                await LoadHomeAsync(force);
+            }
+            HeroPlayButton.Focus(FocusState.Programmatic);
+        }
+
+        protected override void OnNavigatedFrom(NavigationEventArgs e)
+        {
+            _isActive = false;
+            base.OnNavigatedFrom(e);
+        }
+
+        private void RefreshContinueWatching()
+        {
+            var items = SettingsService.Instance.GetContinueWatching();
+            if (items.Count > 0)
+            {
+                ContinueWatchingList.ItemsSource = items;
+                ContinueWatchingSection.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                ContinueWatchingSection.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private async Task LoadHomeAsync(bool forceRefresh)
+        {
+            int gen = ++_loadGeneration;
+            LoadingPanel.Visibility = Visibility.Visible;
+            try
+            {
+                var addons = await AddonService.Instance.GetInstalledAddonsAsync(forceRefresh);
+                if (gen != _loadGeneration) return;
+
+                var catalogTasks = new List<Task<CatalogRow>>();
+
+                foreach (var addon in addons.Where(a => a.Enabled))
+                {
+                    var homeCatalogs = addon.Catalogs
+                        .Where(c => !c.IsSearchOnly && c.ShowInHome)
+                        .Take(4);
+
+                    foreach (var cat in homeCatalogs)
+                    {
+                        catalogTasks.Add(FetchCatalogSafeAsync(addon, cat));
+                    }
+                }
+
+                var rows = (await Task.WhenAll(catalogTasks))
+                    .Where(r => r != null && r.Items != null && r.Items.Count > 0)
+                    .ToList();
+
+                if (gen != _loadGeneration) return;
+
+                CatalogRowsControl.ItemsSource = rows;
+
+                var heroCandidate = rows.SelectMany(r => r.Items)
+                    .FirstOrDefault(i => !string.IsNullOrWhiteSpace(i.Background) || !string.IsNullOrWhiteSpace(i.Poster));
+
+                if (heroCandidate != null)
+                {
+                    SetHero(heroCandidate);
+                }
+            }
+            catch (Exception ex)
+            {
+                if (gen == _loadGeneration)
+                {
+                    HeroDescriptionText.Text = $"Could not load catalogs: {ex.Message}";
+                }
+            }
+            finally
+            {
+                if (gen == _loadGeneration)
+                {
+                    LoadingPanel.Visibility = Visibility.Collapsed;
+                }
+            }
+        }
+
+        private static async Task<CatalogRow> FetchCatalogSafeAsync(Addon addon, AddonCatalogDescriptor cat)
+        {
+            try
+            {
+                return await AddonService.Instance.GetCatalogAsync(addon, cat);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private void SetHero(MetaPreview item)
+        {
+            _heroItem = item;
+            HeroTitleText.Text = string.IsNullOrWhiteSpace(item.Name) ? "Featured" : item.Name;
+            HeroDescriptionText.Text = string.IsNullOrWhiteSpace(item.Description) ? "Ready to stream from your Stremio addons." : item.Description;
+
+            var parts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(item.ReleaseInfo)) parts.Add(item.ReleaseInfo);
+            if (!string.IsNullOrWhiteSpace(item.ImdbRating)) parts.Add($"★ {item.ImdbRating}");
+            if (!string.IsNullOrWhiteSpace(item.DisplayGenres)) parts.Add(item.DisplayGenres);
+            string fallbackType = string.IsNullOrWhiteSpace(item.Type) ? "FEATURED" : item.Type.ToUpperInvariant();
+            HeroMetaLine.Text = parts.Count > 0 ? string.Join("  •  ", parts) : fallbackType;
+
+            string safeImgUrl = ImageUrlHelper.SanitizeHttpUrl(item.DisplayBackdrop);
+            if (safeImgUrl != null && Uri.TryCreate(safeImgUrl, UriKind.Absolute, out var uri))
+            {
+                HeroBackdropImage.Source = new BitmapImage(uri);
+            }
+            else
+            {
+                HeroBackdropImage.Source = null;
+            }
+        }
+
+        private void HeroPlayButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_heroItem == null) return;
+            MainShellPage.Current.NavigateToDetail(new DetailNavigationArgs
+            {
+                Id = _heroItem.Id,
+                Type = _heroItem.Type,
+                AddonBaseUrl = _heroItem.AddonBaseUrl,
+                Preview = _heroItem
+            });
+        }
+
+        private void HeroDetailsButton_Click(object sender, RoutedEventArgs e)
+        {
+            HeroPlayButton_Click(sender, e);
+        }
+
+        private async void RefreshHomeButton_Click(object sender, RoutedEventArgs e)
+        {
+            await LoadHomeAsync(true);
+        }
+
+        private void CatalogItem_Click(object sender, ItemClickEventArgs e)
+        {
+            if (e.ClickedItem is MetaPreview item)
+            {
+                MainShellPage.Current.NavigateToDetail(new DetailNavigationArgs
+                {
+                    Id = item.Id,
+                    Type = item.Type,
+                    AddonBaseUrl = item.AddonBaseUrl,
+                    Preview = item
+                });
+            }
+        }
+
+        private void ContinueWatchingList_ItemClick(object sender, ItemClickEventArgs e)
+        {
+            if (e.ClickedItem is WatchProgressItem item)
+            {
+                MainShellPage.Current.NavigateToDetail(new DetailNavigationArgs
+                {
+                    Id = item.ContentId,
+                    Type = item.ContentType
+                });
+            }
+        }
+    }
+}

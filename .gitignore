@@ -1,0 +1,28 @@
+# Visual Studio / UWP build outputs
+bin/
+obj/
+AppPackages/
+BundleArtifacts/
+.vs/
+TestResults/
+*.appx
+*.appxbundle
+*.appxsym
+*.msix
+*.msixbundle
+
+# User-specific files (contains local Xbox IP / remote debug settings)
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Signing certificates & keys
+*.pfx
+*.cer
+*.snk
+
+# Archives & logs
+*.rar
+*.zip
+*.log

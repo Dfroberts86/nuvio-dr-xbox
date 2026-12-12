@@ -1,0 +1,225 @@
+using System;
+using System.Linq;
+using NuvioXbox.Models;
+using NuvioXbox.Services;
+using Windows.UI.Popups;
+using Windows.UI.Xaml;
+using Windows.UI.Xaml.Controls;
+using Windows.UI.Xaml.Navigation;
+
+namespace NuvioXbox.Views
+{
+    public sealed partial class SettingsPage : Page
+    {
+        private bool _loading;
+        private TraktDeviceCodeInfo _pendingDeviceCode;
+
+        public SettingsPage()
+        {
+            InitializeComponent();
+        }
+
+        protected override void OnNavigatedTo(NavigationEventArgs e)
+        {
+            base.OnNavigatedTo(e);
+            _loading = true;
+            try
+            {
+                var s = SettingsService.Instance.Settings;
+                ThemeCombo.ItemsSource = Enum.GetValues(typeof(AppThemeName)).Cast<AppThemeName>().ToList();
+                ThemeCombo.SelectedItem = s.Theme;
+                AmoledToggle.IsOn = s.AmoledMode;
+                HardwareDecodeToggle.IsOn = s.HardwareDecoding;
+                AutoPlayNextToggle.IsOn = s.AutoPlayNextEpisode;
+                SeekSecondsBox.Text = s.SeekStepSeconds.ToString();
+
+                RealDebridBox.Password = s.RealDebridApiKey ?? string.Empty;
+                TorboxBox.Password = s.TorboxApiKey ?? string.Empty;
+                PremiumizeBox.Password = s.PremiumizeApiKey ?? string.Empty;
+
+                TraktClientIdBox.Text = s.TraktClientId ?? string.Empty;
+                TraktClientSecretBox.Password = s.TraktClientSecret ?? string.Empty;
+                TraktScrobbleToggle.IsOn = s.TraktScrobblingEnabled;
+                AskProfileToggle.IsOn = s.AskProfileAtLaunch;
+                RefreshTraktUi();
+                RefreshAccountUi();
+            }
+            finally
+            {
+                _loading = false;
+            }
+            ThemeCombo.Focus(FocusState.Programmatic);
+        }
+
+        private async void ThemeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_loading) return;
+            if (ThemeCombo.SelectedItem is AppThemeName theme)
+            {
+                SettingsService.Instance.Settings.Theme = theme;
+                ThemeService.ApplyTheme(theme, SettingsService.Instance.Settings.AmoledMode);
+                await SettingsService.Instance.SaveSettingsAsync();
+            }
+        }
+
+        private async void AmoledToggle_Toggled(object sender, RoutedEventArgs e)
+        {
+            if (_loading) return;
+            SettingsService.Instance.Settings.AmoledMode = AmoledToggle.IsOn;
+            ThemeService.ApplyTheme(SettingsService.Instance.Settings.Theme, AmoledToggle.IsOn);
+            await SettingsService.Instance.SaveSettingsAsync();
+        }
+
+        private async void PlaybackOption_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_loading) return;
+            SettingsService.Instance.Settings.HardwareDecoding = HardwareDecodeToggle.IsOn;
+            SettingsService.Instance.Settings.AutoPlayNextEpisode = AutoPlayNextToggle.IsOn;
+            SettingsService.Instance.Settings.TraktScrobblingEnabled = TraktScrobbleToggle.IsOn;
+            await SettingsService.Instance.SaveSettingsAsync();
+        }
+
+        private async void SeekSecondsBox_LostFocus(object sender, RoutedEventArgs e)
+        {
+            if (_loading) return;
+            if (int.TryParse(SeekSecondsBox.Text, out int sec) && sec >= 5 && sec <= 120)
+            {
+                SettingsService.Instance.Settings.SeekStepSeconds = sec;
+                await SettingsService.Instance.SaveSettingsAsync();
+            }
+            else
+            {
+                SeekSecondsBox.Text = SettingsService.Instance.Settings.SeekStepSeconds.ToString();
+            }
+        }
+
+        private async void SaveDebrid_Click(object sender, RoutedEventArgs e)
+        {
+            SettingsService.Instance.Settings.RealDebridApiKey = RealDebridBox.Password?.Trim() ?? string.Empty;
+            SettingsService.Instance.Settings.TorboxApiKey = TorboxBox.Password?.Trim() ?? string.Empty;
+            SettingsService.Instance.Settings.PremiumizeApiKey = PremiumizeBox.Password?.Trim() ?? string.Empty;
+            await SettingsService.Instance.SaveSettingsAsync();
+            await new MessageDialog("Debrid API keys saved.", "Saved").ShowAsync();
+        }
+
+        private async void TestRealDebrid_Click(object sender, RoutedEventArgs e)
+        {
+            bool ok = await DebridService.Instance.TestRealDebridAsync(RealDebridBox.Password ?? string.Empty);
+            await new MessageDialog(ok ? "Real-Debrid connection succeeded." : "Real-Debrid authentication failed.", "Real-Debrid").ShowAsync();
+        }
+
+        private async void TestTorbox_Click(object sender, RoutedEventArgs e)
+        {
+            bool ok = await DebridService.Instance.TestTorboxAsync(TorboxBox.Password ?? string.Empty);
+            await new MessageDialog(ok ? "TorBox connection succeeded." : "TorBox authentication failed.", "TorBox").ShowAsync();
+        }
+
+        private async void TestPremiumize_Click(object sender, RoutedEventArgs e)
+        {
+            bool ok = await DebridService.Instance.TestPremiumizeAsync(PremiumizeBox.Password ?? string.Empty);
+            await new MessageDialog(ok ? "Premiumize connection succeeded." : "Premiumize authentication failed.", "Premiumize").ShowAsync();
+        }
+
+        private async void TraktStart_Click(object sender, RoutedEventArgs e)
+        {
+            string clientId = TraktClientIdBox.Text?.Trim();
+            if (string.IsNullOrWhiteSpace(clientId))
+            {
+                await new MessageDialog("Enter your Trakt Client ID first.", "Trakt").ShowAsync();
+                return;
+            }
+
+            _pendingDeviceCode = await TraktService.Instance.RequestDeviceCodeAsync(clientId);
+            if (_pendingDeviceCode == null)
+            {
+                await new MessageDialog("Failed to request a Trakt device code.", "Trakt").ShowAsync();
+                return;
+            }
+
+            TraktCodePrompt.Text = $"Open {_pendingDeviceCode.VerificationUrl} and enter code: {_pendingDeviceCode.UserCode}";
+            TraktCodePrompt.Visibility = Visibility.Visible;
+            TraktVerifyButton.Visibility = Visibility.Visible;
+        }
+
+        private async void TraktVerify_Click(object sender, RoutedEventArgs e)
+        {
+            if (_pendingDeviceCode == null) return;
+            bool ok = await TraktService.Instance.PollDeviceTokenAsync(
+                TraktClientIdBox.Text?.Trim() ?? string.Empty,
+                TraktClientSecretBox.Password?.Trim() ?? string.Empty,
+                _pendingDeviceCode.DeviceCode);
+
+            if (ok)
+            {
+                TraktCodePrompt.Visibility = Visibility.Collapsed;
+                TraktVerifyButton.Visibility = Visibility.Collapsed;
+                RefreshTraktUi();
+                await new MessageDialog("Trakt account linked!", "Trakt").ShowAsync();
+            }
+            else
+            {
+                await new MessageDialog("Authorization not yet completed. Authorize the code on trakt.tv/activate and try again.", "Trakt").ShowAsync();
+            }
+        }
+
+        private async void TraktDisconnect_Click(object sender, RoutedEventArgs e)
+        {
+            SettingsService.Instance.Settings.TraktAccessToken = string.Empty;
+            SettingsService.Instance.Settings.TraktRefreshToken = string.Empty;
+            await SettingsService.Instance.SaveSettingsAsync();
+            RefreshTraktUi();
+        }
+
+        private void RefreshAccountUi()
+        {
+            var account = NuvioAccountService.Instance;
+            bool signedIn = account.IsSignedIn;
+            if (signedIn)
+            {
+                var profile = account.ActiveProfile;
+                AccountStatusText.Text =
+                    (string.IsNullOrEmpty(account.Email) ? "Signed in" : $"Signed in as {account.Email}") +
+                    (profile != null ? $" - profile: {profile.DisplayName}" : string.Empty) +
+                    ". Addons sync per profile.";
+            }
+            else
+            {
+                AccountStatusText.Text = "Not signed in. Sign in to sync your profiles and each profile's addons.";
+            }
+            AccountSignInButton.Visibility = signedIn ? Visibility.Collapsed : Visibility.Visible;
+            AccountSwitchProfileButton.Visibility = signedIn && account.Profiles.Count > 1
+                ? Visibility.Visible : Visibility.Collapsed;
+            AccountSignOutButton.Visibility = signedIn ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void AccountSignIn_Click(object sender, RoutedEventArgs e)
+        {
+            MainShellPage.Current.NavigateToAccount();
+        }
+
+        private void AccountSwitchProfile_Click(object sender, RoutedEventArgs e)
+        {
+            MainShellPage.Current.NavigateToProfilePicker();
+        }
+
+        private async void AccountSignOut_Click(object sender, RoutedEventArgs e)
+        {
+            await NuvioAccountService.Instance.SignOutAsync();
+            RefreshAccountUi();
+        }
+
+        private async void AskProfileToggle_Toggled(object sender, RoutedEventArgs e)
+        {
+            if (_loading) return;
+            SettingsService.Instance.Settings.AskProfileAtLaunch = AskProfileToggle.IsOn;
+            await SettingsService.Instance.SaveSettingsAsync();
+        }
+
+        private void RefreshTraktUi()
+        {
+            bool linked = TraktService.Instance.IsConfiguredAndSignedIn;
+            TraktStatusText.Text = linked ? "Connected to Trakt" : "Not connected";
+            TraktDisconnectButton.Visibility = linked ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+}
