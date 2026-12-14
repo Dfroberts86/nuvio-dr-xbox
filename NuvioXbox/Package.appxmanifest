@@ -13,8 +13,8 @@
   <mp:PhoneIdentity PhoneProductId="b7e4f2a1-6c3d-4e8b-9a12-3f5d7e8c9b01" PhonePublisherId="00000000-0000-0000-0000-000000000000"/>
 
   <Properties>
-    <DisplayName>Nuvio DR</DisplayName>
-    <PublisherDisplayName>Nuvio DR</PublisherDisplayName>
+    <DisplayName>Nuvio</DisplayName>
+    <PublisherDisplayName>Nuvio</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
 
@@ -32,10 +32,10 @@
       Executable="$targetnametoken$.exe"
       EntryPoint="NuvioXbox.App">
       <uap:VisualElements
-        DisplayName="Nuvio DR"
+        DisplayName="Nuvio"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png"
-        Description="Nuvio TV for Xbox Dev Mode - Open-source Stremio addon and media player"
+        Description="Nuvio for Xbox Dev Mode - Open-source Stremio addon and media player"
         BackgroundColor="#0D0D0D">
         <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
         <uap:SplashScreen Image="Assets\SplashScreen.png" BackgroundColor="#0D0D0D" />

@@ -186,6 +186,71 @@ namespace NuvioXbox.Services
                 .ToList();
         }
 
+        public async Task RemoveWatchProgressAsync(string contentId, string videoId)
+        {
+            await _ioLock.WaitAsync();
+            try
+            {
+                int removed = WatchProgress.RemoveAll(p =>
+                    string.Equals(p.ContentId, contentId, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(p.VideoId, videoId, StringComparison.OrdinalIgnoreCase));
+                if (removed > 0)
+                {
+                    await WriteJsonAsync(ProgressFileName, WatchProgress);
+                }
+            }
+            finally
+            {
+                _ioLock.Release();
+            }
+            ProgressChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public async Task ResetWatchProgressAsync(string contentId, string videoId)
+        {
+            await _ioLock.WaitAsync();
+            try
+            {
+                var item = WatchProgress.FirstOrDefault(p =>
+                    string.Equals(p.ContentId, contentId, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(p.VideoId, videoId, StringComparison.OrdinalIgnoreCase));
+                if (item != null)
+                {
+                    item.PositionMs = 0;
+                    item.LastWatchedUtc = DateTimeOffset.UtcNow;
+                    await WriteJsonAsync(ProgressFileName, WatchProgress);
+                }
+            }
+            finally
+            {
+                _ioLock.Release();
+            }
+            ProgressChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public async Task MarkWatchProgressCompletedAsync(string contentId, string videoId)
+        {
+            await _ioLock.WaitAsync();
+            try
+            {
+                var item = WatchProgress.FirstOrDefault(p =>
+                    string.Equals(p.ContentId, contentId, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(p.VideoId, videoId, StringComparison.OrdinalIgnoreCase));
+                if (item != null)
+                {
+                    if (item.DurationMs <= 0) item.DurationMs = 1000;
+                    item.PositionMs = item.DurationMs;
+                    item.LastWatchedUtc = DateTimeOffset.UtcNow;
+                    await WriteJsonAsync(ProgressFileName, WatchProgress);
+                }
+            }
+            finally
+            {
+                _ioLock.Release();
+            }
+            ProgressChanged?.Invoke(this, EventArgs.Empty);
+        }
+
         public bool IsInLibrary(string id, string type)
         {
             return Library.Any(x =>

@@ -35,9 +35,12 @@
             <!-- Playback -->
             <Border Background="{StaticResource NuvioSurfaceBrush}" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="14" Padding="22">
                 <StackPanel Spacing="14">
-                    <TextBlock Text="Playback (Xbox LibVLC)" Foreground="White" FontSize="20" FontWeight="SemiBold" />
-                    <ToggleSwitch x:Name="HardwareDecodeToggle" Header="Hardware Video Decoding (D3D11)" Toggled="PlaybackOption_Changed" />
-                    <ToggleSwitch x:Name="AutoPlayNextToggle" Header="Auto-Prompt Next Episode on Finish" Toggled="PlaybackOption_Changed" />
+                    <TextBlock Text="Playback &amp; Display" Foreground="White" FontSize="20" FontWeight="SemiBold" />
+                    <ComboBox x:Name="PlayerEngineCombo" Header="Default Player Engine" MinWidth="280" SelectionChanged="PlayerEngineCombo_SelectionChanged" />
+                    <ToggleSwitch x:Name="HardwareDecodeToggle" Header="Hardware Video Decoding (D3D11 in VLC)" Toggled="PlaybackOption_Changed" />
+                    <ToggleSwitch x:Name="AutoPlayBestStreamToggle" Header="Auto-Play Best Display-Matched Stream" Toggled="PlaybackOption_Changed" />
+                    <ToggleSwitch x:Name="AutoSwitchHdmiHdrToggle" Header="Auto-Switch Xbox TV Mode to HDR / Dolby Vision" Toggled="PlaybackOption_Changed" />
+                    <ToggleSwitch x:Name="AutoPlayNextToggle" Header="Up Next Episode Countdown" Toggled="PlaybackOption_Changed" />
                     <TextBox x:Name="SeekSecondsBox" Header="Seek Step (seconds)" Width="180" HorizontalAlignment="Left" LostFocus="SeekSecondsBox_LostFocus" />
                 </StackPanel>
             </Border>

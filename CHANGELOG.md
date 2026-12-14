@@ -1,6 +1,24 @@
 # Changelog
 
-All notable changes to **Nuvio DR (Xbox Dev Mode)** will be documented in this file.
+All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file.
+
+## [1.5.0] - 2026-12-13
+
+### Added
+- **HDMI Resolution & HDR/Dolby Vision Stream Prioritization**: Detects the Xbox's HDMI output height (`HdmiDisplayInformation`) and supported HDR10 / Dolby Vision modes, sorting exact-resolution streams first and prioritizing dynamic range to match your TV (demoting unsupported Dolby Vision-only streams on HDR10/SDR TVs).
+- **Stream Card Badges, 5-Minute Cache & Auto-Play Best Stream**: Stream rows now display `DV`, `HDR10`, `DV • HDR10`, and file size (`GB`/`MB`) badges, cache fetched streams for 5 minutes for instant back-navigation, and support an optional **Auto-Play Best Stream** toggle in Settings.
+- **Automatic HDMI HDR / Dolby Vision Mode Switching**: Automatically requests the matching Xbox HDMI HDR10 or Dolby Vision mode when playing HDR streams on supported TVs and restores SDR on exit (configurable in Settings).
+- **Subtitle Sync Offset**: Added `-0.5s` / `Reset` / `+0.5s` sync controls inside the Player Subtitles panel.
+- **"Up Next" Episode Countdown**: Displays a bottom-right 10-second countdown card during the final 30 seconds of a TV episode with **Play Now** and **Dismiss**.
+- **Default Player Engine Setting**: Choose between `Auto (Native + VLC Fallback)`, `VLC`, or `Native` in Settings.
+- **Continue Watching Context Actions**: Press **Menu** on any Continue Watching card on Home to **Resume**, **Restart from Beginning**, **Mark as Watched**, or **Remove from Continue Watching**.
+- **Compact Floating Sidebar & Synced Profile Switcher**: Redesigned the left sidebar into a compact floating card scaled for 1080p–4K TVs, with a clickable active-profile avatar button at the top synced from the Nuvio account avatar catalog.
+- **Live Brightness / Gamma Boost & Anti-Dimming**: Added a `DisplayRequest` keep-awake lock during playback and a saved **`Bright: 100%`** cycle button (`100%`–`145%`, `85%`) in the player OSD.
+
+### Changed & Fixed
+- **App Branding & Tile Icons**: Renamed app display name from `Nuvio DR` to **Nuvio** and enlarged square tile icons.
+- **Automatic VLC Fallback for Unsupported Native Codecs**: Detects unsupported video/audio codecs, `VideoTrack.OpenFailed`, and zero-frame video (`NaturalVideoWidth == 0`) in Xbox's native player and automatically switches to VLC instead of staying on a black screen.
+- **VLC Smoothness & Overlay Fixes**: Removed the full-screen `#88000000` OSD tint, fixed OSD auto-hide timing, removed conflicting `--avcodec-threads=4` with `d3d11va`, re-enabled `--audio-time-stretch`, and throttled buffering UI updates.
 
 ## [1.4.2] - 2026-12-12
 

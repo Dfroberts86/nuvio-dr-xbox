@@ -1,7 +1,7 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
 
-[assembly: AssemblyTitle("Nuvio DR")]
+[assembly: AssemblyTitle("Nuvio")]
 [assembly: AssemblyDescription("Nuvio TV UWP Port for Xbox Dev Mode")]
 [assembly: AssemblyConfiguration("")]
 [assembly: AssemblyCompany("Nuvio")]

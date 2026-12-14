@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using NuvioXbox.Helpers;
 using NuvioXbox.Models;
 using Windows.Storage;
 
@@ -287,10 +288,17 @@ namespace NuvioXbox.Services
                         ProfileIndex = token.Value<int?>("profile_index") ?? 1,
                         Name = token.Value<string>("name"),
                         AvatarColorHex = token.Value<string>("avatar_color_hex"),
+                        AvatarId = token.Value<string>("avatar_id"),
+                        AvatarUrl = ImageUrlHelper.SanitizeHttpUrl(token.Value<string>("avatar_url")),
                         PinEnabled = token.Value<bool?>("pin_enabled") ?? false,
                         UsesPrimaryAddons = token.Value<bool?>("uses_primary_addons") ?? false
                     });
                 }
+            }
+
+            if (profiles.Any(p => string.IsNullOrWhiteSpace(p.AvatarUrl) && !string.IsNullOrWhiteSpace(p.AvatarId)))
+            {
+                await ResolveProfileAvatarUrlsAsync(profiles);
             }
 
             profiles.Sort((a, b) => a.ProfileIndex.CompareTo(b.ProfileIndex));
@@ -298,6 +306,64 @@ namespace NuvioXbox.Services
             LocalSettings.Values["nuvio.profiles"] = JsonConvert.SerializeObject(Profiles);
             AccountChanged?.Invoke(this, EventArgs.Empty);
             return Profiles;
+        }
+
+        private async Task ResolveProfileAvatarUrlsAsync(List<NuvioProfile> profiles)
+        {
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            string publicBase = BackendUrl + "/storage/v1/object/public/avatars/";
+
+            try
+            {
+                var standardRows = await RpcAsync("get_avatar_catalog", new JObject()) as JArray;
+                AddCatalogEntries(standardRows, publicBase, map);
+            }
+            catch
+            {
+            }
+
+            if (profiles.Any(p => string.IsNullOrWhiteSpace(p.AvatarUrl)
+                                  && !string.IsNullOrWhiteSpace(p.AvatarId)
+                                  && !map.ContainsKey(p.AvatarId)))
+            {
+                try
+                {
+                    var memberRows = await RpcAsync("get_member_profile_avatar_catalog", new JObject()) as JArray;
+                    AddCatalogEntries(memberRows, publicBase, map);
+                }
+                catch
+                {
+                }
+            }
+
+            foreach (var p in profiles)
+            {
+                if (string.IsNullOrWhiteSpace(p.AvatarUrl)
+                    && !string.IsNullOrWhiteSpace(p.AvatarId)
+                    && map.TryGetValue(p.AvatarId, out var resolved))
+                {
+                    p.AvatarUrl = resolved;
+                }
+            }
+        }
+
+        private static void AddCatalogEntries(JArray rows, string publicBase, Dictionary<string, string> map)
+        {
+            if (rows == null) return;
+            foreach (var row in rows.OfType<JObject>())
+            {
+                string id = row.Value<string>("id");
+                string storagePath = row.Value<string>("storage_path");
+                if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(storagePath)) continue;
+
+                string trimmed = storagePath.Trim();
+                string url = (trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                              || trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                    ? trimmed
+                    : publicBase + trimmed.TrimStart('/');
+                string safe = ImageUrlHelper.SanitizeHttpUrl(url);
+                if (safe != null) map[id] = safe;
+            }
         }
 
         public async Task<PinVerifyResult> VerifyProfilePinAsync(int profileIndex, string pin)

@@ -77,16 +77,84 @@ namespace NuvioXbox.Models
         public string DisplayDescription => !string.IsNullOrWhiteSpace(Description) ? Description
             : (!string.IsNullOrWhiteSpace(Title) ? Title : string.Empty);
 
+        private string MetadataSearchText => $"{Name} {Title} {Description} {BehaviorHints?.Filename}";
+
+        public int ResolutionHeight
+        {
+            get
+            {
+                var text = MetadataSearchText;
+                if (Regex.IsMatch(text, @"\b(2160p|4k|uhd)\b", RegexOptions.IgnoreCase)) return 2160;
+                if (Regex.IsMatch(text, @"\b(1440p|2k|qhd)\b", RegexOptions.IgnoreCase)) return 1440;
+                if (Regex.IsMatch(text, @"\b(1080p|fhd)\b", RegexOptions.IgnoreCase)) return 1080;
+                if (Regex.IsMatch(text, @"\b720p\b|(?<!dts[\s\-])(?<!true)\bhd\b", RegexOptions.IgnoreCase)) return 720;
+                if (Regex.IsMatch(text, @"\b(480p|sd)\b", RegexOptions.IgnoreCase)) return 480;
+                return 0;
+            }
+        }
+
+        public bool HasDolbyVision =>
+            Regex.IsMatch(MetadataSearchText, @"\b(dolby[\s.\-_]*vision|dovi|dv)\b", RegexOptions.IgnoreCase);
+
+        public bool HasHdr10 =>
+            Regex.IsMatch(
+                MetadataSearchText,
+                @"(?:\bhdr10\+|\bhdr10\b|\bhdr\b|\b10[\s.\-_]?bit\b[^\r\n]*\bbt\.?2020\b|\bbt\.?2020\b[^\r\n]*\b10[\s.\-_]?bit\b)",
+                RegexOptions.IgnoreCase);
+
+        public bool IsSdr => !HasDolbyVision && !HasHdr10;
+
+        public string DynamicRangeBadge
+        {
+            get
+            {
+                if (HasDolbyVision && HasHdr10) return "DV • HDR10";
+                if (HasDolbyVision) return "DV";
+                if (HasHdr10) return "HDR10";
+                return string.Empty;
+            }
+        }
+
+        public bool HasDynamicRangeBadge => !string.IsNullOrEmpty(DynamicRangeBadge);
+
+        public string FileSizeLabel
+        {
+            get
+            {
+                if (BehaviorHints?.VideoSize != null && BehaviorHints.VideoSize.Value > 0)
+                {
+                    double bytes = BehaviorHints.VideoSize.Value;
+                    if (bytes >= 1024.0 * 1024.0 * 1024.0)
+                        return $"{bytes / (1024.0 * 1024.0 * 1024.0):F1} GB";
+                    if (bytes >= 1024.0 * 1024.0)
+                        return $"{bytes / (1024.0 * 1024.0):F0} MB";
+                }
+
+                var m = Regex.Match(MetadataSearchText, @"\b(\d+(?:\.\d+)?)\s*(GB|GiB|MB|MiB)\b", RegexOptions.IgnoreCase);
+                if (m.Success)
+                {
+                    string unit = m.Groups[2].Value.ToUpperInvariant().Replace("IB", "B");
+                    return $"{m.Groups[1].Value} {unit}";
+                }
+                return string.Empty;
+            }
+        }
+
+        public bool HasFileSizeLabel => !string.IsNullOrEmpty(FileSizeLabel);
+
         public string QualityTag
         {
             get
             {
-                var text = $"{Name} {Title} {Description} {BehaviorHints?.Filename}";
-                if (Regex.IsMatch(text, @"\b(2160p|4k|uhd)\b", RegexOptions.IgnoreCase)) return "4K";
-                if (Regex.IsMatch(text, @"\b1080p\b", RegexOptions.IgnoreCase)) return "1080p";
-                if (Regex.IsMatch(text, @"\b720p\b", RegexOptions.IgnoreCase)) return "720p";
-                if (Regex.IsMatch(text, @"\b480p\b", RegexOptions.IgnoreCase)) return "480p";
-                return "SD";
+                switch (ResolutionHeight)
+                {
+                    case 2160: return "4K";
+                    case 1440: return "1440p";
+                    case 1080: return "1080p";
+                    case 720: return "720p";
+                    case 480: return "480p";
+                    default: return "SD";
+                }
             }
         }
 
@@ -109,12 +177,13 @@ namespace NuvioXbox.Models
         {
             get
             {
-                switch (QualityTag)
+                switch (ResolutionHeight)
                 {
-                    case "4K": return 4;
-                    case "1080p": return 3;
-                    case "720p": return 2;
-                    case "480p": return 1;
+                    case 2160: return 5;
+                    case 1440: return 4;
+                    case 1080: return 3;
+                    case 720: return 2;
+                    case 480: return 1;
                     default: return 0;
                 }
             }

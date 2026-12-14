@@ -5,6 +5,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using NuvioXbox.Models;
 using NuvioXbox.Services;
+using Windows.Graphics.Display;
+using Windows.Graphics.Display.Core;
 using Windows.UI.Core;
 using Windows.UI.Popups;
 using Windows.UI.Xaml;
@@ -15,6 +17,17 @@ namespace NuvioXbox.Views
 {
     public sealed partial class StreamSelectionPage : Page
     {
+        private sealed class CachedStreamResult
+        {
+            public DateTimeOffset CachedAtUtc { get; set; }
+            public List<AddonStreamsGroup> Groups { get; set; }
+        }
+
+        private static readonly Dictionary<string, CachedStreamResult> _streamCache =
+            new Dictionary<string, CachedStreamResult>(StringComparer.OrdinalIgnoreCase);
+        private static readonly TimeSpan StreamCacheTtl = TimeSpan.FromMinutes(5);
+        private static bool _cacheEventsWired;
+
         private StreamNavigationArgs _args;
         private List<StreamItem> _allStreams = new List<StreamItem>();
         private List<AddonStreamsGroup> _groups = new List<AddonStreamsGroup>();
@@ -22,10 +35,21 @@ namespace NuvioXbox.Views
         private bool _suppressFilters;
         private bool _isLoading;
         private bool _focusedStreams;
+        private bool _allowAutoPlayBest;
+        private bool _autoPlayTriggered;
+        private int _targetResolutionHeight = 1080;
+        private bool _supportsHdr10;
+        private bool _supportsDolbyVision;
+        private string _targetDisplayLabel = "1080p SDR";
 
         public StreamSelectionPage()
         {
             InitializeComponent();
+            if (!_cacheEventsWired)
+            {
+                _cacheEventsWired = true;
+                SettingsService.Instance.AddonsChanged += (s, ev) => _streamCache.Clear();
+            }
         }
 
         protected override async void OnNavigatedTo(NavigationEventArgs e)
@@ -33,6 +57,12 @@ namespace NuvioXbox.Views
             base.OnNavigatedTo(e);
             _args = e.Parameter as StreamNavigationArgs;
             if (_args == null) return;
+
+            _allowAutoPlayBest = e.NavigationMode != NavigationMode.Back
+                                 && SettingsService.Instance.Settings.AutoPlayBestStream;
+            _autoPlayTriggered = false;
+
+            DetectDisplayOutputTarget();
 
             TitleText.Text = _args.Title ?? "Select Stream";
             SubtitleText.Text = (_args.Season.HasValue && _args.EpisodeNumber.HasValue)
@@ -68,9 +98,55 @@ namespace NuvioXbox.Views
             _suppressFilters = true;
             AddonFilterCombo.ItemsSource = new List<string> { "All Addons" };
             AddonFilterCombo.SelectedIndex = 0;
-            QualityFilterCombo.ItemsSource = new List<string> { "All Qualities", "4K", "1080p", "720p", "480p" };
+            QualityFilterCombo.ItemsSource = new List<string> { "All Qualities", "4K", "1440p", "1080p", "720p", "480p" };
             QualityFilterCombo.SelectedIndex = 0;
             _suppressFilters = false;
+
+            string cacheKey = $"{_args.ContentType}|{_args.VideoId}";
+            if (!forceRefreshManifests
+                && _streamCache.TryGetValue(cacheKey, out var cached)
+                && (DateTimeOffset.UtcNow - cached.CachedAtUtc) < StreamCacheTtl)
+            {
+                _groups = cached.Groups.ToList();
+                _allStreams = SortStreamsForDisplay(_groups.SelectMany(g => g.Streams));
+                _isLoading = false;
+                LoadingPanel.Visibility = Visibility.Collapsed;
+
+                _suppressFilters = true;
+                var addonNames = new List<string> { "All Addons" };
+                addonNames.AddRange(_allStreams.Select(s => s.AddonName).Distinct());
+                AddonFilterCombo.ItemsSource = addonNames;
+                AddonFilterCombo.SelectedIndex = 0;
+                _suppressFilters = false;
+
+                ApplyFilters();
+                UpdateAddonSummary();
+                StatusText.Text = _allStreams.Count > 0
+                    ? $"{_allStreams.Count} stream(s) (cached) • prioritized for {_targetDisplayLabel} output"
+                    : "No streams found.";
+
+                if (_allowAutoPlayBest && !_autoPlayTriggered)
+                {
+                    var best = _allStreams.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s.PlayableHttpUrl));
+                    if (best != null)
+                    {
+                        _autoPlayTriggered = true;
+                        await LaunchStreamAsync(best);
+                        return;
+                    }
+                }
+
+                if (_allStreams.Count > 0)
+                {
+                    _focusedStreams = true;
+                    StreamsList.Focus(FocusState.Programmatic);
+                }
+                else
+                {
+                    AddonFilterCombo.Focus(FocusState.Programmatic);
+                }
+                return;
+            }
 
             int totalAddons = SettingsService.Instance.Addons.Count(a => a.Enabled);
 
@@ -85,8 +161,31 @@ namespace NuvioXbox.Views
 
                 if (token.IsCancellationRequested) return;
                 _isLoading = false;
+                if (_allStreams.Count > 0)
+                {
+                    _streamCache[cacheKey] = new CachedStreamResult
+                    {
+                        CachedAtUtc = DateTimeOffset.UtcNow,
+                        Groups = _groups.ToList()
+                    };
+                }
                 ApplyFilters();
                 UpdateAddonSummary();
+                StatusText.Text = _allStreams.Count > 0
+                    ? $"{_allStreams.Count} stream(s) • prioritized for {_targetDisplayLabel} output"
+                    : "No streams found.";
+
+                if (_allowAutoPlayBest && !_autoPlayTriggered)
+                {
+                    var best = _allStreams.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s.PlayableHttpUrl));
+                    if (best != null)
+                    {
+                        _autoPlayTriggered = true;
+                        await LaunchStreamAsync(best);
+                        return;
+                    }
+                }
+
                 if (_allStreams.Count > 0 && !_focusedStreams)
                 {
                     _focusedStreams = true;
@@ -132,10 +231,7 @@ namespace NuvioXbox.Views
                     if (group.Streams.Count > 0)
                     {
                         _allStreams.AddRange(group.Streams);
-                        _allStreams = _allStreams
-                            .OrderByDescending(s => !string.IsNullOrWhiteSpace(s.PlayableHttpUrl))
-                            .ThenByDescending(s => s.QualityRank)
-                            .ToList();
+                        _allStreams = SortStreamsForDisplay(_allStreams);
 
                         string prevAddon = AddonFilterCombo.SelectedItem as string;
                         _suppressFilters = true;
@@ -219,7 +315,7 @@ namespace NuvioXbox.Views
                 g.Streams.Count > 0
                     ? $"{g.AddonName}: {g.Streams.Count} stream(s)"
                     : $"{g.AddonName}: {g.ErrorMessage ?? "0 streams"}");
-            AddonSummaryText.Text = string.Join("  •  ", parts);
+            AddonSummaryText.Text = $"Prioritized for {_targetDisplayLabel} output  •  " + string.Join("  •  ", parts);
             AddonSummaryText.Visibility = Visibility.Visible;
         }
 
@@ -231,13 +327,18 @@ namespace NuvioXbox.Views
 
         private async void Reload_Click(object sender, RoutedEventArgs e)
         {
+            _allowAutoPlayBest = false;
             await LoadStreamsAsync(forceRefreshManifests: true);
         }
 
         private async void StreamsList_ItemClick(object sender, ItemClickEventArgs e)
         {
             if (!(e.ClickedItem is StreamItem stream)) return;
+            await LaunchStreamAsync(stream);
+        }
 
+        private async Task LaunchStreamAsync(StreamItem stream)
+        {
             try
             {
                 string resolvedUrl = stream.PlayableHttpUrl;
@@ -310,6 +411,149 @@ namespace NuvioXbox.Views
                 while (root.InnerException != null) root = root.InnerException;
                 await new MessageDialog($"Could not open stream: {root.Message}", "Playback Error").ShowAsync();
             }
+        }
+
+        private void DetectDisplayOutputTarget()
+        {
+            uint rawHeightPx = 0;
+            bool supportsHdr10 = false;
+            bool supportsDolbyVision = false;
+
+            try
+            {
+                var hdmi = HdmiDisplayInformation.GetForCurrentView();
+                if (hdmi != null)
+                {
+                    var currentMode = hdmi.GetCurrentDisplayMode();
+                    if (currentMode != null && currentMode.ResolutionHeightInRawPixels > 0)
+                    {
+                        rawHeightPx = currentMode.ResolutionHeightInRawPixels;
+                    }
+
+                    var supportedModes = hdmi.GetSupportedDisplayModes();
+                    if (supportedModes != null && supportedModes.Count > 0)
+                    {
+                        uint targetRawHeight = rawHeightPx;
+                        if (targetRawHeight == 0)
+                        {
+                            targetRawHeight = supportedModes.Max(m => m.ResolutionHeightInRawPixels);
+                            rawHeightPx = targetRawHeight;
+                        }
+
+                        foreach (var mode in supportedModes)
+                        {
+                            if (mode == null || mode.ResolutionHeightInRawPixels != targetRawHeight)
+                                continue;
+
+                            if (mode.IsDolbyVisionLowLatencySupported)
+                            {
+                                supportsDolbyVision = true;
+                            }
+                            if (mode.Is2086MetadataSupported || mode.ColorSpace == HdmiDisplayColorSpace.BT2020)
+                            {
+                                supportsHdr10 = true;
+                            }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            if (rawHeightPx == 0)
+            {
+                try
+                {
+                    var di = DisplayInformation.GetForCurrentView();
+                    if (di != null && di.ScreenHeightInRawPixels > 0)
+                    {
+                        rawHeightPx = di.ScreenHeightInRawPixels;
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            _targetResolutionHeight = NormalizeResolutionTier(rawHeightPx);
+            _supportsDolbyVision = supportsDolbyVision;
+            _supportsHdr10 = supportsHdr10;
+
+            string resLabel = _targetResolutionHeight == 2160 ? "4K" : $"{_targetResolutionHeight}p";
+            string drLabel = _supportsDolbyVision
+                ? "Dolby Vision"
+                : (_supportsHdr10 ? "HDR10" : "SDR");
+            _targetDisplayLabel = $"{resLabel} {drLabel}";
+        }
+
+        private static int NormalizeResolutionTier(uint rawHeightPx)
+        {
+            if (rawHeightPx >= 2000) return 2160;
+            if (rawHeightPx >= 1350) return 1440;
+            if (rawHeightPx >= 1000) return 1080;
+            if (rawHeightPx >= 700) return 720;
+            if (rawHeightPx > 0) return 480;
+            return 1080;
+        }
+
+        private int GetResolutionBucket(int streamHeight)
+        {
+            if (streamHeight == _targetResolutionHeight) return 0; // Exact match first
+            if (streamHeight > 0 && streamHeight < _targetResolutionHeight) return 1; // Lower resolutions next
+            if (streamHeight > _targetResolutionHeight) return 2; // Higher-than-output resolutions
+            return 3; // Unknown resolution last
+        }
+
+        private int GetResolutionTieBreaker(int streamHeight)
+        {
+            if (streamHeight > 0 && streamHeight < _targetResolutionHeight)
+            {
+                // Within lower resolutions: highest first (e.g. 720 before 480)
+                return -streamHeight;
+            }
+            if (streamHeight > _targetResolutionHeight)
+            {
+                // Within higher-than-output resolutions: closest above output first (e.g. 1440 before 2160)
+                return streamHeight;
+            }
+            return 0;
+        }
+
+        private int GetDynamicRangePriority(StreamItem s)
+        {
+            bool hasDv = s.HasDolbyVision;
+            bool hasHdr = s.HasHdr10;
+            bool isSdr = !hasDv && !hasHdr;
+
+            if (_supportsDolbyVision)
+            {
+                if (hasDv) return 0;   // Dolby Vision (including DV+HDR hybrids)
+                if (hasHdr) return 1;  // HDR10
+                return 2;              // SDR
+            }
+
+            if (_supportsHdr10)
+            {
+                if (hasHdr) return 0;  // HDR10 (including DV+HDR hybrids with HDR10 fallback)
+                if (isSdr) return 1;   // SDR
+                return 2;              // Dolby Vision-only (demoted to avoid purple/green tint)
+            }
+
+            // SDR display
+            if (isSdr) return 0;       // SDR
+            if (hasHdr) return 1;      // HDR10 (including DV+HDR hybrids)
+            return 2;                  // Dolby Vision-only
+        }
+
+        private List<StreamItem> SortStreamsForDisplay(IEnumerable<StreamItem> streams)
+        {
+            return streams
+                .OrderBy(s => GetResolutionBucket(s.ResolutionHeight))
+                .ThenBy(s => GetResolutionTieBreaker(s.ResolutionHeight))
+                .ThenBy(s => GetDynamicRangePriority(s))
+                .ThenByDescending(s => !string.IsNullOrWhiteSpace(s.PlayableHttpUrl))
+                .ToList();
         }
 
         private void BackButton_Click(object sender, RoutedEventArgs e)

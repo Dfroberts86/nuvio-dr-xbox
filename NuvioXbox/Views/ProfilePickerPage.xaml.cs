@@ -6,6 +6,7 @@ using Windows.UI;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
 using Windows.UI.Xaml.Media;
+using Windows.UI.Xaml.Media.Imaging;
 using Windows.UI.Xaml.Navigation;
 using Windows.UI.Xaml.Shapes;
 
@@ -80,6 +81,20 @@ namespace NuvioXbox.Views
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             });
+            if (!string.IsNullOrWhiteSpace(profile.AvatarUrl) &&
+                Uri.TryCreate(profile.AvatarUrl, UriKind.Absolute, out var avatarUri))
+            {
+                avatarGrid.Children.Add(new Ellipse
+                {
+                    Width = avatarSize,
+                    Height = avatarSize,
+                    Fill = new ImageBrush
+                    {
+                        ImageSource = new BitmapImage(avatarUri),
+                        Stretch = Stretch.UniformToFill
+                    }
+                });
+            }
 
             var content = new StackPanel { Spacing = 8, Width = avatarSize + 20 };
             content.Children.Add(avatarGrid);

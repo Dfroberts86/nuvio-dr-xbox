@@ -7,6 +7,7 @@ using Windows.UI.Core;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
 using Windows.UI.Xaml.Media;
+using Windows.UI.Xaml.Media.Imaging;
 using Windows.UI.Xaml.Navigation;
 
 namespace NuvioXbox.Views
@@ -51,6 +52,7 @@ namespace NuvioXbox.Views
         public static MainShellPage Current { get; private set; }
 
         private string _activeSection = "Home";
+        private bool _sidebarExpanded;
 
         public MainShellPage()
         {
@@ -58,6 +60,78 @@ namespace NuvioXbox.Views
             Current = this;
             SystemNavigationManager.GetForCurrentView().BackRequested += OnBackRequested;
             Loaded += MainShellPage_Loaded;
+            SizeChanged += (s, e) => ApplySidebarWidth();
+            NuvioAccountService.Instance.AccountChanged += OnAccountChanged;
+            RefreshSidebarProfile();
+        }
+
+        private async void OnAccountChanged(object sender, EventArgs e)
+        {
+            try
+            {
+                await Dispatcher.RunAsync(CoreDispatcherPriority.Normal, RefreshSidebarProfile);
+            }
+            catch
+            {
+            }
+        }
+
+        private void RefreshSidebarProfile()
+        {
+            var account = NuvioAccountService.Instance;
+            var profile = account.ActiveProfile;
+            if (account.IsSignedIn && profile != null)
+            {
+                LabelProfile.Text = profile.DisplayName;
+                ProfileAvatarInitial.Text = profile.Initial;
+                ProfileAvatarBg.Fill = new SolidColorBrush(ParseAvatarColor(profile.AvatarColorHex));
+
+                if (!string.IsNullOrWhiteSpace(profile.AvatarUrl) &&
+                    Uri.TryCreate(profile.AvatarUrl, UriKind.Absolute, out var uri))
+                {
+                    ProfileAvatarBrush.ImageSource = new BitmapImage(uri);
+                    ProfileAvatarImageEllipse.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    ProfileAvatarImageEllipse.Visibility = Visibility.Collapsed;
+                }
+            }
+            else
+            {
+                LabelProfile.Text = account.IsSignedIn ? "Profiles" : "Sign In";
+                ProfileAvatarInitial.Text = account.IsSignedIn ? "P" : "?";
+                var accent = Application.Current.Resources["NuvioAccentBrush"] as Brush;
+                ProfileAvatarBg.Fill = accent ?? new SolidColorBrush(Color.FromArgb(255, 0x2F, 0x6F, 0xED));
+                ProfileAvatarImageEllipse.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private static Color ParseAvatarColor(string hex)
+        {
+            if (!string.IsNullOrWhiteSpace(hex))
+            {
+                string value = hex.Trim().TrimStart('#');
+                try
+                {
+                    if (value.Length == 6)
+                    {
+                        return Color.FromArgb(255,
+                            Convert.ToByte(value.Substring(0, 2), 16),
+                            Convert.ToByte(value.Substring(2, 2), 16),
+                            Convert.ToByte(value.Substring(4, 2), 16));
+                    }
+                    if (value.Length == 3)
+                    {
+                        return Color.FromArgb(255,
+                            Convert.ToByte(new string(value[0], 2), 16),
+                            Convert.ToByte(new string(value[1], 2), 16),
+                            Convert.ToByte(new string(value[2], 2), 16));
+                    }
+                }
+                catch { }
+            }
+            return Color.FromArgb(255, 0x2F, 0x6F, 0xED);
         }
 
         private async void MainShellPage_Loaded(object sender, RoutedEventArgs e)
@@ -79,6 +153,7 @@ namespace NuvioXbox.Views
                     {
                         try
                         {
+                            await account.PullProfilesAsync();
                             await account.PullProfileAddonsAsync();
                         }
                         catch
@@ -163,6 +238,19 @@ namespace NuvioXbox.Views
             }
         }
 
+        private void NavProfile_Click(object sender, RoutedEventArgs e)
+        {
+            SetSidebarExpanded(false);
+            if (NuvioAccountService.Instance.IsSignedIn)
+            {
+                NavigateToProfilePicker();
+            }
+            else
+            {
+                NavigateToAccount();
+            }
+        }
+
         private void NavButton_Click(object sender, RoutedEventArgs e)
         {
             if (sender is Button btn && btn.Tag is string tag)
@@ -188,15 +276,26 @@ namespace NuvioXbox.Views
 
         private void SetSidebarExpanded(bool expanded)
         {
-            SidebarPanel.Width = expanded ? 224 : 76;
+            _sidebarExpanded = expanded;
+            ApplySidebarWidth();
             var vis = expanded ? Visibility.Visible : Visibility.Collapsed;
-            BrandWordmark.Visibility = vis;
+            LabelProfile.Visibility = vis;
             LabelHome.Visibility = vis;
             LabelSearch.Visibility = vis;
             LabelDiscover.Visibility = vis;
             LabelLibrary.Visibility = vis;
             LabelAddons.Visibility = vis;
             LabelSettings.Visibility = vis;
+        }
+
+        private void ApplySidebarWidth()
+        {
+            // UWP Effective Pixels scale 1080p (200%) and 4K (400%) to ~960 epx;
+            // scaling proportionally to ActualWidth also handles non-standard viewports cleanly.
+            double width = ActualWidth > 0 ? ActualWidth : 960;
+            double collapsedWidth = Math.Max(42, Math.Min(64, Math.Round(width * 0.045)));
+            double expandedWidth = Math.Max(126, Math.Min(184, Math.Round(width * 0.135)));
+            SidebarPanel.Width = _sidebarExpanded ? expandedWidth : collapsedWidth;
         }
 
         private static bool IsChildOf(DependencyObject child, DependencyObject parent)

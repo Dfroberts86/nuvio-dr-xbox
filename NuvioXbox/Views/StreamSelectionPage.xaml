@@ -71,11 +71,28 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
 
-                                <StackPanel Grid.Column="0" Width="115" VerticalAlignment="Center" Spacing="6">
-                                    <Border Background="{StaticResource NuvioAccentBrush}" CornerRadius="6" Padding="8,4" HorizontalAlignment="Left">
-                                        <TextBlock Text="{x:Bind QualityTag}" Foreground="{StaticResource NuvioOnAccentBrush}" FontSize="12" FontWeight="Bold" />
-                                    </Border>
+                                <StackPanel Grid.Column="0" Width="125" VerticalAlignment="Center" Spacing="5">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <Border Background="{StaticResource NuvioAccentBrush}" CornerRadius="6" Padding="8,4" HorizontalAlignment="Left">
+                                            <TextBlock Text="{x:Bind QualityTag}" Foreground="{StaticResource NuvioOnAccentBrush}" FontSize="12" FontWeight="Bold" />
+                                        </Border>
+                                        <Border
+                                            Visibility="{x:Bind HasDynamicRangeBadge, Converter={StaticResource BoolToVis}}"
+                                            Background="#33FFD700"
+                                            BorderBrush="#88FFD700"
+                                            BorderThickness="1"
+                                            CornerRadius="6"
+                                            Padding="6,3"
+                                            VerticalAlignment="Center">
+                                            <TextBlock Text="{x:Bind DynamicRangeBadge}" Foreground="#FFFFE066" FontSize="11" FontWeight="Bold" />
+                                        </Border>
+                                    </StackPanel>
                                     <TextBlock Text="{x:Bind SourceKindTag}" Foreground="#FFB3B3B3" FontSize="11" FontWeight="SemiBold" />
+                                    <TextBlock
+                                        Text="{x:Bind FileSizeLabel}"
+                                        Visibility="{x:Bind HasFileSizeLabel, Converter={StaticResource BoolToVis}}"
+                                        Foreground="#FF9E9E9E"
+                                        FontSize="11" />
                                 </StackPanel>
 
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">

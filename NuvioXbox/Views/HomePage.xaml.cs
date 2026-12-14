@@ -235,5 +235,71 @@ namespace NuvioXbox.Views
                 });
             }
         }
+
+        private void ContinueWatchingCard_ContextRequested(UIElement sender, Windows.UI.Xaml.Input.ContextRequestedEventArgs args)
+        {
+            if (sender is FrameworkElement fe && fe.DataContext is WatchProgressItem item)
+            {
+                ShowContinueWatchingMenu(fe, item);
+                args.Handled = true;
+            }
+        }
+
+        private void ContinueWatchingList_KeyDown(object sender, Windows.UI.Xaml.Input.KeyRoutedEventArgs e)
+        {
+            if (e.Key == Windows.System.VirtualKey.GamepadMenu || e.Key == Windows.System.VirtualKey.Application)
+            {
+                var focused = Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() as FrameworkElement;
+                if (focused?.DataContext is WatchProgressItem item)
+                {
+                    ShowContinueWatchingMenu(focused, item);
+                    e.Handled = true;
+                }
+            }
+        }
+
+        private void ShowContinueWatchingMenu(FrameworkElement anchor, WatchProgressItem item)
+        {
+            var flyout = new MenuFlyout();
+
+            var resumeItem = new MenuFlyoutItem { Text = "▶  Resume" };
+            resumeItem.Click += (s, ev) =>
+            {
+                MainShellPage.Current.NavigateToDetail(new DetailNavigationArgs
+                {
+                    Id = item.ContentId,
+                    Type = item.ContentType
+                });
+            };
+            flyout.Items.Add(resumeItem);
+
+            var restartItem = new MenuFlyoutItem { Text = "↺  Restart from Beginning" };
+            restartItem.Click += async (s, ev) =>
+            {
+                await SettingsService.Instance.ResetWatchProgressAsync(item.ContentId, item.VideoId);
+                MainShellPage.Current.NavigateToDetail(new DetailNavigationArgs
+                {
+                    Id = item.ContentId,
+                    Type = item.ContentType
+                });
+            };
+            flyout.Items.Add(restartItem);
+
+            var markWatchedItem = new MenuFlyoutItem { Text = "✓  Mark as Watched" };
+            markWatchedItem.Click += async (s, ev) =>
+            {
+                await SettingsService.Instance.MarkWatchProgressCompletedAsync(item.ContentId, item.VideoId);
+            };
+            flyout.Items.Add(markWatchedItem);
+
+            var removeItem = new MenuFlyoutItem { Text = "✕  Remove from Continue Watching" };
+            removeItem.Click += async (s, ev) =>
+            {
+                await SettingsService.Instance.RemoveWatchProgressAsync(item.ContentId, item.VideoId);
+            };
+            flyout.Items.Add(removeItem);
+
+            flyout.ShowAt(anchor);
+        }
     }
 }

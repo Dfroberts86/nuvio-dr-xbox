@@ -7,9 +7,11 @@ using LibVLCSharp.Platforms.Windows;
 using LibVLCSharp.Shared;
 using NuvioXbox.Models;
 using NuvioXbox.Services;
+using Windows.Graphics.Display.Core;
 using Windows.Media.Core;
 using Windows.Media.Playback;
 using Windows.System;
+using Windows.System.Display;
 using Windows.UI.Core;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
@@ -38,9 +40,12 @@ namespace NuvioXbox.Views
         private WinMediaPlayer _nativePlayer;
         private MediaSource _nativeSource;
         private MediaPlaybackItem _nativeItem;
+        private DispatcherTimer _nativeVideoWatchdogTimer;
         private bool _useNativeEngine = true;
         private bool _nativeFallbackTriggered;
         private bool _nativeExternalSubRequested;
+        private bool _nativeMediaOpened;
+        private bool _nativeTrackHandlersAttached;
 
         // LibVLC fallback player
         private LibVLC _libVLC;
@@ -62,6 +67,15 @@ namespace NuvioXbox.Views
         private long _lastProgressSaveTickMs;
         private long _resumeOverrideMs;
         private int _aspectModeIndex;
+        private int _brightnessPercent = 100;
+        private long _subtitleDelayMs;
+        private bool _upNextShown;
+        private bool _upNextDismissed;
+        private int _upNextCountdownSeconds;
+        private HdmiDisplayMode _originalHdmiMode;
+        private bool _hdmiModeSwitched;
+        private DisplayRequest _displayRequest;
+        private bool _displayRequestActive;
         private List<NuvioXbox.Models.SubtitleTrack> _externalSubtitles = new List<NuvioXbox.Models.SubtitleTrack>();
 
         public PlayerPage()
@@ -89,15 +103,43 @@ namespace NuvioXbox.Views
             _nativeExternalSubRequested = false;
             _lastProgressSaveTickMs = 0;
             _resumeOverrideMs = 0;
+            _subtitleDelayMs = 0;
+            _upNextShown = false;
+            _upNextDismissed = false;
+            _upNextCountdownSeconds = 0;
+            _originalHdmiMode = null;
+            _hdmiModeSwitched = false;
+            UpNextOverlay.Visibility = Visibility.Collapsed;
+            UpdateSubtitleSyncLabel();
 
             _args = e.Parameter as PlayerNavigationArgs;
             if (_args == null) return;
 
-            // Use Native Xbox hardware player by default unless the stream requires custom HTTP proxy headers.
+            _brightnessPercent = SettingsService.Instance.Settings.VideoBrightnessPercent;
+            if (_brightnessPercent < 70 || _brightnessPercent > 160) _brightnessPercent = 100;
+            UpdateBrightnessButtonLabel();
+
             var proxyHeaders = _args.Stream?.BehaviorHints?.ProxyHeaders?.Request;
             bool hasProxyHeaders = proxyHeaders != null && proxyHeaders.Any(kv => !string.IsNullOrWhiteSpace(kv.Value));
-            _useNativeEngine = !hasProxyHeaders;
+            string enginePref = SettingsService.Instance.Settings.PlayerEnginePreference ?? "Auto";
+            if (string.Equals(enginePref, "VLC", StringComparison.OrdinalIgnoreCase))
+            {
+                _useNativeEngine = false;
+            }
+            else if (string.Equals(enginePref, "Native", StringComparison.OrdinalIgnoreCase))
+            {
+                _useNativeEngine = !hasProxyHeaders;
+            }
+            else
+            {
+                _useNativeEngine = !hasProxyHeaders && _brightnessPercent == 100;
+            }
             UpdateEngineButtonLabel();
+
+            if (SettingsService.Instance.Settings.AutoSwitchHdmiHdr && _args.Stream != null)
+            {
+                _ = TryEnableHdmiHdrModeAsync(_args.Stream);
+            }
 
             PlayerTitleText.Text = _args.Title ?? "Playing";
             PlayerSubtitleText.Text = (_args.Season.HasValue && _args.EpisodeNumber.HasValue)
@@ -128,6 +170,19 @@ namespace NuvioXbox.Views
                 SeekToast.Visibility = Visibility.Collapsed;
             };
 
+            _nativeVideoWatchdogTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2500) };
+            _nativeVideoWatchdogTimer.Tick += (s, ev) =>
+            {
+                _nativeVideoWatchdogTimer.Stop();
+                if (_disposed || !_useNativeEngine || _nativeFallbackTriggered || _nativePlayer == null)
+                    return;
+                var session = _nativePlayer.PlaybackSession;
+                if (session.NaturalVideoWidth == 0 || session.NaturalVideoHeight == 0)
+                {
+                    TriggerNativeFallback("Video stream unsupported by native player, switching to VLC...");
+                }
+            };
+
             Window.Current.CoreWindow.KeyDown += CoreWindow_KeyDown;
             PlayPauseButton.Focus(FocusState.Programmatic);
             TryStartPlayback();
@@ -146,6 +201,7 @@ namespace NuvioXbox.Views
             {
             }
             CleanupPlayer();
+            await RestoreHdmiDisplayModeAsync();
         }
 
         private void VideoView_Initialized(object sender, InitializedEventArgs e)
@@ -205,7 +261,12 @@ namespace NuvioXbox.Views
 
                 _nativeSource = MediaSource.CreateFromUri(streamUri);
                 _nativeItem = new MediaPlaybackItem(_nativeSource);
-                _nativeItem.AudioTracksChanged += (s, ev) => RunOnUiSafe(ApplyNativeDefaultTracks);
+                _nativeItem.VideoTracksChanged += (s, ev) => RunOnUiSafe(ValidateNativeTracks);
+                _nativeItem.AudioTracksChanged += (s, ev) => RunOnUiSafe(() =>
+                {
+                    ApplyNativeDefaultTracks();
+                    ValidateNativeTracks();
+                });
                 _nativeItem.TimedMetadataTracksChanged += (s, ev) => RunOnUiSafe(ApplyNativeDefaultTracks);
 
                 _nativePlayer = new WinMediaPlayer
@@ -245,8 +306,22 @@ namespace NuvioXbox.Views
             if (_disposed || _nativePlayer == null) return;
             try
             {
+                _nativeMediaOpened = true;
+                ApplyNativeDefaultTracks();
+                ValidateNativeTracks();
+                if (_nativeFallbackTriggered || !_useNativeEngine || _nativePlayer == null)
+                    return;
+
+                var session = _nativePlayer.PlaybackSession;
+                if (session.NaturalVideoWidth == 0 || session.NaturalVideoHeight == 0)
+                {
+                    _nativeVideoWatchdogTimer?.Stop();
+                    _nativeVideoWatchdogTimer?.Start();
+                }
+
                 BufferingPanel.Visibility = Visibility.Collapsed;
                 PlayPauseButton.Content = "⏸ Pause";
+                ResetOsdTimer();
 
                 long seekTarget = _resumeOverrideMs > 0 ? _resumeOverrideMs : _args.StartPositionMs;
                 if (!_appliedInitialSeek && seekTarget > 5000 && _nativePlayer.PlaybackSession.CanSeek)
@@ -254,8 +329,6 @@ namespace NuvioXbox.Views
                     _appliedInitialSeek = true;
                     _nativePlayer.PlaybackSession.Position = TimeSpan.FromMilliseconds(seekTarget);
                 }
-
-                ApplyNativeDefaultTracks();
 
                 if (!_scrobbledStart && _args != null)
                 {
@@ -274,17 +347,99 @@ namespace NuvioXbox.Views
             }
         }
 
+        private void ValidateNativeTracks()
+        {
+            if (_disposed || !_useNativeEngine || _nativeFallbackTriggered || _nativeItem == null)
+                return;
+
+            try
+            {
+                var vTracks = _nativeItem.VideoTracks;
+                if (vTracks != null && vTracks.Count > 0)
+                {
+                    if (!_nativeTrackHandlersAttached)
+                    {
+                        _nativeTrackHandlersAttached = true;
+                        for (int i = 0; i < vTracks.Count; i++)
+                        {
+                            vTracks[i].OpenFailed += (s, ev) => RunOnUiSafe(() =>
+                                TriggerNativeFallback("Video decoder failed in native player, switching to VLC..."));
+                        }
+                    }
+
+                    int selIdx = vTracks.SelectedIndex >= 0 && vTracks.SelectedIndex < vTracks.Count
+                        ? vTracks.SelectedIndex
+                        : 0;
+                    var activeVideo = vTracks[selIdx];
+                    if (activeVideo?.SupportInfo != null)
+                    {
+                        var status = activeVideo.SupportInfo.DecoderStatus;
+                        if (status != MediaDecoderStatus.FullySupported && status != MediaDecoderStatus.Degraded)
+                        {
+                            TriggerNativeFallback("Video codec unsupported by native player, switching to VLC...");
+                            return;
+                        }
+                    }
+                }
+                else if (_nativeMediaOpened)
+                {
+                    TriggerNativeFallback("No supported video track in native player, switching to VLC...");
+                    return;
+                }
+
+                var aTracks = _nativeItem.AudioTracks;
+                if (_nativeMediaOpened && aTracks != null && aTracks.Count > 0)
+                {
+                    bool anySupportedAudio = false;
+                    for (int i = 0; i < aTracks.Count; i++)
+                    {
+                        var info = aTracks[i]?.SupportInfo;
+                        if (info == null ||
+                            info.DecoderStatus == MediaDecoderStatus.FullySupported ||
+                            info.DecoderStatus == MediaDecoderStatus.Degraded)
+                        {
+                            anySupportedAudio = true;
+                            break;
+                        }
+                    }
+                    if (!anySupportedAudio)
+                    {
+                        TriggerNativeFallback("Audio codec unsupported by native player, switching to VLC...");
+                        return;
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private void TriggerNativeFallback(string message)
+        {
+            if (_disposed || !_useNativeEngine || _nativeFallbackTriggered)
+                return;
+            _nativeFallbackTriggered = true;
+            _nativeVideoWatchdogTimer?.Stop();
+            SwitchToVlcFallback(message);
+        }
+
         private void OnNativePlaybackStateChanged()
         {
             if (_disposed || _nativePlayer == null) return;
             var state = _nativePlayer.PlaybackSession.PlaybackState;
             if (state == MediaPlaybackState.Playing)
             {
+                SetKeepScreenAwake(true);
                 BufferingPanel.Visibility = Visibility.Collapsed;
                 PlayPauseButton.Content = "⏸ Pause";
+                if (OsdOverlay.Visibility == Visibility.Visible && TrackPanel.Visibility == Visibility.Collapsed)
+                {
+                    ResetOsdTimer();
+                }
             }
             else if (state == MediaPlaybackState.Paused)
             {
+                SetKeepScreenAwake(false);
                 PlayPauseButton.Content = "▶ Play";
             }
             else if (state == MediaPlaybackState.Buffering || state == MediaPlaybackState.Opening)
@@ -298,8 +453,7 @@ namespace NuvioXbox.Views
             if (_disposed || !_useNativeEngine) return;
             if (!_nativeFallbackTriggered)
             {
-                _nativeFallbackTriggered = true;
-                SwitchToVlcFallback("Switching to VLC player for this format...");
+                TriggerNativeFallback("Switching to VLC player for this format...");
             }
             else
             {
@@ -344,21 +498,27 @@ namespace NuvioXbox.Views
 
                 Core.Initialize();
 
+                bool useHwDecode = SettingsService.Instance.Settings.HardwareDecoding;
                 var options = new List<string>(_swapChainOptions ?? Array.Empty<string>())
                 {
                     "--audio-language=en,eng,english",
                     "--sub-language=en,eng,english",
                     "--sub-text-scale=75",
-                    "--network-caching=5000",
-                    "--file-caching=3000",
+                    "--network-caching=4000",
+                    "--file-caching=2000",
                     "--live-caching=3000",
                     "--no-spdif",
-                    "--no-audio-time-stretch",
-                    "--avcodec-threads=4"
+                    "--audio-time-stretch"
                 };
-                if (!SettingsService.Instance.Settings.HardwareDecoding)
+                if (useHwDecode)
+                {
+                    options.Add("--avcodec-hw=d3d11va");
+                }
+                else
                 {
                     options.Add("--avcodec-hw=none");
+                    options.Add("--avcodec-fast");
+                    options.Add("--avcodec-skiploopfilter=1");
                 }
 
                 try
@@ -372,13 +532,14 @@ namespace NuvioXbox.Views
                         "--audio-language=en,eng,english",
                         "--sub-language=en,eng,english",
                         "--sub-text-scale=75",
-                        "--network-caching=5000",
-                        "--file-caching=3000",
+                        "--network-caching=4000",
+                        "--file-caching=2000",
                         "--live-caching=3000",
                         "--no-spdif",
-                        "--no-audio-time-stretch",
-                        "--avcodec-threads=4",
-                        "--avcodec-hw=none"
+                        "--audio-time-stretch",
+                        "--avcodec-hw=none",
+                        "--avcodec-fast",
+                        "--avcodec-skiploopfilter=1"
                     };
                     _libVLC = new LibVLC(swOptions.ToArray());
                 }
@@ -386,13 +547,27 @@ namespace NuvioXbox.Views
                 _mediaPlayer = new VlcMediaPlayer(_libVLC);
                 VideoView.MediaPlayer = _mediaPlayer;
 
+                int lastBufferingPct = -1;
                 _mediaPlayer.Playing += (s, ev) => RunOnUiSafe(OnVlcPlaying);
-                _mediaPlayer.Paused += (s, ev) => RunOnUiSafe(() => PlayPauseButton.Content = "▶ Play");
-                _mediaPlayer.Buffering += (s, ev) => RunOnUiSafe(() =>
+                _mediaPlayer.Paused += (s, ev) => RunOnUiSafe(() =>
                 {
-                    BufferingPanel.Visibility = ev.Cache < 100f ? Visibility.Visible : Visibility.Collapsed;
-                    BufferingText.Text = $"Buffering {(int)ev.Cache}%...";
+                    SetKeepScreenAwake(false);
+                    PlayPauseButton.Content = "▶ Play";
                 });
+                _mediaPlayer.Buffering += (s, ev) =>
+                {
+                    int pct = (int)ev.Cache;
+                    if (pct == lastBufferingPct && pct < 100) return;
+                    lastBufferingPct = pct;
+                    RunOnUiSafe(() =>
+                    {
+                        BufferingPanel.Visibility = pct < 100 ? Visibility.Visible : Visibility.Collapsed;
+                        if (pct < 100)
+                        {
+                            BufferingText.Text = $"Buffering {pct}%...";
+                        }
+                    });
+                };
                 _mediaPlayer.EncounteredError += (s, ev) => RunOnUiSafe(() =>
                 {
                     BufferingPanel.Visibility = Visibility.Visible;
@@ -401,7 +576,7 @@ namespace NuvioXbox.Views
                 _mediaPlayer.EndReached += (s, ev) => RunOnUiSafe(OnEndReached);
 
                 _currentMedia = new Media(_libVLC, streamUri);
-                _currentMedia.AddOption(":network-caching=5000");
+                _currentMedia.AddOption(":network-caching=4000");
                 _currentMedia.AddOption(":http-reconnect");
                 _currentMedia.AddOption(":sub-text-scale=75");
                 var headers = _args.Stream?.BehaviorHints?.ProxyHeaders?.Request;
@@ -455,8 +630,12 @@ namespace NuvioXbox.Views
             try
             {
                 if (_disposed || _mediaPlayer == null) return;
+                SetKeepScreenAwake(true);
+                ApplyVlcBrightness();
+                ApplyVlcSubtitleDelay();
                 BufferingPanel.Visibility = Visibility.Collapsed;
                 PlayPauseButton.Content = "⏸ Pause";
+                ResetOsdTimer();
 
                 long seekTarget = _resumeOverrideMs > 0 ? _resumeOverrideMs : (_args?.StartPositionMs ?? 0);
                 if (!_appliedInitialSeek && seekTarget > 5000 && _mediaPlayer.IsSeekable)
@@ -497,6 +676,7 @@ namespace NuvioXbox.Views
         {
             try
             {
+                SetKeepScreenAwake(false);
                 if (_disposed) return;
                 await SaveProgressAsync(isStopping: true);
                 if (SettingsService.Instance.Settings.AutoPlayNextEpisode && TryGetNextEpisode(out var nextEp))
@@ -558,19 +738,37 @@ namespace NuvioXbox.Views
             {
                 if (_nativeItem.AudioTracks != null && _nativeItem.AudioTracks.Count > 1)
                 {
-                    int cur = _nativeItem.AudioTracks.SelectedIndex;
-                    bool curIsEng = cur >= 0 && cur < _nativeItem.AudioTracks.Count &&
-                        (IsEnglishTrackName(_nativeItem.AudioTracks[cur].Language) || IsEnglishTrackName(_nativeItem.AudioTracks[cur].Label));
-                    if (!curIsEng)
+                    bool IsAudioSupported(Windows.Media.Core.AudioTrack t)
                     {
+                        var info = t?.SupportInfo;
+                        return info == null ||
+                               info.DecoderStatus == MediaDecoderStatus.FullySupported ||
+                               info.DecoderStatus == MediaDecoderStatus.Degraded;
+                    }
+
+                    int cur = _nativeItem.AudioTracks.SelectedIndex;
+                    bool curOk = cur >= 0 && cur < _nativeItem.AudioTracks.Count &&
+                        IsAudioSupported(_nativeItem.AudioTracks[cur]) &&
+                        (IsEnglishTrackName(_nativeItem.AudioTracks[cur].Language) || IsEnglishTrackName(_nativeItem.AudioTracks[cur].Label));
+                    if (!curOk)
+                    {
+                        int firstSupported = -1;
+                        int engSupported = -1;
                         for (int i = 0; i < _nativeItem.AudioTracks.Count; i++)
                         {
                             var t = _nativeItem.AudioTracks[i];
+                            if (!IsAudioSupported(t)) continue;
+                            if (firstSupported < 0) firstSupported = i;
                             if (IsEnglishTrackName(t.Language) || IsEnglishTrackName(t.Label))
                             {
-                                _nativeItem.AudioTracks.SelectedIndex = i;
+                                engSupported = i;
                                 break;
                             }
+                        }
+                        int targetAudio = engSupported >= 0 ? engSupported : firstSupported;
+                        if (targetAudio >= 0 && targetAudio != cur)
+                        {
+                            _nativeItem.AudioTracks.SelectedIndex = targetAudio;
                         }
                     }
                 }
@@ -734,6 +932,8 @@ namespace NuvioXbox.Views
                         _lastProgressSaveTickMs = nowMs;
                         await SaveProgressAsync(isStopping: false);
                     }
+
+                    UpdateUpNextCountdown(timeMs, lenMs);
                 }
             }
             catch
@@ -781,6 +981,11 @@ namespace NuvioXbox.Views
             if (TrackPanel.Visibility == Visibility.Visible)
             {
                 CloseTrackPanel();
+                return true;
+            }
+            if (UpNextOverlay.Visibility == Visibility.Visible)
+            {
+                DismissUpNext();
                 return true;
             }
             if (OsdOverlay.Visibility == Visibility.Visible)
@@ -956,6 +1161,85 @@ namespace NuvioXbox.Views
             EngineButton.Content = _useNativeEngine ? "Player: Native" : "Player: VLC";
         }
 
+        private void UpdateBrightnessButtonLabel()
+        {
+            BrightnessButton.Content = $"Bright: {_brightnessPercent}%";
+        }
+
+        private void ApplyVlcBrightness()
+        {
+            if (_mediaPlayer == null) return;
+            try
+            {
+                if (_brightnessPercent == 100)
+                {
+                    _mediaPlayer.SetAdjustInt(VideoAdjustOption.Enable, 0);
+                }
+                else
+                {
+                    float scale = _brightnessPercent / 100f;
+                    float gamma = _brightnessPercent > 100
+                        ? 1.0f + ((_brightnessPercent - 100) / 100f) * 0.65f
+                        : 1.0f;
+                    _mediaPlayer.SetAdjustInt(VideoAdjustOption.Enable, 1);
+                    _mediaPlayer.SetAdjustFloat(VideoAdjustOption.Brightness, scale);
+                    _mediaPlayer.SetAdjustFloat(VideoAdjustOption.Gamma, gamma);
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private async void BrightnessButton_Click(object sender, RoutedEventArgs e)
+        {
+            int[] presets = { 100, 115, 130, 145, 85 };
+            int idx = Array.IndexOf(presets, _brightnessPercent);
+            _brightnessPercent = presets[(idx + 1) % presets.Length];
+            UpdateBrightnessButtonLabel();
+
+            SettingsService.Instance.Settings.VideoBrightnessPercent = _brightnessPercent;
+            try
+            {
+                await SettingsService.Instance.SaveSettingsAsync();
+            }
+            catch
+            {
+            }
+
+            if (_useNativeEngine && _brightnessPercent != 100)
+            {
+                SwitchToVlcFallback($"Applying {_brightnessPercent}% brightness in VLC...");
+            }
+            else if (!_useNativeEngine)
+            {
+                ApplyVlcBrightness();
+                ShowSeekToast($"Brightness: {_brightnessPercent}%");
+            }
+            ResetOsdTimer();
+        }
+
+        private void SetKeepScreenAwake(bool active)
+        {
+            try
+            {
+                if (active && !_displayRequestActive)
+                {
+                    if (_displayRequest == null) _displayRequest = new DisplayRequest();
+                    _displayRequest.RequestActive();
+                    _displayRequestActive = true;
+                }
+                else if (!active && _displayRequestActive)
+                {
+                    _displayRequest?.RequestRelease();
+                    _displayRequestActive = false;
+                }
+            }
+            catch
+            {
+            }
+        }
+
         private void EngineButton_Click(object sender, RoutedEventArgs e)
         {
             long currentMs = GetCurrentPositionMs();
@@ -1002,7 +1286,7 @@ namespace NuvioXbox.Views
                     }
                 }
             }
-            OpenTrackPanel("Audio Tracks", choices);
+            OpenTrackPanel("Audio Tracks", choices, showSubtitleSync: false);
         }
 
         private void SubtitlesButton_Click(object sender, RoutedEventArgs e)
@@ -1044,12 +1328,14 @@ namespace NuvioXbox.Views
                 choices.Add(new PlayerTrackChoice { Label = $"Addon: {ext.DisplayLabel}", ExternalSubUrl = ext.Url });
             }
 
-            OpenTrackPanel("Subtitles", choices);
+            OpenTrackPanel("Subtitles", choices, showSubtitleSync: true);
         }
 
-        private async void OpenTrackPanel(string title, List<PlayerTrackChoice> choices)
+        private async void OpenTrackPanel(string title, List<PlayerTrackChoice> choices, bool showSubtitleSync)
         {
             TrackPanelTitle.Text = title;
+            SubtitleSyncBar.Visibility = showSubtitleSync ? Visibility.Visible : Visibility.Collapsed;
+            UpdateSubtitleSyncLabel();
             TrackPanelList.ItemsSource = choices;
             OsdOverlay.IsHitTestVisible = false;
             TrackPanel.Visibility = Visibility.Visible;
@@ -1211,6 +1497,28 @@ namespace NuvioXbox.Views
 
         private void NextEpisodeButton_Click(object sender, RoutedEventArgs e)
         {
+            NavigateToNextEpisode();
+        }
+
+        private void UpNextPlayNow_Click(object sender, RoutedEventArgs e)
+        {
+            NavigateToNextEpisode();
+        }
+
+        private void UpNextDismiss_Click(object sender, RoutedEventArgs e)
+        {
+            DismissUpNext();
+        }
+
+        private void DismissUpNext()
+        {
+            _upNextDismissed = true;
+            UpNextOverlay.Visibility = Visibility.Collapsed;
+        }
+
+        private void NavigateToNextEpisode()
+        {
+            UpNextOverlay.Visibility = Visibility.Collapsed;
             if (TryGetNextEpisode(out var nextEp))
             {
                 MainShellPage.Current.NavigateToStreams(new StreamNavigationArgs
@@ -1227,6 +1535,158 @@ namespace NuvioXbox.Views
             }
         }
 
+        private void UpdateUpNextCountdown(long timeMs, long lenMs)
+        {
+            if (_disposed || _upNextDismissed || !SettingsService.Instance.Settings.AutoPlayNextEpisode)
+                return;
+            if (lenMs < 60000) return;
+
+            long remainingMs = lenMs - timeMs;
+            if (!_upNextShown)
+            {
+                if (remainingMs <= 30000 && remainingMs > 2000 && IsCurrentlyPlaying() && TryGetNextEpisode(out var nextEp))
+                {
+                    _upNextShown = true;
+                    _upNextCountdownSeconds = 10;
+                    UpNextTitleText.Text = $"S{nextEp.Season:D2}E{nextEp.Episode:D2} • {nextEp.Title}";
+                    UpNextCountdownText.Text = $"UP NEXT IN {_upNextCountdownSeconds}s";
+                    UpNextOverlay.Visibility = Visibility.Visible;
+                    if (OsdOverlay.Visibility == Visibility.Collapsed && TrackPanel.Visibility == Visibility.Collapsed)
+                    {
+                        UpNextPlayNowButton.Focus(FocusState.Programmatic);
+                    }
+                }
+            }
+            else if (UpNextOverlay.Visibility == Visibility.Visible && IsCurrentlyPlaying())
+            {
+                _upNextCountdownSeconds--;
+                if (_upNextCountdownSeconds <= 0)
+                {
+                    NavigateToNextEpisode();
+                }
+                else
+                {
+                    UpNextCountdownText.Text = $"UP NEXT IN {_upNextCountdownSeconds}s";
+                }
+            }
+        }
+
+        private void UpdateSubtitleSyncLabel()
+        {
+            double sec = _subtitleDelayMs / 1000.0;
+            string sign = sec > 0 ? "+" : string.Empty;
+            SubtitleSyncLabel.Text = $"Subtitle Sync: {sign}{sec:0.0}s";
+        }
+
+        private void ApplyVlcSubtitleDelay()
+        {
+            if (_mediaPlayer == null) return;
+            try
+            {
+                _mediaPlayer.SetSpuDelay(_subtitleDelayMs * 1000L);
+            }
+            catch
+            {
+            }
+        }
+
+        private void AdjustSubtitleDelay(long deltaMs)
+        {
+            _subtitleDelayMs = deltaMs == 0 ? 0 : Math.Max(-30000, Math.Min(30000, _subtitleDelayMs + deltaMs));
+            UpdateSubtitleSyncLabel();
+
+            if (_useNativeEngine && _subtitleDelayMs != 0)
+            {
+                CloseTrackPanel();
+                SwitchToVlcFallback($"Applying subtitle sync ({_subtitleDelayMs / 1000.0:+0.0;-0.0;0.0}s) in VLC...");
+                return;
+            }
+
+            ApplyVlcSubtitleDelay();
+            ShowSeekToast($"Subtitle Sync: {_subtitleDelayMs / 1000.0:+0.0;-0.0;0.0}s");
+        }
+
+        private void SubSyncMinus_Click(object sender, RoutedEventArgs e) => AdjustSubtitleDelay(-500);
+        private void SubSyncReset_Click(object sender, RoutedEventArgs e) => AdjustSubtitleDelay(0);
+        private void SubSyncPlus_Click(object sender, RoutedEventArgs e) => AdjustSubtitleDelay(500);
+
+        private async Task TryEnableHdmiHdrModeAsync(StreamItem stream)
+        {
+            if (stream == null || (!stream.HasDolbyVision && !stream.HasHdr10))
+                return;
+
+            try
+            {
+                var hdmi = HdmiDisplayInformation.GetForCurrentView();
+                if (hdmi == null) return;
+
+                var current = hdmi.GetCurrentDisplayMode();
+                var supported = hdmi.GetSupportedDisplayModes();
+                if (current == null || supported == null || supported.Count == 0)
+                    return;
+
+                HdmiDisplayMode bestMode = null;
+                HdmiDisplayHdrOption hdrOption = HdmiDisplayHdrOption.None;
+
+                if (stream.HasDolbyVision)
+                {
+                    bestMode = supported.FirstOrDefault(m =>
+                        m.ResolutionWidthInRawPixels == current.ResolutionWidthInRawPixels &&
+                        m.ResolutionHeightInRawPixels == current.ResolutionHeightInRawPixels &&
+                        m.IsDolbyVisionLowLatencySupported);
+                    if (bestMode != null)
+                    {
+                        hdrOption = HdmiDisplayHdrOption.DolbyVisionLowLatency;
+                    }
+                }
+
+                if (bestMode == null && stream.HasHdr10)
+                {
+                    bestMode = supported.FirstOrDefault(m =>
+                        m.ResolutionWidthInRawPixels == current.ResolutionWidthInRawPixels &&
+                        m.ResolutionHeightInRawPixels == current.ResolutionHeightInRawPixels &&
+                        (m.Is2086MetadataSupported || m.ColorSpace == HdmiDisplayColorSpace.BT2020));
+                    if (bestMode != null)
+                    {
+                        hdrOption = HdmiDisplayHdrOption.Eotf2084;
+                    }
+                }
+
+                if (bestMode != null && hdrOption != HdmiDisplayHdrOption.None)
+                {
+                    _originalHdmiMode = current;
+                    bool switched = await hdmi.RequestSetCurrentDisplayModeAsync(bestMode, hdrOption);
+                    _hdmiModeSwitched = switched;
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private async Task RestoreHdmiDisplayModeAsync()
+        {
+            if (!_hdmiModeSwitched || _originalHdmiMode == null)
+                return;
+
+            _hdmiModeSwitched = false;
+            try
+            {
+                var hdmi = HdmiDisplayInformation.GetForCurrentView();
+                if (hdmi != null)
+                {
+                    await hdmi.RequestSetCurrentDisplayModeAsync(_originalHdmiMode, HdmiDisplayHdrOption.EotfSdr);
+                }
+            }
+            catch
+            {
+            }
+            finally
+            {
+                _originalHdmiMode = null;
+            }
+        }
+
         private void ExitPlayerButton_Click(object sender, RoutedEventArgs e)
         {
             MainShellPage.Current.GoBack();
@@ -1236,6 +1696,9 @@ namespace NuvioXbox.Views
         {
             try
             {
+                _nativeVideoWatchdogTimer?.Stop();
+                _nativeMediaOpened = false;
+                _nativeTrackHandlersAttached = false;
                 if (_nativePlayer != null)
                 {
                     _nativePlayer.Pause();
@@ -1275,6 +1738,7 @@ namespace NuvioXbox.Views
 
         private void CleanupPlayer()
         {
+            SetKeepScreenAwake(false);
             _progressTimer?.Stop();
             _osdHideTimer?.Stop();
             _seekToastTimer?.Stop();

@@ -5,6 +5,8 @@ namespace NuvioXbox.Models
         public int ProfileIndex { get; set; }
         public string Name { get; set; }
         public string AvatarColorHex { get; set; }
+        public string AvatarId { get; set; }
+        public string AvatarUrl { get; set; }
         public bool PinEnabled { get; set; }
         public bool UsesPrimaryAddons { get; set; }
 

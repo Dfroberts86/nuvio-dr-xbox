@@ -76,5 +76,9 @@ namespace NuvioXbox.Models
         public string TraktClientSecret { get; set; } = string.Empty;
         public bool TraktScrobblingEnabled { get; set; } = true;
         public bool AskProfileAtLaunch { get; set; } = true;
+        public int VideoBrightnessPercent { get; set; } = 100;
+        public bool AutoPlayBestStream { get; set; } = false;
+        public string PlayerEnginePreference { get; set; } = "Auto";
+        public bool AutoSwitchHdmiHdr { get; set; } = true;
     }
 }

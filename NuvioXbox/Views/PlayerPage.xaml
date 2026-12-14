@@ -47,7 +47,7 @@
         </Border>
 
         <!-- OSD Controls Overlay -->
-        <Grid x:Name="OsdOverlay" Background="#88000000" Visibility="Visible">
+        <Grid x:Name="OsdOverlay" Background="Transparent" Visibility="Visible">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -55,7 +55,13 @@
             </Grid.RowDefinitions>
 
             <!-- Top Bar -->
-            <Grid Grid.Row="0" Padding="36,28,36,16">
+            <Grid Grid.Row="0" Padding="36,28,36,24">
+                <Grid.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#CC000000" Offset="0.0" />
+                        <GradientStop Color="#00000000" Offset="1.0" />
+                    </LinearGradientBrush>
+                </Grid.Background>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
@@ -71,6 +77,7 @@
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10">
                     <Button x:Name="EngineButton" Content="Player: Native" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="EngineButton_Click" />
+                    <Button x:Name="BrightnessButton" Content="Bright: 100%" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="BrightnessButton_Click" />
                     <Button x:Name="AudioTracksButton" Content="Audio" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="AudioTracksButton_Click" />
                     <Button x:Name="SubtitlesButton" Content="Subtitles" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="SubtitlesButton_Click" />
                     <Button x:Name="AspectButton" Content="Aspect: Fit" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="AspectButton_Click" />
@@ -79,7 +86,13 @@
             </Grid>
 
             <!-- Bottom Transport Bar -->
-            <StackPanel Grid.Row="2" Padding="36,16,36,32" Spacing="12">
+            <StackPanel Grid.Row="2" Padding="36,24,36,32" Spacing="12">
+                <StackPanel.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#00000000" Offset="0.0" />
+                        <GradientStop Color="#CC000000" Offset="1.0" />
+                    </LinearGradientBrush>
+                </StackPanel.Background>
                 <Grid ColumnSpacing="14">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
@@ -108,10 +121,33 @@
             </StackPanel>
         </Grid>
 
+        <!-- Up Next Episode Countdown Card -->
+        <Border
+            x:Name="UpNextOverlay"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Bottom"
+            Margin="0,0,44,128"
+            Padding="20,16"
+            Width="360"
+            CornerRadius="14"
+            Background="#EE141414"
+            BorderBrush="{StaticResource NuvioAccentBrush}"
+            BorderThickness="1.5"
+            Visibility="Collapsed">
+            <StackPanel Spacing="10">
+                <TextBlock x:Name="UpNextCountdownText" Text="UP NEXT IN 10s" Foreground="{StaticResource NuvioAccentBrush}" FontSize="12" FontWeight="Bold" />
+                <TextBlock x:Name="UpNextTitleText" Text="Next Episode" Foreground="White" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="2" />
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                    <Button x:Name="UpNextPlayNowButton" Content="▶ Play Now" Style="{StaticResource NuvioPrimaryButtonStyle}" Click="UpNextPlayNow_Click" />
+                    <Button x:Name="UpNextDismissButton" Content="Dismiss" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="UpNextDismiss_Click" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
         <!-- Track Selection Side Panel -->
         <Border
             x:Name="TrackPanel"
-            Width="380"
+            Width="400"
             HorizontalAlignment="Right"
             Background="#EE141414"
             BorderBrush="#33FFFFFF"
@@ -123,18 +159,27 @@
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
-                <TextBlock x:Name="TrackPanelTitle" Grid.Row="0" Text="Tracks" Foreground="White" FontSize="22" FontWeight="Bold" Margin="0,0,0,16" />
-                <ListView x:Name="TrackPanelList" Grid.Row="1" SelectionMode="None" IsItemClickEnabled="True" ItemClick="TrackPanelList_ItemClick">
+                <TextBlock x:Name="TrackPanelTitle" Grid.Row="0" Text="Tracks" Foreground="White" FontSize="22" FontWeight="Bold" Margin="0,0,0,12" />
+                <StackPanel x:Name="SubtitleSyncBar" Grid.Row="1" Spacing="8" Margin="0,0,0,14" Visibility="Collapsed">
+                    <TextBlock x:Name="SubtitleSyncLabel" Text="Subtitle Sync: 0.0s" Foreground="#FFCCCCCC" FontSize="13" FontWeight="SemiBold" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="-0.5s" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="SubSyncMinus_Click" />
+                        <Button Content="Reset" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="SubSyncReset_Click" />
+                        <Button Content="+0.5s" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="SubSyncPlus_Click" />
+                    </StackPanel>
+                </StackPanel>
+                <ListView x:Name="TrackPanelList" Grid.Row="2" SelectionMode="None" IsItemClickEnabled="True" ItemClick="TrackPanelList_ItemClick">
                     <ListView.ItemTemplate>
                         <DataTemplate>
                             <TextBlock Text="{Binding Label}" Foreground="White" FontSize="15" Padding="6,10" TextWrapping="Wrap" />
                         </DataTemplate>
                     </ListView.ItemTemplate>
                 </ListView>
-                <Button x:Name="CloseTrackPanelButton" Grid.Row="2" Content="Close" Style="{StaticResource NuvioSecondaryButtonStyle}" HorizontalAlignment="Stretch" Click="CloseTrackPanel_Click" />
+                <Button x:Name="CloseTrackPanelButton" Grid.Row="3" Content="Close" Style="{StaticResource NuvioSecondaryButtonStyle}" HorizontalAlignment="Stretch" Click="CloseTrackPanel_Click" />
             </Grid>
         </Border>
     </Grid>

@@ -29,7 +29,19 @@ namespace NuvioXbox.Views
                 ThemeCombo.ItemsSource = Enum.GetValues(typeof(AppThemeName)).Cast<AppThemeName>().ToList();
                 ThemeCombo.SelectedItem = s.Theme;
                 AmoledToggle.IsOn = s.AmoledMode;
+
+                var engines = new[] { "Auto (Native + VLC Fallback)", "VLC", "Native" };
+                PlayerEngineCombo.ItemsSource = engines;
+                if (string.Equals(s.PlayerEnginePreference, "VLC", StringComparison.OrdinalIgnoreCase))
+                    PlayerEngineCombo.SelectedIndex = 1;
+                else if (string.Equals(s.PlayerEnginePreference, "Native", StringComparison.OrdinalIgnoreCase))
+                    PlayerEngineCombo.SelectedIndex = 2;
+                else
+                    PlayerEngineCombo.SelectedIndex = 0;
+
                 HardwareDecodeToggle.IsOn = s.HardwareDecoding;
+                AutoPlayBestStreamToggle.IsOn = s.AutoPlayBestStream;
+                AutoSwitchHdmiHdrToggle.IsOn = s.AutoSwitchHdmiHdr;
                 AutoPlayNextToggle.IsOn = s.AutoPlayNextEpisode;
                 SeekSecondsBox.Text = s.SeekStepSeconds.ToString();
 
@@ -70,10 +82,24 @@ namespace NuvioXbox.Views
             await SettingsService.Instance.SaveSettingsAsync();
         }
 
+        private async void PlayerEngineCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_loading) return;
+            switch (PlayerEngineCombo.SelectedIndex)
+            {
+                case 1: SettingsService.Instance.Settings.PlayerEnginePreference = "VLC"; break;
+                case 2: SettingsService.Instance.Settings.PlayerEnginePreference = "Native"; break;
+                default: SettingsService.Instance.Settings.PlayerEnginePreference = "Auto"; break;
+            }
+            await SettingsService.Instance.SaveSettingsAsync();
+        }
+
         private async void PlaybackOption_Changed(object sender, RoutedEventArgs e)
         {
             if (_loading) return;
             SettingsService.Instance.Settings.HardwareDecoding = HardwareDecodeToggle.IsOn;
+            SettingsService.Instance.Settings.AutoPlayBestStream = AutoPlayBestStreamToggle.IsOn;
+            SettingsService.Instance.Settings.AutoSwitchHdmiHdr = AutoSwitchHdmiHdrToggle.IsOn;
             SettingsService.Instance.Settings.AutoPlayNextEpisode = AutoPlayNextToggle.IsOn;
             SettingsService.Instance.Settings.TraktScrobblingEnabled = TraktScrobbleToggle.IsOn;
             await SettingsService.Instance.SaveSettingsAsync();

@@ -57,12 +57,16 @@
 
             <!-- Continue Watching Section -->
             <StackPanel x:Name="ContinueWatchingSection" Spacing="12" Visibility="Collapsed">
-                <TextBlock Text="Continue Watching" Foreground="White" FontSize="22" FontWeight="SemiBold" />
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <TextBlock Text="Continue Watching" Foreground="White" FontSize="22" FontWeight="SemiBold" />
+                    <TextBlock Text="Press Menu for options" Foreground="{StaticResource NuvioTextMutedBrush}" FontSize="12" VerticalAlignment="Bottom" Margin="0,0,0,3" />
+                </StackPanel>
                 <ListView
                     x:Name="ContinueWatchingList"
                     SelectionMode="None"
                     IsItemClickEnabled="True"
                     ItemClick="ContinueWatchingList_ItemClick"
+                    KeyDown="ContinueWatchingList_KeyDown"
                     ScrollViewer.HorizontalScrollBarVisibility="Auto"
                     ScrollViewer.VerticalScrollBarVisibility="Disabled">
                     <ListView.ItemsPanel>
@@ -79,7 +83,14 @@
                     </ListView.ItemContainerStyle>
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="models:WatchProgressItem">
-                            <Border Width="280" Height="175" CornerRadius="12" Background="{StaticResource NuvioCardBrush}" BorderBrush="#26FFFFFF" BorderThickness="1">
+                            <Border
+                                Width="280"
+                                Height="175"
+                                CornerRadius="12"
+                                Background="{StaticResource NuvioCardBrush}"
+                                BorderBrush="#26FFFFFF"
+                                BorderThickness="1"
+                                ContextRequested="ContinueWatchingCard_ContextRequested">
                                 <Grid>
                                     <Image Source="{x:Bind Backdrop, Converter={StaticResource SafeImageSource}}" Stretch="UniformToFill" Opacity="0.7" />
                                     <Border VerticalAlignment="Bottom" Background="#CC0D0D0D" Padding="12,10">

@@ -11,72 +11,74 @@
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
-        <!-- NuvioTV Left Sidebar Rail -->
+        <!-- Compact Floating Left Sidebar Rail -->
         <Border
             x:Name="SidebarPanel"
             Grid.Column="0"
-            Width="76"
+            Width="44"
+            VerticalAlignment="Center"
+            Margin="10,0,0,0"
+            CornerRadius="14"
             Background="{StaticResource NuvioElevatedBrush}"
-            BorderBrush="#1AFFFFFF"
-            BorderThickness="0,0,1,0"
-            Padding="10,28,10,24">
-            <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
+            BorderBrush="#22FFFFFF"
+            BorderThickness="1"
+            Padding="5,10,5,10">
+            <StackPanel Spacing="4" GotFocus="Sidebar_GotFocus" LostFocus="Sidebar_LostFocus">
+                <!-- Active Profile Switcher -->
+                <Button x:Name="NavProfile" Style="{StaticResource NuvioSidebarItemStyle}" Click="NavProfile_Click" ToolTipService.ToolTip="Switch Profile" Margin="0,0,0,4">
+                    <StackPanel Orientation="Horizontal" Spacing="9">
+                        <Grid Width="22" Height="22" Margin="-4,0,0,0">
+                            <Ellipse x:Name="ProfileAvatarBg" Width="22" Height="22" Fill="{StaticResource NuvioAccentBrush}" />
+                            <TextBlock x:Name="ProfileAvatarInitial" Text="?" Foreground="White" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <Ellipse x:Name="ProfileAvatarImageEllipse" Width="22" Height="22" Visibility="Collapsed">
+                                <Ellipse.Fill>
+                                    <ImageBrush x:Name="ProfileAvatarBrush" Stretch="UniformToFill" />
+                                </Ellipse.Fill>
+                            </Ellipse>
+                        </Grid>
+                        <TextBlock x:Name="LabelProfile" Text="Profile" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="78" VerticalAlignment="Center" Visibility="Collapsed" />
+                    </StackPanel>
+                </Button>
 
-                <!-- Brand Header -->
-                <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="12" Margin="8,0,0,28">
-                    <Image Source="ms-appx:///Assets/app_logo_mark.png" Width="34" Height="34" />
-                    <Image x:Name="BrandWordmark" Source="ms-appx:///Assets/app_logo_wordmark.png" Height="22" Visibility="Collapsed" />
-                </StackPanel>
+                <Rectangle Height="1" Fill="#1AFFFFFF" Margin="4,0,4,4" />
 
-                <!-- Main Nav Items -->
-                <StackPanel Grid.Row="1" Spacing="6" GotFocus="Sidebar_GotFocus" LostFocus="Sidebar_LostFocus">
-                    <Button x:Name="NavHome" Style="{StaticResource NuvioSidebarItemStyle}" Click="NavButton_Click" Tag="Home" ToolTipService.ToolTip="Home">
-                        <StackPanel Orientation="Horizontal" Spacing="14">
-                            <FontIcon Glyph="&#xE80F;" FontSize="18" />
-                            <TextBlock x:Name="LabelHome" Text="Home" FontSize="16" FontWeight="SemiBold" Visibility="Collapsed" />
-                        </StackPanel>
-                    </Button>
-                    <Button x:Name="NavSearch" Style="{StaticResource NuvioSidebarItemStyle}" Click="NavButton_Click" Tag="Search" ToolTipService.ToolTip="Search">
-                        <StackPanel Orientation="Horizontal" Spacing="14">
-                            <FontIcon Glyph="&#xE721;" FontSize="18" />
-                            <TextBlock x:Name="LabelSearch" Text="Search" FontSize="16" FontWeight="SemiBold" Visibility="Collapsed" />
-                        </StackPanel>
-                    </Button>
-                    <Button x:Name="NavDiscover" Style="{StaticResource NuvioSidebarItemStyle}" Click="NavButton_Click" Tag="Discover" ToolTipService.ToolTip="Discover">
-                        <StackPanel Orientation="Horizontal" Spacing="14">
-                            <FontIcon Glyph="&#xE774;" FontSize="18" />
-                            <TextBlock x:Name="LabelDiscover" Text="Discover" FontSize="16" FontWeight="SemiBold" Visibility="Collapsed" />
-                        </StackPanel>
-                    </Button>
-                    <Button x:Name="NavLibrary" Style="{StaticResource NuvioSidebarItemStyle}" Click="NavButton_Click" Tag="Library" ToolTipService.ToolTip="Library">
-                        <StackPanel Orientation="Horizontal" Spacing="14">
-                            <FontIcon Glyph="&#xE8F1;" FontSize="18" />
-                            <TextBlock x:Name="LabelLibrary" Text="Library" FontSize="16" FontWeight="SemiBold" Visibility="Collapsed" />
-                        </StackPanel>
-                    </Button>
-                    <Button x:Name="NavAddons" Style="{StaticResource NuvioSidebarItemStyle}" Click="NavButton_Click" Tag="Addons" ToolTipService.ToolTip="Addons">
-                        <StackPanel Orientation="Horizontal" Spacing="14">
-                            <FontIcon Glyph="&#xEA86;" FontSize="18" />
-                            <TextBlock x:Name="LabelAddons" Text="Addons" FontSize="16" FontWeight="SemiBold" Visibility="Collapsed" />
-                        </StackPanel>
-                    </Button>
-                </StackPanel>
-
-                <!-- Bottom Settings -->
-                <StackPanel Grid.Row="2" Spacing="6" GotFocus="Sidebar_GotFocus" LostFocus="Sidebar_LostFocus">
-                    <Button x:Name="NavSettings" Style="{StaticResource NuvioSidebarItemStyle}" Click="NavButton_Click" Tag="Settings" ToolTipService.ToolTip="Settings">
-                        <StackPanel Orientation="Horizontal" Spacing="14">
-                            <FontIcon Glyph="&#xE713;" FontSize="18" />
-                            <TextBlock x:Name="LabelSettings" Text="Settings" FontSize="16" FontWeight="SemiBold" Visibility="Collapsed" />
-                        </StackPanel>
-                    </Button>
-                </StackPanel>
-            </Grid>
+                <Button x:Name="NavHome" Style="{StaticResource NuvioSidebarItemStyle}" Click="NavButton_Click" Tag="Home" ToolTipService.ToolTip="Home">
+                    <StackPanel Orientation="Horizontal" Spacing="9">
+                        <FontIcon Glyph="&#xE80F;" FontSize="14" />
+                        <TextBlock x:Name="LabelHome" Text="Home" FontSize="13" FontWeight="SemiBold" Visibility="Collapsed" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="NavSearch" Style="{StaticResource NuvioSidebarItemStyle}" Click="NavButton_Click" Tag="Search" ToolTipService.ToolTip="Search">
+                    <StackPanel Orientation="Horizontal" Spacing="9">
+                        <FontIcon Glyph="&#xE721;" FontSize="14" />
+                        <TextBlock x:Name="LabelSearch" Text="Search" FontSize="13" FontWeight="SemiBold" Visibility="Collapsed" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="NavDiscover" Style="{StaticResource NuvioSidebarItemStyle}" Click="NavButton_Click" Tag="Discover" ToolTipService.ToolTip="Discover">
+                    <StackPanel Orientation="Horizontal" Spacing="9">
+                        <FontIcon Glyph="&#xE774;" FontSize="14" />
+                        <TextBlock x:Name="LabelDiscover" Text="Discover" FontSize="13" FontWeight="SemiBold" Visibility="Collapsed" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="NavLibrary" Style="{StaticResource NuvioSidebarItemStyle}" Click="NavButton_Click" Tag="Library" ToolTipService.ToolTip="Library">
+                    <StackPanel Orientation="Horizontal" Spacing="9">
+                        <FontIcon Glyph="&#xE8F1;" FontSize="14" />
+                        <TextBlock x:Name="LabelLibrary" Text="Library" FontSize="13" FontWeight="SemiBold" Visibility="Collapsed" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="NavAddons" Style="{StaticResource NuvioSidebarItemStyle}" Click="NavButton_Click" Tag="Addons" ToolTipService.ToolTip="Addons">
+                    <StackPanel Orientation="Horizontal" Spacing="9">
+                        <FontIcon Glyph="&#xEA86;" FontSize="14" />
+                        <TextBlock x:Name="LabelAddons" Text="Addons" FontSize="13" FontWeight="SemiBold" Visibility="Collapsed" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="NavSettings" Style="{StaticResource NuvioSidebarItemStyle}" Click="NavButton_Click" Tag="Settings" ToolTipService.ToolTip="Settings">
+                    <StackPanel Orientation="Horizontal" Spacing="9">
+                        <FontIcon Glyph="&#xE713;" FontSize="14" />
+                        <TextBlock x:Name="LabelSettings" Text="Settings" FontSize="13" FontWeight="SemiBold" Visibility="Collapsed" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
         </Border>
 
         <!-- Main Content Host -->

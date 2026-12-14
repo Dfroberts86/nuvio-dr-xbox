@@ -26,3 +26,6 @@ TestResults/
 *.rar
 *.zip
 *.log
+
+# Local scratch exports
+NuvioXbox_SourceOnly/
