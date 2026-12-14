@@ -2,6 +2,14 @@
 
 All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file.
 
+## [1.6.0] - 2026-12-14
+
+### Added
+- **Built-In P2P Torrent Streaming (Torrentio Without Debrid)**: Integrated `MonoTorrent 2.0.7` in sequential streaming mode with a local `127.0.0.1` HTTP Range server (`206 Partial Content` + `Accept-Ranges: bytes`), fast HTTP `.torrent` metadata lookup (`itorrents.org` / `torrage.info` with automatic BEP-9 fallback), DHT pre-warming, curated public tracker injection, 1.5 MB head warmup, live peer/speed status, automatic temp-cache cleanup on exit, and a **Built-In P2P Torrent Streaming** toggle in Settings.
+- **Seed-Count Stream Sorting**: Parses Torrentio seed counts (`👤`) so highest-seeded streams appear first within each resolution/HDR tier.
+- **Automatic Cinemeta Catalog Fallback**: Home and Discover automatically fall back to Cinemeta (`v3-cinemeta.strem.io`) whenever enabled addons provide no catalogs (such as when using Torrentio as the top/only addon), plus a 10-second per-addon manifest timeout and live Discover reload on addon changes.
+- **Full Windows PC Mouse, Keyboard & Xbox Controller Support**: Added a pointer input layer (`InputCatcher`) and keyboard controls (`Enter`, `Up`, `Down`, `M`, `Escape`, `Space`, `Left`/`Right`) in `PlayerPage` so mouse, keyboard, and Xbox controllers all work seamlessly when testing or watching on Windows 10/11 as well as Xbox.
+
 ## [1.5.2] - 2026-12-14
 
 ### Improved & Fixed

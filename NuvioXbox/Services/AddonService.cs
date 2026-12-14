@@ -63,16 +63,31 @@ namespace NuvioXbox.Services
             string manifestUrl = BuildAddonUrl(baseUrl, "/manifest.json");
             try
             {
-                string json = await _http.GetStringAsync(manifestUrl);
-                var obj = JObject.Parse(json);
-                var addon = ParseManifest(obj, baseUrl);
-                _manifestCache[baseUrl] = addon;
-                return addon;
+                using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+                using (var response = await _http.GetAsync(manifestUrl, cts.Token))
+                {
+                    response.EnsureSuccessStatusCode();
+                    string json = await response.Content.ReadAsStringAsync();
+                    var obj = JObject.Parse(json);
+                    var addon = ParseManifest(obj, baseUrl);
+                    _manifestCache[baseUrl] = addon;
+                    return addon;
+                }
             }
             catch
             {
                 return null;
             }
+        }
+
+        public async Task<Addon> GetFallbackCatalogAddonAsync()
+        {
+            var addon = await FetchManifestAsync("https://v3-cinemeta.strem.io", forceRefresh: false);
+            if (addon != null)
+            {
+                addon.Enabled = true;
+            }
+            return addon;
         }
 
         public async Task<CatalogRow> GetCatalogAsync(

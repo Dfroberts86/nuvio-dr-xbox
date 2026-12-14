@@ -29,18 +29,21 @@ namespace NuvioXbox.Views
         private bool _pendingReset;
         private bool _hasMorePages = true;
         private int _loadGeneration;
+        private bool _needsCatalogReload;
 
         public DiscoverPage()
         {
             InitializeComponent();
             DiscoverGrid.ItemsSource = _items;
+            SettingsService.Instance.AddonsChanged += (s, ev) => _needsCatalogReload = true;
         }
 
         protected override async void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
-            if (_entries.Count == 0)
+            if (_entries.Count == 0 || _needsCatalogReload)
             {
+                _needsCatalogReload = false;
                 await LoadCatalogListAsync();
             }
             if (_items.Count > 0)
@@ -60,6 +63,18 @@ namespace NuvioXbox.Views
                 .Where(a => a.Enabled)
                 .SelectMany(a => a.Catalogs.Where(c => !c.IsSearchOnly).Select(c => new DiscoverCatalogEntry { Addon = a, Catalog = c }))
                 .ToList();
+
+            if (_entries.Count == 0)
+            {
+                var fallback = await AddonService.Instance.GetFallbackCatalogAddonAsync();
+                if (fallback != null)
+                {
+                    _entries = fallback.Catalogs
+                        .Where(c => !c.IsSearchOnly)
+                        .Select(c => new DiscoverCatalogEntry { Addon = fallback, Catalog = c })
+                        .ToList();
+                }
+            }
 
             _suppressSelection = true;
             CatalogCombo.ItemsSource = _entries;

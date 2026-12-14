@@ -72,6 +72,7 @@ namespace NuvioXbox.Views
         private bool _subtitlePreferenceApplied;
         private bool _scrobbledStart;
         private long _lastProgressSaveTickMs;
+        private long _lastPointerWakeTickMs;
         private long _resumeOverrideMs;
         private static readonly HttpClient _subHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
 
@@ -138,6 +139,7 @@ namespace NuvioXbox.Views
 
             var proxyHeaders = _args.Stream?.BehaviorHints?.ProxyHeaders?.Request;
             bool hasProxyHeaders = proxyHeaders != null && proxyHeaders.Any(kv => !string.IsNullOrWhiteSpace(kv.Value));
+            bool isLocalP2P = TorrentStreamingService.IsLocalTorrentUrl(_args.StreamUrl);
             string enginePref = SettingsService.Instance.Settings.PlayerEnginePreference ?? "Auto";
             if (string.Equals(enginePref, "VLC", StringComparison.OrdinalIgnoreCase))
             {
@@ -149,7 +151,9 @@ namespace NuvioXbox.Views
             }
             else
             {
-                _useNativeEngine = !hasProxyHeaders && _brightnessPercent == 100;
+                // Prefer VLC for local P2P streams because VLC honors a 12-second read-ahead cache,
+                // whereas Windows Media Foundation treats 127.0.0.1 as zero-latency and barely buffers.
+                _useNativeEngine = !hasProxyHeaders && !isLocalP2P && _brightnessPercent == 100;
             }
             UpdateEngineButtonLabel();
 
@@ -218,6 +222,10 @@ namespace NuvioXbox.Views
             {
             }
             CleanupPlayer();
+            if (TorrentStreamingService.IsLocalTorrentUrl(_args?.StreamUrl))
+            {
+                await TorrentStreamingService.Instance.StopAsync();
+            }
             await RestoreHdmiDisplayModeAsync();
         }
 
@@ -303,7 +311,12 @@ namespace NuvioXbox.Views
                     if (_nativePlayer.PlaybackSession.PlaybackState == MediaPlaybackState.Buffering)
                     {
                         BufferingPanel.Visibility = Visibility.Visible;
-                        BufferingText.Text = $"Buffering {(int)pct}%...";
+                        string p2pStats = TorrentStreamingService.IsLocalTorrentUrl(_args?.StreamUrl)
+                            ? TorrentStreamingService.Instance.GetLiveStatsSummary()
+                            : string.Empty;
+                        BufferingText.Text = string.IsNullOrEmpty(p2pStats)
+                            ? $"Buffering {(int)pct}%..."
+                            : $"Buffering {(int)pct}% ({p2pStats})...";
                     }
                 });
 
@@ -516,13 +529,15 @@ namespace NuvioXbox.Views
                 Core.Initialize();
 
                 bool useHwDecode = SettingsService.Instance.Settings.HardwareDecoding;
+                bool isLocalP2PStream = TorrentStreamingService.IsLocalTorrentUrl(streamUri.AbsoluteUri);
+                int netCacheMs = isLocalP2PStream ? 4500 : 4000;
                 var options = new List<string>(_swapChainOptions ?? Array.Empty<string>())
                 {
                     $"--audio-language={_systemLangVlcArg}",
                     $"--sub-language={_systemLangVlcArg}",
                     "--sub-text-scale=75",
-                    "--network-caching=4000",
-                    "--file-caching=2000",
+                    $"--network-caching={netCacheMs}",
+                    "--file-caching=3000",
                     "--live-caching=3000",
                     "--no-spdif",
                     "--audio-time-stretch"
@@ -549,8 +564,8 @@ namespace NuvioXbox.Views
                         $"--audio-language={_systemLangVlcArg}",
                         $"--sub-language={_systemLangVlcArg}",
                         "--sub-text-scale=75",
-                        "--network-caching=4000",
-                        "--file-caching=2000",
+                        $"--network-caching={netCacheMs}",
+                        "--file-caching=3000",
                         "--live-caching=3000",
                         "--no-spdif",
                         "--audio-time-stretch",
@@ -581,7 +596,12 @@ namespace NuvioXbox.Views
                         BufferingPanel.Visibility = pct < 100 ? Visibility.Visible : Visibility.Collapsed;
                         if (pct < 100)
                         {
-                            BufferingText.Text = $"Buffering {pct}%...";
+                            string p2pStats = TorrentStreamingService.IsLocalTorrentUrl(_args?.StreamUrl)
+                                ? TorrentStreamingService.Instance.GetLiveStatsSummary()
+                                : string.Empty;
+                            BufferingText.Text = string.IsNullOrEmpty(p2pStats)
+                                ? $"Buffering {pct}%..."
+                                : $"Buffering {pct}% ({p2pStats})...";
                         }
                     });
                 };
@@ -593,7 +613,8 @@ namespace NuvioXbox.Views
                 _mediaPlayer.EndReached += (s, ev) => RunOnUiSafe(OnEndReached);
 
                 _currentMedia = new Media(_libVLC, streamUri);
-                _currentMedia.AddOption(":network-caching=4000");
+                bool isLocalP2P = TorrentStreamingService.IsLocalTorrentUrl(streamUri.AbsoluteUri);
+                _currentMedia.AddOption(isLocalP2P ? ":network-caching=4500" : ":network-caching=4000");
                 _currentMedia.AddOption(":http-reconnect");
                 _currentMedia.AddOption(":sub-text-scale=75");
                 var headers = _args.Stream?.BehaviorHints?.ProxyHeaders?.Request;
@@ -1290,7 +1311,7 @@ namespace NuvioXbox.Views
             int stepMs = Math.Max(5, SettingsService.Instance.Settings.SeekStepSeconds) * 1000;
             var key = e.VirtualKey;
 
-            if (key == VirtualKey.GamepadMenu || key == VirtualKey.GamepadY)
+            if (key == VirtualKey.GamepadMenu || key == VirtualKey.GamepadY || key == VirtualKey.M)
             {
                 if (TrackPanel.Visibility == Visibility.Visible)
                 {
@@ -1305,6 +1326,14 @@ namespace NuvioXbox.Views
                         PlayPauseButton.Focus(FocusState.Programmatic);
                         ResetOsdTimer();
                     }
+                }
+                e.Handled = true;
+            }
+            else if (key == VirtualKey.Escape)
+            {
+                if (!HandleBackPressed())
+                {
+                    MainShellPage.Current.GoBack();
                 }
                 e.Handled = true;
             }
@@ -1344,14 +1373,55 @@ namespace NuvioXbox.Views
                     e.Handled = true;
                 }
                 else if (key == VirtualKey.GamepadDPadUp || key == VirtualKey.GamepadDPadDown ||
-                         key == VirtualKey.GamepadA)
+                         key == VirtualKey.GamepadA || key == VirtualKey.Up ||
+                         key == VirtualKey.Down || key == VirtualKey.Enter)
                 {
-                    OsdOverlay.Visibility = Visibility.Visible;
-                    PlayPauseButton.Focus(FocusState.Programmatic);
-                    ResetOsdTimer();
+                    ShowOsdWithFocus();
                     e.Handled = true;
                 }
             }
+        }
+
+        private void ShowOsdWithFocus()
+        {
+            if (TrackPanel.Visibility == Visibility.Visible) return;
+            OsdOverlay.Visibility = Visibility.Visible;
+            PlayPauseButton.Focus(FocusState.Programmatic);
+            ResetOsdTimer();
+        }
+
+        private void InputCatcher_Tapped(object sender, Windows.UI.Xaml.Input.TappedRoutedEventArgs e)
+        {
+            if (_disposed) return;
+            if (TrackPanel.Visibility == Visibility.Visible)
+            {
+                CloseTrackPanel();
+                return;
+            }
+            if (OsdOverlay.Visibility == Visibility.Visible)
+            {
+                OsdOverlay.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                ShowOsdWithFocus();
+            }
+        }
+
+        private void InputCatcher_PointerMoved(object sender, Windows.UI.Xaml.Input.PointerRoutedEventArgs e)
+        {
+            if (_disposed || TrackPanel.Visibility == Visibility.Visible) return;
+            if (e.Pointer?.PointerDeviceType != Windows.Devices.Input.PointerDeviceType.Mouse) return;
+
+            long now = Environment.TickCount;
+            if (Math.Abs(now - _lastPointerWakeTickMs) < 400) return;
+            _lastPointerWakeTickMs = now;
+
+            if (OsdOverlay.Visibility != Visibility.Visible)
+            {
+                OsdOverlay.Visibility = Visibility.Visible;
+            }
+            ResetOsdTimer();
         }
 
         private void ShowSeekToast(string label)

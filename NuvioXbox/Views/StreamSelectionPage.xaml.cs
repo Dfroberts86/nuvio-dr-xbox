@@ -50,8 +50,10 @@ namespace NuvioXbox.Views
         private List<StreamItem> _allStreams = new List<StreamItem>();
         private List<AddonStreamsGroup> _groups = new List<AddonStreamsGroup>();
         private CancellationTokenSource _loadCts;
+        private CancellationTokenSource _resolveCts;
         private bool _suppressFilters;
         private bool _isLoading;
+        private bool _isResolving;
         private bool _focusedStreams;
         private bool _allowAutoPlayBest;
         private bool _autoPlayTriggered;
@@ -81,6 +83,10 @@ namespace NuvioXbox.Views
             _autoPlayTriggered = false;
 
             DetectDisplayOutputTarget();
+            if (SettingsService.Instance.Settings.EnableP2PTorrentStreaming)
+            {
+                TorrentStreamingService.Instance.WarmUpEngine();
+            }
 
             TitleText.Text = _args.Title ?? "Select Stream";
             SubtitleText.Text = (_args.Season.HasValue && _args.EpisodeNumber.HasValue)
@@ -93,6 +99,7 @@ namespace NuvioXbox.Views
         protected override void OnNavigatedFrom(NavigationEventArgs e)
         {
             _loadCts?.Cancel();
+            _resolveCts?.Cancel();
             base.OnNavigatedFrom(e);
         }
 
@@ -361,34 +368,76 @@ namespace NuvioXbox.Views
 
         private async Task LaunchStreamAsync(StreamItem stream)
         {
+            if (_isResolving) return;
+            _isResolving = true;
             try
             {
                 string resolvedUrl = stream.PlayableHttpUrl;
                 if (string.IsNullOrWhiteSpace(resolvedUrl) && stream.NeedsDebridResolve)
                 {
-                    if (!DebridService.Instance.HasAnyProviderConfigured())
+                    if (DebridService.Instance.HasAnyProviderConfigured())
+                    {
+                        ResolvingText.Text = "Resolving stream with your Debrid provider...";
+                        ResolvingOverlay.Visibility = Visibility.Visible;
+                        try
+                        {
+                            resolvedUrl = await DebridService.Instance.ResolveStreamToUrlAsync(stream);
+                        }
+                        finally
+                        {
+                            ResolvingOverlay.Visibility = Visibility.Collapsed;
+                        }
+                    }
+
+                    if (string.IsNullOrWhiteSpace(resolvedUrl) && SettingsService.Instance.Settings.EnableP2PTorrentStreaming)
+                    {
+                        _resolveCts?.Cancel();
+                        _resolveCts = new CancellationTokenSource();
+                        var p2pToken = _resolveCts.Token;
+
+                        ResolvingText.Text = "Starting P2P torrent stream...";
+                        ResolvingOverlay.Visibility = Visibility.Visible;
+                        try
+                        {
+                            resolvedUrl = await TorrentStreamingService.Instance.StartStreamAsync(
+                                stream,
+                                status =>
+                                {
+                                    _ = Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
+                                    {
+                                        ResolvingText.Text = status;
+                                    });
+                                },
+                                p2pToken);
+                        }
+                        catch (OperationCanceledException) when (p2pToken.IsCancellationRequested)
+                        {
+                            return;
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            await new MessageDialog(
+                                "Timed out waiting for torrent metadata/peers on this source. Try another stream with more seeders.",
+                                "P2P Timeout").ShowAsync();
+                            return;
+                        }
+                        finally
+                        {
+                            ResolvingOverlay.Visibility = Visibility.Collapsed;
+                        }
+                    }
+                    else if (string.IsNullOrWhiteSpace(resolvedUrl) && !DebridService.Instance.HasAnyProviderConfigured())
                     {
                         var dlg = new MessageDialog(
-                            "This stream is a torrent/magnet source. Configure a Real-Debrid, TorBox, or Premiumize API key in Settings to play it on Xbox.",
-                            "Debrid Required");
+                            "This stream is a torrent/magnet source. Enable Built-In P2P Torrent Streaming or configure a Debrid provider in Settings to play it on Xbox.",
+                            "Torrent Source");
                         await dlg.ShowAsync();
                         return;
                     }
 
-                    ResolvingText.Text = "Resolving stream with your Debrid provider...";
-                    ResolvingOverlay.Visibility = Visibility.Visible;
-                    try
-                    {
-                        resolvedUrl = await DebridService.Instance.ResolveStreamToUrlAsync(stream);
-                    }
-                    finally
-                    {
-                        ResolvingOverlay.Visibility = Visibility.Collapsed;
-                    }
-
                     if (string.IsNullOrWhiteSpace(resolvedUrl))
                     {
-                        var dlg = new MessageDialog("Could not resolve this torrent via your configured Debrid provider (it may not be cached).", "Resolve Failed");
+                        var dlg = new MessageDialog("Could not start this torrent stream (no peers/seeds available or not cached on Debrid).", "Stream Unavailable");
                         await dlg.ShowAsync();
                         return;
                     }
@@ -432,6 +481,10 @@ namespace NuvioXbox.Views
                 var root = ex;
                 while (root.InnerException != null) root = root.InnerException;
                 await new MessageDialog($"Could not open stream: {root.Message}", "Playback Error").ShowAsync();
+            }
+            finally
+            {
+                _isResolving = false;
             }
         }
 
@@ -575,6 +628,7 @@ namespace NuvioXbox.Views
                 .ThenBy(s => GetResolutionTieBreaker(s.ResolutionHeight))
                 .ThenBy(s => GetDynamicRangePriority(s))
                 .ThenByDescending(s => !string.IsNullOrWhiteSpace(s.PlayableHttpUrl))
+                .ThenByDescending(s => s.SeedCount)
                 .ToList();
         }
 

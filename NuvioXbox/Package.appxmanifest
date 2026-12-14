@@ -8,7 +8,7 @@
   <Identity
     Name="NuvioMedia.NuvioXbox"
     Publisher="CN=NuvioXboxDev"
-    Version="1.5.2.0" />
+    Version="1.6.0.0" />
 
   <mp:PhoneIdentity PhoneProductId="b7e4f2a1-6c3d-4e8b-9a12-3f5d7e8c9b01" PhonePublisherId="00000000-0000-0000-0000-000000000000"/>
 

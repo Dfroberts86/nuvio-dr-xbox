@@ -44,6 +44,7 @@ namespace NuvioXbox.Views
                 AutoSwitchHdmiHdrToggle.IsOn = s.AutoSwitchHdmiHdr;
                 AutoPlayNextToggle.IsOn = s.AutoPlayNextEpisode;
                 BlurUnwatchedToggle.IsOn = s.BlurUnwatchedEpisodes;
+                EnableP2PToggle.IsOn = s.EnableP2PTorrentStreaming;
                 SeekSecondsBox.Text = s.SeekStepSeconds.ToString();
 
                 RealDebridBox.Password = s.RealDebridApiKey ?? string.Empty;
@@ -103,6 +104,7 @@ namespace NuvioXbox.Views
             SettingsService.Instance.Settings.AutoSwitchHdmiHdr = AutoSwitchHdmiHdrToggle.IsOn;
             SettingsService.Instance.Settings.AutoPlayNextEpisode = AutoPlayNextToggle.IsOn;
             SettingsService.Instance.Settings.BlurUnwatchedEpisodes = BlurUnwatchedToggle.IsOn;
+            SettingsService.Instance.Settings.EnableP2PTorrentStreaming = EnableP2PToggle.IsOn;
             SettingsService.Instance.Settings.TraktScrobblingEnabled = TraktScrobbleToggle.IsOn;
             await SettingsService.Instance.SaveSettingsAsync();
         }

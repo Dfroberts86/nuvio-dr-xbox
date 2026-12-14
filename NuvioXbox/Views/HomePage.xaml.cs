@@ -120,9 +120,38 @@ namespace NuvioXbox.Views
                     }
                 }
 
+                // If none of the enabled addons provide catalogs (e.g. only stream addons like Torrentio),
+                // automatically fall back to Cinemeta so Home always has Movies & Series catalogs.
+                if (catalogTasks.Count == 0)
+                {
+                    var fallback = await AddonService.Instance.GetFallbackCatalogAddonAsync();
+                    if (fallback != null)
+                    {
+                        foreach (var cat in fallback.Catalogs.Where(c => !c.IsSearchOnly && c.ShowInHome).Take(4))
+                        {
+                            catalogTasks.Add(FetchCatalogSafeAsync(fallback, cat));
+                        }
+                    }
+                }
+
                 var rows = (await Task.WhenAll(catalogTasks))
                     .Where(r => r != null && r.Items != null && r.Items.Count > 0)
                     .ToList();
+
+                if (rows.Count == 0)
+                {
+                    var fallback = await AddonService.Instance.GetFallbackCatalogAddonAsync();
+                    if (fallback != null)
+                    {
+                        var fbTasks = fallback.Catalogs
+                            .Where(c => !c.IsSearchOnly && c.ShowInHome)
+                            .Take(4)
+                            .Select(cat => FetchCatalogSafeAsync(fallback, cat));
+                        rows = (await Task.WhenAll(fbTasks))
+                            .Where(r => r != null && r.Items != null && r.Items.Count > 0)
+                            .ToList();
+                    }
+                }
 
                 if (gen != _loadGeneration) return;
 

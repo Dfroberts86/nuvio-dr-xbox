@@ -81,5 +81,6 @@ namespace NuvioXbox.Models
         public string PlayerEnginePreference { get; set; } = "Auto";
         public bool AutoSwitchHdmiHdr { get; set; } = true;
         public bool BlurUnwatchedEpisodes { get; set; } = false;
+        public bool EnableP2PTorrentStreaming { get; set; } = true;
     }
 }

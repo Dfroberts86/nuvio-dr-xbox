@@ -19,6 +19,14 @@
         <!-- LibVLC UWP SwapChain Video Surface -->
         <vlc:VideoView x:Name="VideoView" IsTabStop="False" Initialized="VideoView_Initialized" />
 
+        <!-- Mouse / Pointer Input Layer (wakes OSD on click/move when OSD is hidden) -->
+        <Grid
+            x:Name="InputCatcher"
+            Background="Transparent"
+            IsHitTestVisible="True"
+            Tapped="InputCatcher_Tapped"
+            PointerMoved="InputCatcher_PointerMoved" />
+
         <!-- Clean Native Subtitle Overlay (strips raw HTML/ASS tags) -->
         <Border
             x:Name="NativeSubtitleOverlay"

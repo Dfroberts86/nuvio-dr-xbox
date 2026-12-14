@@ -142,6 +142,17 @@ namespace NuvioXbox.Models
 
         public bool HasFileSizeLabel => !string.IsNullOrEmpty(FileSizeLabel);
 
+        public int SeedCount
+        {
+            get
+            {
+                var m = Regex.Match(MetadataSearchText, @"(?:👤|\bseeds?\s*[:=]?\s*|\bS:\s*)(\d+)", RegexOptions.IgnoreCase);
+                if (m.Success && int.TryParse(m.Groups[1].Value, out int seeds))
+                    return seeds;
+                return 0;
+            }
+        }
+
         public string QualityTag
         {
             get
@@ -167,7 +178,7 @@ namespace NuvioXbox.Models
                     if (ClientResolve?.IsCached == true) return "DEBRID";
                     return "DIRECT";
                 }
-                if (NeedsDebridResolve) return "DEBRID/TORRENT";
+                if (NeedsDebridResolve) return "P2P / TORRENT";
                 if (!string.IsNullOrWhiteSpace(YtId)) return "YOUTUBE";
                 return "EXTERNAL";
             }
