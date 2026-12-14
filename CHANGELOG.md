@@ -2,6 +2,19 @@
 
 All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file.
 
+## [1.5.2] - 2026-12-14
+
+### Improved & Fixed
+- **Lower Xbox RAM Usage via Image Decode Sizing**: Posters and thumbnails now decode at `320px` logical width and the Home hero backdrop decodes at `1920px` physical width instead of decoding full 2K/4K source images.
+- **Crash-Safe Atomic JSON Writes & Suspend Flush**: `SettingsService` now writes to a `.tmp` file and atomically replaces the target via `MoveAndReplaceAsync`, guards against pre-init overwrites, and flushes settings during `OnSuspending`.
+- **Serialized Supabase Token Refresh**: Added a lock with double-checked expiry in `NuvioAccountService` so concurrent requests cannot rotate the same refresh token and sign the user out.
+- **Trakt 401 Auto-Refresh & Retry**: Automatically refreshes expired Trakt access tokens and retries scrobbles once on `401 Unauthorized`.
+- **Cleaner Xbox Back-Button Navigation**: Switching top-level sidebar sections now clears `ContentFrame.BackStack` so pressing **B** doesn't walk back through previously visited sidebar tabs.
+- **Discover Paging & Duplicate-Page Guard**: Prevents concurrent paging races, handles mid-load catalog resets, and stops paging when an addon ignores `skip` and returns duplicate items.
+- **Addon Manager Serialized Reloads & Focus Restore**: Queues overlapping addon reloads and restores controller focus to the same addon row after refresh.
+- **Filtered-Empty Stream Message**: Shows a clear filter-mismatch message on `StreamSelectionPage` when a filter hides all available streams.
+- **Project Config Cleanup**: Removed `<Prefer32Bit>` from x64/ARM64 configs and `<UseDotNetNativeToolchain>` from `Debug|ARM64`.
+
 ## [1.5.1] - 2026-12-14
 
 ### Added

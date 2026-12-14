@@ -32,6 +32,7 @@ namespace NuvioXbox.Services
         private const string LinkUrl = "https://nuvio.tv/link";
 
         private readonly HttpClient _http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        private readonly SemaphoreSlim _refreshLock = new SemaphoreSlim(1, 1);
         private bool _initialized;
         private bool _applyingRemote;
         private int _pushVersion;
@@ -251,8 +252,14 @@ namespace NuvioXbox.Services
             if (!string.IsNullOrEmpty(_accessToken) && _expiresAtMs - now > 60000)
                 return _accessToken;
 
+            await _refreshLock.WaitAsync();
             try
             {
+                if (!IsSignedIn) throw new InvalidOperationException("Not signed in.");
+                now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                if (!string.IsNullOrEmpty(_accessToken) && _expiresAtMs - now > 60000)
+                    return _accessToken;
+
                 var data = await RequestJsonAsync(HttpMethod.Post,
                     BackendUrl + "/auth/v1/token?grant_type=refresh_token",
                     new JObject { ["refresh_token"] = _refreshToken },
@@ -270,6 +277,10 @@ namespace NuvioXbox.Services
                 values.Remove("nuvio.refreshToken");
                 AccountChanged?.Invoke(this, EventArgs.Empty);
                 throw;
+            }
+            finally
+            {
+                _refreshLock.Release();
             }
         }
 

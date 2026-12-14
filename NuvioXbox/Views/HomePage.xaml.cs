@@ -180,7 +180,12 @@ namespace NuvioXbox.Views
             string safeImgUrl = ImageUrlHelper.SanitizeHttpUrl(item.DisplayBackdrop);
             if (safeImgUrl != null && Uri.TryCreate(safeImgUrl, UriKind.Absolute, out var uri))
             {
-                HeroBackdropImage.Source = new BitmapImage(uri);
+                HeroBackdropImage.Source = new BitmapImage
+                {
+                    DecodePixelType = DecodePixelType.Physical,
+                    DecodePixelWidth = 1920,
+                    UriSource = uri
+                };
             }
             else
             {

@@ -28,6 +28,8 @@ namespace NuvioXbox.Views
     {
         private bool _suppressToggles;
         private bool _loading;
+        private bool _reloadPending;
+        private bool _pendingForceRefresh;
 
         public AddonManagerPage()
         {
@@ -107,7 +109,25 @@ namespace NuvioXbox.Views
         private async Task LoadAddonsAsync(bool forceRefresh)
         {
             if (_loading)
+            {
+                _reloadPending = true;
+                _pendingForceRefresh |= forceRefresh;
                 return;
+            }
+
+            string focusedUrl = null;
+            try
+            {
+                if (Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() is FrameworkElement fe &&
+                    fe.DataContext is AddonListItem focusedItem)
+                {
+                    focusedUrl = focusedItem.BaseUrl;
+                }
+            }
+            catch
+            {
+            }
+
             _loading = true;
             _suppressToggles = true;
             try
@@ -129,11 +149,32 @@ namespace NuvioXbox.Views
                 }
 
                 AddonsList.ItemsSource = items;
+
+                if (!string.IsNullOrWhiteSpace(focusedUrl))
+                {
+                    int targetIdx = items.FindIndex(x => string.Equals(x.BaseUrl, focusedUrl, StringComparison.OrdinalIgnoreCase));
+                    if (targetIdx >= 0)
+                    {
+                        await Dispatcher.RunAsync(CoreDispatcherPriority.Low, () =>
+                        {
+                            var container = AddonsList.ContainerFromIndex(targetIdx) as Control;
+                            container?.Focus(FocusState.Programmatic);
+                        });
+                    }
+                }
             }
             finally
             {
                 _suppressToggles = false;
                 _loading = false;
+            }
+
+            if (_reloadPending)
+            {
+                bool nextForce = _pendingForceRefresh;
+                _reloadPending = false;
+                _pendingForceRefresh = false;
+                await LoadAddonsAsync(nextForce);
             }
         }
 

@@ -202,6 +202,7 @@ namespace NuvioXbox.Views
             if (ContentFrame.CurrentSourcePageType != target)
             {
                 ContentFrame.Navigate(target);
+                ContentFrame.BackStack.Clear();
             }
         }
 

@@ -27,7 +27,17 @@ namespace NuvioXbox.Helpers
             if (safe == null) return null;
             try
             {
-                return new BitmapImage(new Uri(safe, UriKind.Absolute));
+                int decodeWidth = 320;
+                if (parameter is int p && p > 0) decodeWidth = p;
+                else if (parameter is string ps && int.TryParse(ps, out int parsed) && parsed > 0) decodeWidth = parsed;
+
+                var bmp = new BitmapImage
+                {
+                    DecodePixelType = DecodePixelType.Logical,
+                    DecodePixelWidth = decodeWidth,
+                    UriSource = new Uri(safe, UriKind.Absolute)
+                };
+                return bmp;
             }
             catch
             {

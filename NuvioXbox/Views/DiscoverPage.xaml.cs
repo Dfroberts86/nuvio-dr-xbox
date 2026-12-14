@@ -25,6 +25,10 @@ namespace NuvioXbox.Views
         private List<DiscoverCatalogEntry> _entries = new List<DiscoverCatalogEntry>();
         private bool _suppressSelection;
         private int _currentSkip;
+        private bool _isLoadingPage;
+        private bool _pendingReset;
+        private bool _hasMorePages = true;
+        private int _loadGeneration;
 
         public DiscoverPage()
         {
@@ -107,9 +111,22 @@ namespace NuvioXbox.Views
         {
             if (!(CatalogCombo.SelectedItem is DiscoverCatalogEntry entry)) return;
 
+            if (_isLoadingPage)
+            {
+                if (reset) _pendingReset = true;
+                return;
+            }
+
+            if (!reset && !_hasMorePages) return;
+
+            _isLoadingPage = true;
+            _pendingReset = false;
+            int gen = ++_loadGeneration;
+
             if (reset)
             {
                 _currentSkip = 0;
+                _hasMorePages = true;
                 _items.Clear();
             }
 
@@ -124,22 +141,41 @@ namespace NuvioXbox.Views
             try
             {
                 var row = await AddonService.Instance.GetCatalogAsync(entry.Addon, entry.Catalog, _currentSkip, extra);
+                if (gen != _loadGeneration) return;
+
+                int added = 0;
                 foreach (var item in row.Items)
                 {
                     if (!_items.Any(existing => existing.Id == item.Id))
                     {
                         _items.Add(item);
+                        added++;
                     }
                 }
-                _currentSkip += row.Items.Count;
+
+                if (row.Items.Count == 0 || (!reset && added == 0))
+                {
+                    _hasMorePages = false;
+                }
+                else
+                {
+                    _currentSkip += row.Items.Count;
+                }
             }
             catch
             {
             }
             finally
             {
+                _isLoadingPage = false;
                 DiscoverLoading.IsActive = false;
                 DiscoverLoading.Visibility = Visibility.Collapsed;
+            }
+
+            if (_pendingReset)
+            {
+                _pendingReset = false;
+                await LoadPageAsync(reset: true);
             }
         }
 

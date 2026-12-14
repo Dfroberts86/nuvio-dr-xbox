@@ -303,7 +303,11 @@ namespace NuvioXbox.Views
             StreamsList.ItemsSource = list;
             bool showEmpty = list.Count == 0 && (!_isLoading || _allStreams.Count > 0);
             EmptyText.Visibility = showEmpty ? Visibility.Visible : Visibility.Collapsed;
-            if (showEmpty && _allStreams.Count == 0)
+            if (showEmpty && _allStreams.Count > 0)
+            {
+                EmptyText.Text = "No streams match the selected filter. Try switching back to All Addons / All Qualities.";
+            }
+            else if (showEmpty && _allStreams.Count == 0)
             {
                 var lines = new List<string>
                 {

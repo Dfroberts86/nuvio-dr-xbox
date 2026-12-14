@@ -66,6 +66,7 @@ namespace NuvioXbox.Services
 
         public async Task SaveSettingsAsync()
         {
+            if (!_initialized) return;
             await _ioLock.WaitAsync();
             try
             {
@@ -76,6 +77,23 @@ namespace NuvioXbox.Services
                 _ioLock.Release();
             }
             SettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public async Task FlushOnSuspendAsync()
+        {
+            if (!_initialized) return;
+            await _ioLock.WaitAsync();
+            try
+            {
+                await WriteJsonAsync(SettingsFileName, Settings);
+            }
+            catch
+            {
+            }
+            finally
+            {
+                _ioLock.Release();
+            }
         }
 
         public async Task SaveAddonsAsync()
@@ -328,9 +346,20 @@ namespace NuvioXbox.Services
         private static async Task WriteJsonAsync<T>(string fileName, T data)
         {
             var folder = ApplicationData.Current.LocalFolder;
-            var file = await folder.CreateFileAsync(fileName, CreationCollisionOption.ReplaceExisting);
             string json = JsonConvert.SerializeObject(data, Formatting.Indented);
-            await FileIO.WriteTextAsync(file, json);
+            string tempName = fileName + ".tmp";
+            var tempFile = await folder.CreateFileAsync(tempName, CreationCollisionOption.ReplaceExisting);
+            await FileIO.WriteTextAsync(tempFile, json);
+
+            var targetItem = await folder.TryGetItemAsync(fileName) as StorageFile;
+            if (targetItem != null)
+            {
+                await tempFile.MoveAndReplaceAsync(targetItem);
+            }
+            else
+            {
+                await tempFile.RenameAsync(fileName, NameCollisionOption.ReplaceExisting);
+            }
         }
     }
 }
