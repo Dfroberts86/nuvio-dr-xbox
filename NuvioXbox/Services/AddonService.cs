@@ -160,6 +160,9 @@ namespace NuvioXbox.Services
                 if (pref != null) candidates.Add(pref);
             }
 
+            Meta bestMeta = null;
+            bool expectEpisodes = string.Equals(type, "series", StringComparison.OrdinalIgnoreCase);
+
             foreach (var addon in candidates)
             {
                 try
@@ -170,7 +173,20 @@ namespace NuvioXbox.Services
                     var root = JObject.Parse(json);
                     if (root["meta"] is JObject m)
                     {
-                        return ParseMeta(m, type, addon.BaseUrl);
+                        var parsed = ParseMeta(m, type, addon.BaseUrl);
+                        if (bestMeta == null)
+                        {
+                            bestMeta = parsed;
+                        }
+                        else if (bestMeta.Videos.Count == 0 && parsed.Videos.Count > 0)
+                        {
+                            bestMeta.Videos = parsed.Videos;
+                        }
+
+                        if (!expectEpisodes || bestMeta.Videos.Count > 0)
+                        {
+                            return bestMeta;
+                        }
                     }
                 }
                 catch
@@ -179,7 +195,7 @@ namespace NuvioXbox.Services
                 }
             }
 
-            return null;
+            return bestMeta;
         }
 
         public Task<List<AddonStreamsGroup>> GetStreamsAsync(string type, string videoId)

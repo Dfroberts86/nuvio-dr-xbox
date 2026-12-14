@@ -75,7 +75,19 @@
                                         <DataTemplate x:DataType="models:MetaPreview">
                                             <StackPanel Width="165" Spacing="8">
                                                 <Border Width="165" Height="240" CornerRadius="12" Background="{StaticResource NuvioCardBrush}">
-                                                    <Image Source="{x:Bind Poster, Converter={StaticResource SafeImageSource}}" Stretch="UniformToFill" />
+                                                    <Grid>
+                                                        <Image Source="{x:Bind Poster, Converter={StaticResource SafeImageSource}}" Stretch="UniformToFill" />
+                                                        <Border
+                                                            Visibility="{x:Bind IsInLibrary, Converter={StaticResource BoolToVis}}"
+                                                            HorizontalAlignment="Left"
+                                                            VerticalAlignment="Top"
+                                                            Margin="8"
+                                                            Padding="6,4"
+                                                            CornerRadius="6"
+                                                            Background="{StaticResource NuvioAccentBrush}">
+                                                            <FontIcon Glyph="&#xE728;" Foreground="{StaticResource NuvioOnAccentBrush}" FontSize="11" />
+                                                        </Border>
+                                                    </Grid>
                                                 </Border>
                                                 <TextBlock Text="{x:Bind Name}" Foreground="White" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1" />
                                                 <TextBlock Text="{x:Bind ReleaseInfo}" Foreground="#FF9E9E9E" FontSize="12" MaxLines="1" />

@@ -139,6 +139,16 @@
                                                 <Grid>
                                                     <Image Source="{x:Bind Poster, Converter={StaticResource SafeImageSource}}" Stretch="UniformToFill" />
                                                     <Border
+                                                        Visibility="{x:Bind IsInLibrary, Converter={StaticResource BoolToVis}}"
+                                                        HorizontalAlignment="Left"
+                                                        VerticalAlignment="Top"
+                                                        Margin="8"
+                                                        Padding="6,4"
+                                                        CornerRadius="6"
+                                                        Background="{StaticResource NuvioAccentBrush}">
+                                                        <FontIcon Glyph="&#xE728;" Foreground="{StaticResource NuvioOnAccentBrush}" FontSize="11" />
+                                                    </Border>
+                                                    <Border
                                                         Visibility="{x:Bind HasRating, Converter={StaticResource BoolToVis}}"
                                                         HorizontalAlignment="Right"
                                                         VerticalAlignment="Top"

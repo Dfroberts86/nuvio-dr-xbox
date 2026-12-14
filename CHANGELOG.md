@@ -2,6 +2,19 @@
 
 All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file.
 
+## [1.5.1] - 2026-12-14
+
+### Added
+- **Xbox System Language Audio & Subtitle Defaults**: Automatically detects the Xbox's system language (`GlobalizationPreferences.Languages`) and uses it for both Native track selection and LibVLC `--audio-language` / `--sub-language` instead of hardcoding English.
+- **Next-Episode Stream Preloading** *(ported from NuvioTV 1.2.0-beta.6)*: Silently prefetches the next episode's streams into the 5-minute cache 60 seconds before an episode ends so **Up Next** launches immediately.
+- **Series Episode Fallback Across Meta Addons** *(ported from NuvioTV 1.2.0-beta.6)*: Automatically queries the next enabled meta addon if the primary addon returns no episodes for a series.
+- **"In Library" Bookmark Badge** *(ported from NuvioTV 1.2.0-beta.6)*: Displays a top-left bookmark badge on Home, Discover, and Search poster cards already saved in your Library.
+- **Spoiler Protection for Unwatched Episodes** *(ported from NuvioTV 1.2.0-beta.6)*: Added a Settings toggle to mask unwatched episode thumbnails on the Detail page.
+
+### Fixed
+- **Subtitle Formatting Artifacts (`/` and Raw Tags)**: Replaced Native UWP `PlatformPresented` subtitles with a clean bottom-center XAML subtitle overlay (`ApplicationPresented`) that strips raw HTML/WebVTT tags (`<i>`, `</i>`, `</font>`, `</c>`), ASS `{\...}` override blocks, stray `/i` fragments, and HTML entities. Also downloads and sanitizes external addon `.srt`/`.vtt` subtitles before passing them to LibVLC.
+- **Non-ASCII HTTP Header Sanitization** *(ported from NuvioTV 1.2.0-beta.6)*: Strips non-ASCII and control characters from addon `ProxyHeaders` before passing them to LibVLC.
+
 ## [1.5.0] - 2026-12-13
 
 ### Added

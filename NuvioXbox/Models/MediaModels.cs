@@ -23,6 +23,7 @@ namespace NuvioXbox.Models
         public string DisplayBackdrop => !string.IsNullOrWhiteSpace(Background) ? Background : Poster;
         public string DisplayGenres => Genres != null && Genres.Count > 0 ? string.Join(" • ", Genres.Take(3)) : string.Empty;
         public bool HasRating => !string.IsNullOrWhiteSpace(ImdbRating);
+        public bool IsInLibrary => Services.SettingsService.Instance.IsInLibrary(Id, Type);
     }
 
     public class CatalogRow
@@ -88,6 +89,7 @@ namespace NuvioXbox.Models
         public bool? Available { get; set; }
         public double ProgressRatio { get; set; }
         public bool IsWatched { get; set; }
+        public bool HideThumbnailAsSpoiler { get; set; }
 
         public string CodeLabel => (Season.HasValue && Episode.HasValue)
             ? $"S{Season.Value:D2}E{Episode.Value:D2}"

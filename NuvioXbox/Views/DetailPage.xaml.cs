@@ -104,6 +104,7 @@ namespace NuvioXbox.Views
 
             if (meta.IsSeries && meta.Videos.Count > 0)
             {
+                bool blurUnwatched = SettingsService.Instance.Settings.BlurUnwatchedEpisodes;
                 foreach (var ep in meta.Videos)
                 {
                     var prog = SettingsService.Instance.GetProgressForEpisode(meta.Id, ep.Id);
@@ -112,6 +113,7 @@ namespace NuvioXbox.Views
                         ep.ProgressRatio = prog.ProgressRatio;
                         ep.IsWatched = prog.IsCompleted;
                     }
+                    ep.HideThumbnailAsSpoiler = blurUnwatched && !ep.IsWatched && ep.ProgressRatio < 0.05;
                 }
 
                 _seasonGroups = meta.Videos

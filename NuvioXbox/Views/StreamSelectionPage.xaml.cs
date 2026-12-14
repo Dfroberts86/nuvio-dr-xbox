@@ -28,6 +28,24 @@ namespace NuvioXbox.Views
         private static readonly TimeSpan StreamCacheTtl = TimeSpan.FromMinutes(5);
         private static bool _cacheEventsWired;
 
+        public static bool HasCachedStreams(string contentType, string videoId)
+        {
+            string key = $"{contentType}|{videoId}";
+            return _streamCache.TryGetValue(key, out var cached)
+                   && (DateTimeOffset.UtcNow - cached.CachedAtUtc) < StreamCacheTtl;
+        }
+
+        public static void CacheStreams(string contentType, string videoId, List<AddonStreamsGroup> groups)
+        {
+            if (groups == null || groups.Count == 0) return;
+            string key = $"{contentType}|{videoId}";
+            _streamCache[key] = new CachedStreamResult
+            {
+                CachedAtUtc = DateTimeOffset.UtcNow,
+                Groups = groups.ToList()
+            };
+        }
+
         private StreamNavigationArgs _args;
         private List<StreamItem> _allStreams = new List<StreamItem>();
         private List<AddonStreamsGroup> _groups = new List<AddonStreamsGroup>();

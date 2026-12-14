@@ -19,6 +19,27 @@
         <!-- LibVLC UWP SwapChain Video Surface -->
         <vlc:VideoView x:Name="VideoView" IsTabStop="False" Initialized="VideoView_Initialized" />
 
+        <!-- Clean Native Subtitle Overlay (strips raw HTML/ASS tags) -->
+        <Border
+            x:Name="NativeSubtitleOverlay"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Bottom"
+            Margin="56,0,56,46"
+            Padding="16,8"
+            CornerRadius="8"
+            Background="#B3000000"
+            IsHitTestVisible="False"
+            Visibility="Collapsed">
+            <TextBlock
+                x:Name="NativeSubtitleText"
+                Foreground="White"
+                FontSize="22"
+                FontWeight="SemiBold"
+                TextAlignment="Center"
+                TextWrapping="Wrap"
+                MaxWidth="1100" />
+        </Border>
+
         <!-- Buffering Indicator -->
         <StackPanel
             x:Name="BufferingPanel"

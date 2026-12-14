@@ -1,6 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using LibVLCSharp.Platforms.Windows;
@@ -10,8 +14,11 @@ using NuvioXbox.Services;
 using Windows.Graphics.Display.Core;
 using Windows.Media.Core;
 using Windows.Media.Playback;
+using Windows.Storage;
+using Windows.Storage.Streams;
 using Windows.System;
 using Windows.System.Display;
+using Windows.System.UserProfile;
 using Windows.UI.Core;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
@@ -66,16 +73,23 @@ namespace NuvioXbox.Views
         private bool _scrobbledStart;
         private long _lastProgressSaveTickMs;
         private long _resumeOverrideMs;
+        private static readonly HttpClient _subHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
+
         private int _aspectModeIndex;
         private int _brightnessPercent = 100;
         private long _subtitleDelayMs;
         private bool _upNextShown;
         private bool _upNextDismissed;
+        private bool _nextEpisodePreloaded;
         private int _upNextCountdownSeconds;
         private HdmiDisplayMode _originalHdmiMode;
         private bool _hdmiModeSwitched;
         private DisplayRequest _displayRequest;
         private bool _displayRequestActive;
+        private string _systemLangVlcArg = "en,eng,english";
+        private HashSet<string> _systemLangTokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "en", "eng", "english" };
+        private readonly HashSet<TimedMetadataTrack> _attachedNativeSubTracks = new HashSet<TimedMetadataTrack>();
+        private readonly List<IMediaCue> _activeNativeCues = new List<IMediaCue>();
         private List<NuvioXbox.Models.SubtitleTrack> _externalSubtitles = new List<NuvioXbox.Models.SubtitleTrack>();
 
         public PlayerPage()
@@ -106,9 +120,12 @@ namespace NuvioXbox.Views
             _subtitleDelayMs = 0;
             _upNextShown = false;
             _upNextDismissed = false;
+            _nextEpisodePreloaded = false;
             _upNextCountdownSeconds = 0;
             _originalHdmiMode = null;
             _hdmiModeSwitched = false;
+            ClearNativeSubtitleOverlay();
+            DetectSystemLanguagePreference();
             UpNextOverlay.Visibility = Visibility.Collapsed;
             UpdateSubtitleSyncLabel();
 
@@ -501,8 +518,8 @@ namespace NuvioXbox.Views
                 bool useHwDecode = SettingsService.Instance.Settings.HardwareDecoding;
                 var options = new List<string>(_swapChainOptions ?? Array.Empty<string>())
                 {
-                    "--audio-language=en,eng,english",
-                    "--sub-language=en,eng,english",
+                    $"--audio-language={_systemLangVlcArg}",
+                    $"--sub-language={_systemLangVlcArg}",
                     "--sub-text-scale=75",
                     "--network-caching=4000",
                     "--file-caching=2000",
@@ -529,8 +546,8 @@ namespace NuvioXbox.Views
                 {
                     var swOptions = new List<string>(_swapChainOptions ?? Array.Empty<string>())
                     {
-                        "--audio-language=en,eng,english",
-                        "--sub-language=en,eng,english",
+                        $"--audio-language={_systemLangVlcArg}",
+                        $"--sub-language={_systemLangVlcArg}",
                         "--sub-text-scale=75",
                         "--network-caching=4000",
                         "--file-caching=2000",
@@ -584,12 +601,13 @@ namespace NuvioXbox.Views
                 {
                     foreach (var kv in headers)
                     {
-                        if (string.IsNullOrWhiteSpace(kv.Value)) continue;
+                        string safeVal = SanitizeAsciiHeaderValue(kv.Value);
+                        if (string.IsNullOrWhiteSpace(safeVal)) continue;
                         if (string.Equals(kv.Key, "User-Agent", StringComparison.OrdinalIgnoreCase))
-                            _currentMedia.AddOption($":http-user-agent={kv.Value}");
+                            _currentMedia.AddOption($":http-user-agent={safeVal}");
                         else if (string.Equals(kv.Key, "Referer", StringComparison.OrdinalIgnoreCase) ||
                                  string.Equals(kv.Key, "Referrer", StringComparison.OrdinalIgnoreCase))
-                            _currentMedia.AddOption($":http-referrer={kv.Value}");
+                            _currentMedia.AddOption($":http-referrer={safeVal}");
                     }
                 }
 
@@ -749,23 +767,23 @@ namespace NuvioXbox.Views
                     int cur = _nativeItem.AudioTracks.SelectedIndex;
                     bool curOk = cur >= 0 && cur < _nativeItem.AudioTracks.Count &&
                         IsAudioSupported(_nativeItem.AudioTracks[cur]) &&
-                        (IsEnglishTrackName(_nativeItem.AudioTracks[cur].Language) || IsEnglishTrackName(_nativeItem.AudioTracks[cur].Label));
+                        (IsPreferredLanguageTrack(_nativeItem.AudioTracks[cur].Language) || IsPreferredLanguageTrack(_nativeItem.AudioTracks[cur].Label));
                     if (!curOk)
                     {
                         int firstSupported = -1;
-                        int engSupported = -1;
+                        int prefSupported = -1;
                         for (int i = 0; i < _nativeItem.AudioTracks.Count; i++)
                         {
                             var t = _nativeItem.AudioTracks[i];
                             if (!IsAudioSupported(t)) continue;
                             if (firstSupported < 0) firstSupported = i;
-                            if (IsEnglishTrackName(t.Language) || IsEnglishTrackName(t.Label))
+                            if (IsPreferredLanguageTrack(t.Language) || IsPreferredLanguageTrack(t.Label))
                             {
-                                engSupported = i;
+                                prefSupported = i;
                                 break;
                             }
                         }
-                        int targetAudio = engSupported >= 0 ? engSupported : firstSupported;
+                        int targetAudio = prefSupported >= 0 ? prefSupported : firstSupported;
                         if (targetAudio >= 0 && targetAudio != cur)
                         {
                             _nativeItem.AudioTracks.SelectedIndex = targetAudio;
@@ -775,33 +793,29 @@ namespace NuvioXbox.Views
 
                 if (!_subtitlePreferenceApplied && _nativeItem.TimedMetadataTracks != null)
                 {
-                    int engIdx = -1;
+                    int prefIdx = -1;
                     for (int i = 0; i < _nativeItem.TimedMetadataTracks.Count; i++)
                     {
                         var t = _nativeItem.TimedMetadataTracks[i];
                         if (t.TimedMetadataKind != TimedMetadataKind.Subtitle && t.TimedMetadataKind != TimedMetadataKind.Caption)
                             continue;
-                        if (IsEnglishTrackName(t.Language) || IsEnglishTrackName(t.Label))
+                        if (IsPreferredLanguageTrack(t.Language) || IsPreferredLanguageTrack(t.Label))
                         {
-                            engIdx = i;
+                            prefIdx = i;
                             break;
                         }
                     }
 
-                    if (engIdx >= 0)
+                    if (prefIdx >= 0)
                     {
-                        for (int i = 0; i < _nativeItem.TimedMetadataTracks.Count; i++)
-                        {
-                            _nativeItem.TimedMetadataTracks.SetPresentationMode((uint)i,
-                                i == engIdx ? TimedMetadataTrackPresentationMode.PlatformPresented : TimedMetadataTrackPresentationMode.Disabled);
-                        }
+                        SelectNativeSubtitleTrack(prefIdx);
                         _subtitlePreferenceApplied = true;
                     }
                     else if (!_nativeExternalSubRequested && _nativeSource != null)
                     {
-                        var engExt = _externalSubtitles.FirstOrDefault(s =>
-                            !string.IsNullOrWhiteSpace(s.Url) && IsEnglishTrackName(s.Lang));
-                        if (engExt != null && Uri.TryCreate(engExt.Url, UriKind.Absolute, out var subUri))
+                        var prefExt = _externalSubtitles.FirstOrDefault(s =>
+                            !string.IsNullOrWhiteSpace(s.Url) && IsPreferredLanguageTrack(s.Lang));
+                        if (prefExt != null && Uri.TryCreate(prefExt.Url, UriKind.Absolute, out var subUri))
                         {
                             _nativeExternalSubRequested = true;
                             var tts = TimedTextSource.CreateFromUri(subUri);
@@ -809,7 +823,7 @@ namespace NuvioXbox.Views
                             {
                                 if (ev.Error == null && ev.Tracks.Count > 0)
                                 {
-                                    ev.Tracks[0].Label = $"English ({engExt.AddonName})";
+                                    ev.Tracks[0].Label = $"{prefExt.Lang?.ToUpperInvariant() ?? "Sub"} ({prefExt.AddonName})";
                                     RunOnUiSafe(ApplyNativeDefaultTracks);
                                 }
                             };
@@ -832,12 +846,12 @@ namespace NuvioXbox.Views
                 if (audioTracks != null && audioTracks.Length > 0)
                 {
                     var currentAudio = audioTracks.FirstOrDefault(t => t.Id == _mediaPlayer.AudioTrack);
-                    if (currentAudio.Id <= 0 || !IsEnglishTrackName(currentAudio.Name))
+                    if (currentAudio.Id <= 0 || !IsPreferredLanguageTrack(currentAudio.Name))
                     {
-                        var engAudio = audioTracks.FirstOrDefault(t => t.Id != -1 && IsEnglishTrackName(t.Name));
-                        if (engAudio.Id > 0)
+                        var prefAudio = audioTracks.FirstOrDefault(t => t.Id != -1 && IsPreferredLanguageTrack(t.Name));
+                        if (prefAudio.Id > 0)
                         {
-                            _mediaPlayer.SetAudioTrack(engAudio.Id);
+                            _mediaPlayer.SetAudioTrack(prefAudio.Id);
                         }
                     }
                 }
@@ -847,10 +861,10 @@ namespace NuvioXbox.Views
                     var spuTracks = _mediaPlayer.SpuDescription;
                     if (spuTracks != null && spuTracks.Length > 0)
                     {
-                        var engSub = spuTracks.FirstOrDefault(t => t.Id != -1 && IsEnglishTrackName(t.Name));
-                        if (engSub.Id > 0)
+                        var prefSub = spuTracks.FirstOrDefault(t => t.Id != -1 && IsPreferredLanguageTrack(t.Name));
+                        if (prefSub.Id > 0)
                         {
-                            _mediaPlayer.SetSpu(engSub.Id);
+                            _mediaPlayer.SetSpu(prefSub.Id);
                             _subtitlePreferenceApplied = true;
                             return;
                         }
@@ -864,17 +878,21 @@ namespace NuvioXbox.Views
             }
         }
 
-        private void TryApplyVlcExternalEnglishSubtitle()
+        private async void TryApplyVlcExternalEnglishSubtitle()
         {
             if (_disposed || _mediaPlayer == null || _subtitlePreferenceApplied) return;
             try
             {
-                var engExt = _externalSubtitles.FirstOrDefault(s =>
-                    !string.IsNullOrWhiteSpace(s.Url) && IsEnglishTrackName(s.Lang));
-                if (engExt != null)
+                var prefExt = _externalSubtitles.FirstOrDefault(s =>
+                    !string.IsNullOrWhiteSpace(s.Url) && IsPreferredLanguageTrack(s.Lang));
+                if (prefExt != null)
                 {
-                    _mediaPlayer.AddSlave(MediaSlaveType.Subtitle, engExt.Url, true);
                     _subtitlePreferenceApplied = true;
+                    string subUri = await DownloadAndSanitizeExternalSubtitleAsync(prefExt.Url);
+                    if (!_disposed && _mediaPlayer != null && !string.IsNullOrWhiteSpace(subUri))
+                    {
+                        _mediaPlayer.AddSlave(MediaSlaveType.Subtitle, subUri, true);
+                    }
                 }
             }
             catch
@@ -882,10 +900,274 @@ namespace NuvioXbox.Views
             }
         }
 
-        private static bool IsEnglishTrackName(string value)
+        private void DetectSystemLanguagePreference()
+        {
+            var tokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var ordered = new List<string>();
+
+            void AddToken(string val)
+            {
+                if (string.IsNullOrWhiteSpace(val)) return;
+                string cleaned = val.Trim().ToLowerInvariant();
+                if (tokens.Add(cleaned))
+                {
+                    ordered.Add(cleaned);
+                }
+            }
+
+            try
+            {
+                string tag = GlobalizationPreferences.Languages?.FirstOrDefault();
+                if (!string.IsNullOrWhiteSpace(tag))
+                {
+                    var ci = new CultureInfo(tag);
+                    AddToken(ci.TwoLetterISOLanguageName);
+                    AddToken(ci.ThreeLetterISOLanguageName);
+                    if (ci.Parent != null && !string.IsNullOrWhiteSpace(ci.Parent.EnglishName))
+                    {
+                        AddToken(ci.Parent.EnglishName);
+                        AddToken(ci.Parent.NativeName);
+                    }
+                    else
+                    {
+                        AddToken(ci.EnglishName.Split('(')[0]);
+                        AddToken(ci.NativeName.Split('(')[0]);
+                    }
+
+                    // Include ISO-639-2/B bibliographic aliases that differ from ISO-639-2/T
+                    var bibAliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["fr"] = "fre", ["de"] = "ger", ["nl"] = "dut", ["zh"] = "chi",
+                        ["cs"] = "cze", ["el"] = "gre", ["ro"] = "rum", ["sk"] = "slo",
+                        ["is"] = "ice", ["ms"] = "may", ["fa"] = "per", ["mk"] = "mac",
+                        ["sq"] = "alb", ["hy"] = "arm", ["eu"] = "baq", ["ka"] = "geo",
+                        ["cy"] = "wel"
+                    };
+                    if (bibAliases.TryGetValue(ci.TwoLetterISOLanguageName, out var bib))
+                    {
+                        AddToken(bib);
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            if (tokens.Count == 0)
+            {
+                AddToken("en");
+                AddToken("eng");
+                AddToken("english");
+            }
+
+            _systemLangTokens = tokens;
+            _systemLangVlcArg = string.Join(",", ordered);
+        }
+
+        private bool IsPreferredLanguageTrack(string value)
         {
             if (string.IsNullOrWhiteSpace(value)) return false;
-            return Regex.IsMatch(value, @"(^|[\s\[\(\-_:,/])(en|eng|english)([\s\]\)\-_:,/]|$)", RegexOptions.IgnoreCase);
+            var parts = Regex.Split(value.ToLowerInvariant(), @"[\s\[\]\(\)\-_:,/\.]+" );
+            foreach (var part in parts)
+            {
+                if (!string.IsNullOrEmpty(part) && _systemLangTokens.Contains(part))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static string SanitizeAsciiHeaderValue(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return string.Empty;
+            var sb = new StringBuilder(value.Length);
+            foreach (char c in value)
+            {
+                if (c >= 32 && c <= 126)
+                {
+                    sb.Append(c);
+                }
+            }
+            return sb.ToString().Trim();
+        }
+
+        private static string SanitizeSubtitleText(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+
+            string text = raw.Replace("\r\n", "\n").Replace('\r', '\n');
+            // ASS newline / hard space escapes
+            text = Regex.Replace(text, @"\\[Nn]", "\n");
+            text = text.Replace(@"\h", " ");
+            // Strip ASS override blocks like {\an8}, {\i1}, {\pos(x,y)}
+            text = Regex.Replace(text, @"\{\\[^}]*\}", string.Empty);
+            // Strip HTML / WebVTT tags like <i>, </i>, <font color="...">, </font>, </c>, </v>
+            text = Regex.Replace(text, @"</?[a-zA-Z][^>]*>", string.Empty);
+            // Strip malformed bare slash tags like "/i", "/b", "/font" sometimes left in broken SRTs
+            text = Regex.Replace(text, @"(?:(?<=\s)|^)/(?:i|b|u|font|c|v)\b", string.Empty, RegexOptions.IgnoreCase);
+            text = WebUtility.HtmlDecode(text);
+
+            var lines = text.Split('\n')
+                .Select(l => Regex.Replace(l, @"\s+", " ").Trim())
+                .Where(l => !string.IsNullOrEmpty(l));
+
+            return string.Join("\n", lines);
+        }
+
+        private static string SanitizeSubtitleFileContent(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return raw;
+            var lines = raw.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+            var sb = new StringBuilder(raw.Length);
+            foreach (var line in lines)
+            {
+                if (string.IsNullOrWhiteSpace(line) ||
+                    line.Contains("-->") ||
+                    Regex.IsMatch(line.Trim(), @"^\d+$") ||
+                    line.StartsWith("WEBVTT", StringComparison.OrdinalIgnoreCase) ||
+                    line.StartsWith("NOTE", StringComparison.OrdinalIgnoreCase))
+                {
+                    sb.AppendLine(line);
+                }
+                else
+                {
+                    sb.AppendLine(SanitizeSubtitleText(line));
+                }
+            }
+            return sb.ToString();
+        }
+
+        private static async Task<string> DownloadAndSanitizeExternalSubtitleAsync(string url)
+        {
+            if (string.IsNullOrWhiteSpace(url)) return url;
+            try
+            {
+                string content = await _subHttp.GetStringAsync(url);
+                if (string.IsNullOrWhiteSpace(content)) return url;
+                string cleaned = SanitizeSubtitleFileContent(content);
+                string ext = content.TrimStart().StartsWith("WEBVTT", StringComparison.OrdinalIgnoreCase) ? ".vtt" : ".srt";
+                string fileName = $"nuvio_sub_{Guid.NewGuid():N}{ext}";
+                var file = await ApplicationData.Current.TemporaryFolder.CreateFileAsync(fileName, CreationCollisionOption.ReplaceExisting);
+                await FileIO.WriteTextAsync(file, cleaned, Windows.Storage.Streams.UnicodeEncoding.Utf8);
+                return new Uri(file.Path).AbsoluteUri;
+            }
+            catch
+            {
+                return url;
+            }
+        }
+
+        private void SelectNativeSubtitleTrack(int targetIdx)
+        {
+            if (_nativeItem?.TimedMetadataTracks == null) return;
+            ClearNativeSubtitleOverlay();
+            for (int i = 0; i < _nativeItem.TimedMetadataTracks.Count; i++)
+            {
+                var track = _nativeItem.TimedMetadataTracks[i];
+                if (i == targetIdx)
+                {
+                    if (_attachedNativeSubTracks.Add(track))
+                    {
+                        track.CueEntered += NativeSubtitleTrack_CueEntered;
+                        track.CueExited += NativeSubtitleTrack_CueExited;
+                    }
+                    _nativeItem.TimedMetadataTracks.SetPresentationMode((uint)i, TimedMetadataTrackPresentationMode.ApplicationPresented);
+                }
+                else
+                {
+                    _nativeItem.TimedMetadataTracks.SetPresentationMode((uint)i, TimedMetadataTrackPresentationMode.Disabled);
+                }
+            }
+        }
+
+        private void NativeSubtitleTrack_CueEntered(TimedMetadataTrack sender, MediaCueEventArgs args)
+        {
+            if (args?.Cue == null) return;
+            RunOnUiSafe(() =>
+            {
+                if (!_useNativeEngine) return;
+                if (!_activeNativeCues.Contains(args.Cue))
+                {
+                    _activeNativeCues.Add(args.Cue);
+                }
+                RenderActiveNativeCues();
+            });
+        }
+
+        private void NativeSubtitleTrack_CueExited(TimedMetadataTrack sender, MediaCueEventArgs args)
+        {
+            if (args?.Cue == null) return;
+            RunOnUiSafe(() =>
+            {
+                _activeNativeCues.Remove(args.Cue);
+                RenderActiveNativeCues();
+            });
+        }
+
+        private void RenderActiveNativeCues()
+        {
+            if (!_useNativeEngine || _activeNativeCues.Count == 0)
+            {
+                NativeSubtitleOverlay.Visibility = Visibility.Collapsed;
+                NativeSubtitleText.Text = string.Empty;
+                return;
+            }
+
+            var parts = new List<string>();
+            foreach (var cue in _activeNativeCues)
+            {
+                if (cue is TimedTextCue ttc && ttc.Lines != null)
+                {
+                    foreach (var line in ttc.Lines)
+                    {
+                        string cleaned = SanitizeSubtitleText(line?.Text);
+                        if (!string.IsNullOrEmpty(cleaned))
+                        {
+                            parts.Add(cleaned);
+                        }
+                    }
+                }
+                else if (cue is DataCue dc && dc.Data != null && dc.Data.Length > 0)
+                {
+                    try
+                    {
+                        using (var reader = DataReader.FromBuffer(dc.Data))
+                        {
+                            string raw = reader.ReadString(dc.Data.Length);
+                            string cleaned = SanitizeSubtitleText(raw);
+                            if (!string.IsNullOrEmpty(cleaned))
+                            {
+                                parts.Add(cleaned);
+                            }
+                        }
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+
+            if (parts.Count > 0)
+            {
+                NativeSubtitleText.Text = string.Join("\n", parts);
+                NativeSubtitleOverlay.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                NativeSubtitleOverlay.Visibility = Visibility.Collapsed;
+                NativeSubtitleText.Text = string.Empty;
+            }
+        }
+
+        private void ClearNativeSubtitleOverlay()
+        {
+            _activeNativeCues.Clear();
+            if (NativeSubtitleOverlay != null)
+            {
+                NativeSubtitleOverlay.Visibility = Visibility.Collapsed;
+                NativeSubtitleText.Text = string.Empty;
+            }
         }
 
         private bool IsCurrentlyPlaying()
@@ -1368,7 +1650,7 @@ namespace NuvioXbox.Views
             ResetOsdTimer();
         }
 
-        private void TrackPanelList_ItemClick(object sender, ItemClickEventArgs e)
+        private async void TrackPanelList_ItemClick(object sender, ItemClickEventArgs e)
         {
             if (!(e.ClickedItem is PlayerTrackChoice choice)) return;
 
@@ -1378,6 +1660,7 @@ namespace NuvioXbox.Views
                 if (choice.DisableSubtitles)
                 {
                     _subtitlePreferenceApplied = true;
+                    ClearNativeSubtitleOverlay();
                     for (int i = 0; i < _nativeItem.TimedMetadataTracks.Count; i++)
                     {
                         _nativeItem.TimedMetadataTracks.SetPresentationMode((uint)i, TimedMetadataTrackPresentationMode.Disabled);
@@ -1390,11 +1673,7 @@ namespace NuvioXbox.Views
                 else if (choice.TrackId.HasValue && choice.TrackId.Value >= 0 && choice.TrackId.Value < _nativeItem.TimedMetadataTracks.Count)
                 {
                     _subtitlePreferenceApplied = true;
-                    for (int i = 0; i < _nativeItem.TimedMetadataTracks.Count; i++)
-                    {
-                        _nativeItem.TimedMetadataTracks.SetPresentationMode((uint)i,
-                            i == choice.TrackId.Value ? TimedMetadataTrackPresentationMode.PlatformPresented : TimedMetadataTrackPresentationMode.Disabled);
-                    }
+                    SelectNativeSubtitleTrack(choice.TrackId.Value);
                 }
                 else if (!string.IsNullOrWhiteSpace(choice.ExternalSubUrl) && _nativeSource != null &&
                          Uri.TryCreate(choice.ExternalSubUrl, UriKind.Absolute, out var subUri))
@@ -1410,11 +1689,7 @@ namespace NuvioXbox.Views
                             {
                                 if (_nativeItem == null) return;
                                 int targetIdx = _nativeItem.TimedMetadataTracks.Count - 1;
-                                for (int i = 0; i < _nativeItem.TimedMetadataTracks.Count; i++)
-                                {
-                                    _nativeItem.TimedMetadataTracks.SetPresentationMode((uint)i,
-                                        i == targetIdx ? TimedMetadataTrackPresentationMode.PlatformPresented : TimedMetadataTrackPresentationMode.Disabled);
-                                }
+                                SelectNativeSubtitleTrack(targetIdx);
                             });
                         }
                     };
@@ -1440,7 +1715,11 @@ namespace NuvioXbox.Views
                 else if (!string.IsNullOrWhiteSpace(choice.ExternalSubUrl))
                 {
                     _subtitlePreferenceApplied = true;
-                    _mediaPlayer.AddSlave(MediaSlaveType.Subtitle, choice.ExternalSubUrl, true);
+                    string subUri = await DownloadAndSanitizeExternalSubtitleAsync(choice.ExternalSubUrl);
+                    if (!_disposed && _mediaPlayer != null && !string.IsNullOrWhiteSpace(subUri))
+                    {
+                        _mediaPlayer.AddSlave(MediaSlaveType.Subtitle, subUri, true);
+                    }
                 }
             }
 
@@ -1542,6 +1821,12 @@ namespace NuvioXbox.Views
             if (lenMs < 60000) return;
 
             long remainingMs = lenMs - timeMs;
+            if (!_nextEpisodePreloaded && remainingMs <= 60000 && remainingMs > 5000 && TryGetNextEpisode(out var preloadEp))
+            {
+                _nextEpisodePreloaded = true;
+                _ = PreloadNextEpisodeStreamsAsync(preloadEp);
+            }
+
             if (!_upNextShown)
             {
                 if (remainingMs <= 30000 && remainingMs > 2000 && IsCurrentlyPlaying() && TryGetNextEpisode(out var nextEp))
@@ -1568,6 +1853,25 @@ namespace NuvioXbox.Views
                 {
                     UpNextCountdownText.Text = $"UP NEXT IN {_upNextCountdownSeconds}s";
                 }
+            }
+        }
+
+        private async Task PreloadNextEpisodeStreamsAsync(VideoEpisode nextEp)
+        {
+            if (nextEp == null || string.IsNullOrWhiteSpace(nextEp.Id) || _args == null) return;
+            try
+            {
+                if (StreamSelectionPage.HasCachedStreams(_args.ContentType, nextEp.Id))
+                    return;
+
+                var groups = await AddonService.Instance.GetStreamsAsync(_args.ContentType, nextEp.Id);
+                if (groups != null && groups.Any(g => g.Streams != null && g.Streams.Count > 0))
+                {
+                    StreamSelectionPage.CacheStreams(_args.ContentType, nextEp.Id, groups);
+                }
+            }
+            catch
+            {
             }
         }
 
@@ -1699,6 +2003,19 @@ namespace NuvioXbox.Views
                 _nativeVideoWatchdogTimer?.Stop();
                 _nativeMediaOpened = false;
                 _nativeTrackHandlersAttached = false;
+                ClearNativeSubtitleOverlay();
+                foreach (var track in _attachedNativeSubTracks)
+                {
+                    try
+                    {
+                        track.CueEntered -= NativeSubtitleTrack_CueEntered;
+                        track.CueExited -= NativeSubtitleTrack_CueExited;
+                    }
+                    catch
+                    {
+                    }
+                }
+                _attachedNativeSubTracks.Clear();
                 if (_nativePlayer != null)
                 {
                     _nativePlayer.Pause();
