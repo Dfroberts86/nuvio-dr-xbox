@@ -61,8 +61,29 @@ namespace NuvioXbox.Views
             SystemNavigationManager.GetForCurrentView().BackRequested += OnBackRequested;
             Loaded += MainShellPage_Loaded;
             SizeChanged += (s, e) => ApplySidebarWidth();
+            Window.Current.CoreWindow.KeyDown += MainShell_CoreWindowKeyDown;
             NuvioAccountService.Instance.AccountChanged += OnAccountChanged;
             RefreshSidebarProfile();
+        }
+
+        private void MainShell_CoreWindowKeyDown(CoreWindow sender, KeyEventArgs e)
+        {
+            if (e.Handled) return;
+            if (e.VirtualKey == Windows.System.VirtualKey.F11)
+            {
+                try
+                {
+                    var view = Windows.UI.ViewManagement.ApplicationView.GetForCurrentView();
+                    if (view.IsFullScreenMode)
+                        view.ExitFullScreenMode();
+                    else
+                        view.TryEnterFullScreenMode();
+                    e.Handled = true;
+                }
+                catch
+                {
+                }
+            }
         }
 
         private async void OnAccountChanged(object sender, EventArgs e)

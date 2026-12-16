@@ -193,6 +193,10 @@ namespace NuvioXbox.Views
                         CachedAtUtc = DateTimeOffset.UtcNow,
                         Groups = _groups.ToList()
                     };
+                    if (SettingsService.Instance.Settings.EnableP2PTorrentStreaming)
+                    {
+                        TorrentStreamingService.Instance.PrefetchMetadata(_allStreams);
+                    }
                 }
                 ApplyFilters();
                 UpdateAddonSummary();

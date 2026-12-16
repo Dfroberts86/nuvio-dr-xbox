@@ -2,6 +2,17 @@
 
 All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file.
 
+## [1.6.1] - 2026-12-15
+
+### Added
+- **Fullscreen Mode (`F11` & UI Buttons)**: Added a global `F11` fullscreen shortcut, a **`Fullscreen` / `Windowed`** toggle in the player OSD, and a **`Toggle Fullscreen (F11)`** button in Settings → Appearance.
+- **Parallel P2P Metadata Prefetch**: Races `.torrent` metadata lookups in parallel (1.8s cap) with local caching and prefetches the top 2 Torrentio streams while browsing, cutting P2P warmup down to a 512 KB header-only buffer.
+
+### Fixed
+- **D-Pad Left/Right 30s Skip**: Added `PreviewKeyDown` handling with `GamepadDPadLeft`/`GamepadDPadRight` priority before `XYFocusKeyboardNavigation` and a hidden `PlayerFocusSink` so D-Pad 30-second skips work reliably without using the left thumbstick, and fixed VLC seeking when stream duration is not yet known.
+- **VLC Audio Stutters**: Restored `--no-audio-time-stretch` and `--clock-jitter=0` in LibVLC with `6000ms` P2P / `4500ms` direct network caching for smooth audio.
+- **Addon Manager Controller Focus & Toggle Persistence**: Replaced `ListView` with `ItemsControl` + deterministic Up/Down row focus stepping, left-aligned action controls (`On/Off`, `▲ Move Up`, `▼ Move Down`, `Remove`), and prevented template-binding `Toggled` events from resetting addons to Off across updates.
+
 ## [1.6.0] - 2026-12-14
 
 ### Added

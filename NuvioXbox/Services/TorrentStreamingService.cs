@@ -67,6 +67,30 @@ namespace NuvioXbox.Services
             });
         }
 
+        public void PrefetchMetadata(IEnumerable<StreamItem> streams)
+        {
+            if (streams == null) return;
+            var targets = streams
+                .Where(s => s != null && string.IsNullOrWhiteSpace(s.PlayableHttpUrl) && !string.IsNullOrWhiteSpace(s.EffectiveInfoHash))
+                .Take(2)
+                .ToList();
+            if (targets.Count == 0) return;
+
+            _ = Task.Run(async () =>
+            {
+                foreach (var s in targets)
+                {
+                    try
+                    {
+                        await TryFetchTorrentMetadataFastAsync(s, CancellationToken.None);
+                    }
+                    catch
+                    {
+                    }
+                }
+            });
+        }
+
         public static bool IsLocalTorrentUrl(string url) =>
             !string.IsNullOrWhiteSpace(url) &&
             url.StartsWith("http://127.0.0.1:", StringComparison.OrdinalIgnoreCase);
@@ -182,12 +206,14 @@ namespace NuvioXbox.Services
                     prebuffer: false,
                     cancellationToken);
 
-                long warmupTargetBytes = Math.Min(1536L * 1024, Math.Max(0, _fileLength / 10));
+                // Warm up just the first 512 KB (container header) so playback launches immediately
+                // while VLC's 6-second cache fills in parallel with the BitTorrent swarm.
+                long warmupTargetBytes = Math.Min(512L * 1024, Math.Max(0, _fileLength / 10));
                 if (warmupTargetBytes > 0 && _mediaStream != null)
                 {
                     using (var warmupTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
                     {
-                        warmupTimeoutCts.CancelAfter(TimeSpan.FromSeconds(18));
+                        warmupTimeoutCts.CancelAfter(TimeSpan.FromSeconds(12));
                         _mediaStream.Seek(0, SeekOrigin.Begin);
                         byte[] warmBuf = new byte[256 * 1024];
                         long warmed = 0;
@@ -533,39 +559,73 @@ namespace NuvioXbox.Services
             if (string.IsNullOrWhiteSpace(hash) || hash.Length != 40)
                 return null;
 
+            string metaCacheDir = Path.Combine(ApplicationData.Current.TemporaryFolder.Path, "NuvioP2PMeta");
+            string cachedPath = Path.Combine(metaCacheDir, hash + ".torrent");
+
+            try
+            {
+                if (File.Exists(cachedPath))
+                {
+                    byte[] cachedBytes = File.ReadAllBytes(cachedPath);
+                    if (cachedBytes != null && cachedBytes.Length > 64 && Torrent.TryLoad(cachedBytes, out var cachedTorrent))
+                    {
+                        return cachedTorrent;
+                    }
+                }
+            }
+            catch
+            {
+            }
+
             string[] urls =
             {
                 $"https://itorrents.org/torrent/{hash}.torrent",
                 $"https://torrage.info/torrent.php?h={hash}"
             };
 
-            foreach (var url in urls)
+            using (var raceCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
-                try
+                raceCts.CancelAfter(TimeSpan.FromMilliseconds(1800));
+                var tasks = urls.Select(url => FetchTorrentBytesAsync(url, raceCts.Token)).ToList();
+
+                while (tasks.Count > 0)
                 {
-                    using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                    var finished = await Task.WhenAny(tasks);
+                    tasks.Remove(finished);
+                    try
                     {
-                        cts.CancelAfter(TimeSpan.FromMilliseconds(2200));
-                        using (var req = new HttpRequestMessage(HttpMethod.Get, url))
+                        byte[] bytes = await finished;
+                        if (bytes != null && bytes.Length > 64 && Torrent.TryLoad(bytes, out var torrent))
                         {
-                            req.Headers.UserAgent.ParseAdd("Nuvio/1.6.0");
-                            using (var res = await _metaHttp.SendAsync(req, cts.Token))
+                            raceCts.Cancel();
+                            try
                             {
-                                if (!res.IsSuccessStatusCode) continue;
-                                byte[] bytes = await res.Content.ReadAsByteArrayAsync();
-                                if (bytes != null && bytes.Length > 64 && Torrent.TryLoad(bytes, out var torrent))
-                                {
-                                    return torrent;
-                                }
+                                Directory.CreateDirectory(metaCacheDir);
+                                File.WriteAllBytes(cachedPath, bytes);
                             }
+                            catch { }
+                            return torrent;
                         }
                     }
-                }
-                catch
-                {
+                    catch
+                    {
+                    }
                 }
             }
             return null;
+        }
+
+        private static async Task<byte[]> FetchTorrentBytesAsync(string url, CancellationToken ct)
+        {
+            using (var req = new HttpRequestMessage(HttpMethod.Get, url))
+            {
+                req.Headers.UserAgent.ParseAdd("Nuvio/1.6.1");
+                using (var res = await _metaHttp.SendAsync(req, ct))
+                {
+                    if (!res.IsSuccessStatusCode) return null;
+                    return await res.Content.ReadAsByteArrayAsync();
+                }
+            }
         }
 
         private static List<string> CollectTrackers(StreamItem streamItem)

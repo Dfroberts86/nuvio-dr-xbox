@@ -73,6 +73,7 @@ namespace NuvioXbox.Views
         private bool _scrobbledStart;
         private long _lastProgressSaveTickMs;
         private long _lastPointerWakeTickMs;
+        private long _lastSkipTickMs;
         private long _resumeOverrideMs;
         private static readonly HttpClient _subHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
 
@@ -156,6 +157,7 @@ namespace NuvioXbox.Views
                 _useNativeEngine = !hasProxyHeaders && !isLocalP2P && _brightnessPercent == 100;
             }
             UpdateEngineButtonLabel();
+            UpdateFullscreenButtonLabel();
 
             if (SettingsService.Instance.Settings.AutoSwitchHdmiHdr && _args.Stream != null)
             {
@@ -180,7 +182,7 @@ namespace NuvioXbox.Views
                 _osdHideTimer.Stop();
                 if (IsCurrentlyPlaying() && TrackPanel.Visibility == Visibility.Collapsed)
                 {
-                    OsdOverlay.Visibility = Visibility.Collapsed;
+                    HideOsdKeepFocus();
                 }
             };
 
@@ -283,6 +285,7 @@ namespace NuvioXbox.Views
                 BufferingPanel.Visibility = Visibility.Visible;
                 BufferingText.Text = "Loading stream (Xbox Hardware Player)...";
                 UpdateEngineButtonLabel();
+            UpdateFullscreenButtonLabel();
 
                 _nativeSource = MediaSource.CreateFromUri(streamUri);
                 _nativeItem = new MediaPlaybackItem(_nativeSource);
@@ -506,6 +509,7 @@ namespace NuvioXbox.Views
             _subtitlePreferenceApplied = false;
 
             UpdateEngineButtonLabel();
+            UpdateFullscreenButtonLabel();
             BufferingPanel.Visibility = Visibility.Visible;
             BufferingText.Text = message;
             NativeVideoView.Visibility = Visibility.Collapsed;
@@ -525,12 +529,13 @@ namespace NuvioXbox.Views
                 BufferingPanel.Visibility = Visibility.Visible;
                 BufferingText.Text = "Loading stream (VLC)...";
                 UpdateEngineButtonLabel();
+            UpdateFullscreenButtonLabel();
 
                 Core.Initialize();
 
                 bool useHwDecode = SettingsService.Instance.Settings.HardwareDecoding;
                 bool isLocalP2PStream = TorrentStreamingService.IsLocalTorrentUrl(streamUri.AbsoluteUri);
-                int netCacheMs = isLocalP2PStream ? 4500 : 4000;
+                int netCacheMs = isLocalP2PStream ? 6000 : 4500;
                 var options = new List<string>(_swapChainOptions ?? Array.Empty<string>())
                 {
                     $"--audio-language={_systemLangVlcArg}",
@@ -540,7 +545,8 @@ namespace NuvioXbox.Views
                     "--file-caching=3000",
                     "--live-caching=3000",
                     "--no-spdif",
-                    "--audio-time-stretch"
+                    "--no-audio-time-stretch",
+                    "--clock-jitter=0"
                 };
                 if (useHwDecode)
                 {
@@ -568,7 +574,8 @@ namespace NuvioXbox.Views
                         "--file-caching=3000",
                         "--live-caching=3000",
                         "--no-spdif",
-                        "--audio-time-stretch",
+                        "--no-audio-time-stretch",
+                        "--clock-jitter=0",
                         "--avcodec-hw=none",
                         "--avcodec-fast",
                         "--avcodec-skiploopfilter=1"
@@ -614,7 +621,7 @@ namespace NuvioXbox.Views
 
                 _currentMedia = new Media(_libVLC, streamUri);
                 bool isLocalP2P = TorrentStreamingService.IsLocalTorrentUrl(streamUri.AbsoluteUri);
-                _currentMedia.AddOption(isLocalP2P ? ":network-caching=4500" : ":network-caching=4000");
+                _currentMedia.AddOption(isLocalP2P ? ":network-caching=6000" : ":network-caching=4500");
                 _currentMedia.AddOption(":http-reconnect");
                 _currentMedia.AddOption(":sub-text-scale=75");
                 var headers = _args.Stream?.BehaviorHints?.ProxyHeaders?.Request;
@@ -1293,10 +1300,58 @@ namespace NuvioXbox.Views
             }
             if (OsdOverlay.Visibility == Visibility.Visible)
             {
-                OsdOverlay.Visibility = Visibility.Collapsed;
+                HideOsdKeepFocus();
                 return true;
             }
             return false;
+        }
+
+        private void PlayerPage_PreviewKeyDown(object sender, Windows.UI.Xaml.Input.KeyRoutedEventArgs e)
+        {
+            if (_disposed || TrackPanel.Visibility == Visibility.Visible) return;
+            if (OsdOverlay.Visibility != Visibility.Collapsed) return;
+
+            var orig = e.OriginalKey;
+            var key = e.Key;
+
+            // Only D-Pad Left/Right (and keyboard Arrow Left/Right) trigger 30s skip — not the left thumbstick.
+            bool isDpadLeft = orig == VirtualKey.GamepadDPadLeft || (key == VirtualKey.Left && orig != VirtualKey.GamepadLeftThumbstickLeft);
+            bool isDpadRight = orig == VirtualKey.GamepadDPadRight || (key == VirtualKey.Right && orig != VirtualKey.GamepadLeftThumbstickRight);
+
+            if (isDpadLeft)
+            {
+                if (TryMarkSkipHandled())
+                {
+                    SeekBy(-30000);
+                    ShowSeekToast("⏪ -30s");
+                }
+                e.Handled = true;
+            }
+            else if (isDpadRight)
+            {
+                if (TryMarkSkipHandled())
+                {
+                    SeekBy(30000);
+                    ShowSeekToast("+30s ⏩");
+                }
+                e.Handled = true;
+            }
+            else if (orig == VirtualKey.GamepadDPadUp || orig == VirtualKey.GamepadDPadDown ||
+                     orig == VirtualKey.GamepadA || key == VirtualKey.Up ||
+                     key == VirtualKey.Down || key == VirtualKey.Enter)
+            {
+                ShowOsdWithFocus();
+                e.Handled = true;
+            }
+        }
+
+        private bool TryMarkSkipHandled()
+        {
+            long now = Environment.TickCount;
+            if (Math.Abs(now - _lastSkipTickMs) < 120)
+                return false;
+            _lastSkipTickMs = now;
+            return true;
         }
 
         private void CoreWindow_KeyDown(CoreWindow sender, KeyEventArgs e)
@@ -1320,13 +1375,20 @@ namespace NuvioXbox.Views
                 else
                 {
                     bool show = OsdOverlay.Visibility != Visibility.Visible;
-                    OsdOverlay.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
                     if (show)
                     {
-                        PlayPauseButton.Focus(FocusState.Programmatic);
-                        ResetOsdTimer();
+                        ShowOsdWithFocus();
+                    }
+                    else
+                    {
+                        HideOsdKeepFocus();
                     }
                 }
+                e.Handled = true;
+            }
+            else if (key == VirtualKey.F11)
+            {
+                ToggleFullscreen();
                 e.Handled = true;
             }
             else if (key == VirtualKey.Escape)
@@ -1362,24 +1424,37 @@ namespace NuvioXbox.Views
             {
                 if (key == VirtualKey.GamepadDPadLeft || key == VirtualKey.Left)
                 {
-                    SeekBy(-30000);
-                    ShowSeekToast("⏪ -30s");
+                    if (TryMarkSkipHandled())
+                    {
+                        SeekBy(-30000);
+                        ShowSeekToast("⏪ -30s");
+                    }
                     e.Handled = true;
                 }
                 else if (key == VirtualKey.GamepadDPadRight || key == VirtualKey.Right)
                 {
-                    SeekBy(30000);
-                    ShowSeekToast("+30s ⏩");
+                    if (TryMarkSkipHandled())
+                    {
+                        SeekBy(30000);
+                        ShowSeekToast("+30s ⏩");
+                    }
                     e.Handled = true;
                 }
                 else if (key == VirtualKey.GamepadDPadUp || key == VirtualKey.GamepadDPadDown ||
-                         key == VirtualKey.GamepadA || key == VirtualKey.Up ||
-                         key == VirtualKey.Down || key == VirtualKey.Enter)
+                         key == VirtualKey.NavigationUp || key == VirtualKey.NavigationDown ||
+                         key == VirtualKey.GamepadA || key == VirtualKey.NavigationAccept ||
+                         key == VirtualKey.Up || key == VirtualKey.Down || key == VirtualKey.Enter)
                 {
                     ShowOsdWithFocus();
                     e.Handled = true;
                 }
             }
+        }
+
+        private void HideOsdKeepFocus()
+        {
+            OsdOverlay.Visibility = Visibility.Collapsed;
+            PlayerFocusSink?.Focus(FocusState.Programmatic);
         }
 
         private void ShowOsdWithFocus()
@@ -1480,7 +1555,11 @@ namespace NuvioXbox.Views
             else
             {
                 if (_mediaPlayer == null || !_mediaPlayer.IsSeekable) return;
-                long target = Math.Max(0, Math.Min(_mediaPlayer.Length, _mediaPlayer.Time + deltaMs));
+                long cur = Math.Max(0, _mediaPlayer.Time);
+                long len = _mediaPlayer.Length;
+                long target = cur + deltaMs;
+                if (target < 0) target = 0;
+                if (len > 0 && target > len) target = len;
                 _mediaPlayer.Time = target;
             }
             ResetOsdTimer();
@@ -1608,6 +1687,7 @@ namespace NuvioXbox.Views
             CleanupNativeOnly();
             CleanupVlcOnly();
             UpdateEngineButtonLabel();
+            UpdateFullscreenButtonLabel();
             TryStartPlayback();
         }
 
@@ -1816,6 +1896,40 @@ namespace NuvioXbox.Views
                 _mediaPlayer.AspectRatio = ratios[_aspectModeIndex];
             }
             AspectButton.Content = labels[_aspectModeIndex];
+        }
+
+        private void FullscreenButton_Click(object sender, RoutedEventArgs e)
+        {
+            ToggleFullscreen();
+            ResetOsdTimer();
+        }
+
+        private void ToggleFullscreen()
+        {
+            try
+            {
+                var view = Windows.UI.ViewManagement.ApplicationView.GetForCurrentView();
+                if (view.IsFullScreenMode)
+                    view.ExitFullScreenMode();
+                else
+                    view.TryEnterFullScreenMode();
+                UpdateFullscreenButtonLabel();
+            }
+            catch
+            {
+            }
+        }
+
+        private void UpdateFullscreenButtonLabel()
+        {
+            try
+            {
+                bool isFull = Windows.UI.ViewManagement.ApplicationView.GetForCurrentView().IsFullScreenMode;
+                FullscreenButton.Content = isFull ? "🗗 Windowed" : "⛶ Fullscreen";
+            }
+            catch
+            {
+            }
         }
 
         private void UpdateNextEpisodeButton()

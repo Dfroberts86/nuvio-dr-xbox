@@ -43,7 +43,10 @@ namespace NuvioXbox.Views
             RemoteManagerService.Instance.PhoneConnected += OnPhoneConnected;
             await LoadAddonsAsync(false);
             await StartPhoneManagerAsync();
-            AddonUrlBox.Focus(FocusState.Programmatic);
+            if (!FocusAddonRowControl(0, "AddonEnabledToggle"))
+            {
+                AddonUrlBox.Focus(FocusState.Programmatic);
+            }
         }
 
         protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -116,12 +119,14 @@ namespace NuvioXbox.Views
             }
 
             string focusedUrl = null;
+            string focusedControlName = null;
             try
             {
                 if (Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() is FrameworkElement fe &&
                     fe.DataContext is AddonListItem focusedItem)
                 {
                     focusedUrl = focusedItem.BaseUrl;
+                    focusedControlName = fe.Name;
                 }
             }
             catch
@@ -157,8 +162,15 @@ namespace NuvioXbox.Views
                     {
                         await Dispatcher.RunAsync(CoreDispatcherPriority.Low, () =>
                         {
-                            var container = AddonsList.ContainerFromIndex(targetIdx) as Control;
-                            container?.Focus(FocusState.Programmatic);
+                            var container = AddonsList.ContainerFromIndex(targetIdx);
+                            Control targetControl = !string.IsNullOrWhiteSpace(focusedControlName)
+                                ? FindDescendantByName(container, focusedControlName) as Control
+                                : null;
+                            if (targetControl == null)
+                            {
+                                targetControl = FindDescendantByName(container, "AddonEnabledToggle") as Control;
+                            }
+                            targetControl?.Focus(FocusState.Programmatic);
                         });
                     }
                 }
@@ -213,10 +225,99 @@ namespace NuvioXbox.Views
         private async void AddonToggle_Toggled(object sender, RoutedEventArgs e)
         {
             if (_suppressToggles) return;
-            if (sender is ToggleSwitch sw && sw.Tag is string url)
+            if (sender is ToggleSwitch sw && sw.DataContext is AddonListItem item)
             {
-                await SettingsService.Instance.SetAddonEnabledAsync(url, sw.IsOn);
+                // Ignore spurious Toggled events fired while XAML realizes or binds the template.
+                if (item.Enabled == sw.IsOn) return;
+                item.Enabled = sw.IsOn;
+                await SettingsService.Instance.SetAddonEnabledAsync(item.BaseUrl, sw.IsOn);
             }
+        }
+
+        private void TopBar_PreviewKeyDown(object sender, Windows.UI.Xaml.Input.KeyRoutedEventArgs e)
+        {
+            if (e.Key == Windows.System.VirtualKey.Down || e.OriginalKey == Windows.System.VirtualKey.GamepadDPadDown)
+            {
+                if (FocusAddonRowControl(0, "AddonEnabledToggle"))
+                {
+                    e.Handled = true;
+                }
+            }
+        }
+
+        private void AddonsList_PreviewKeyDown(object sender, Windows.UI.Xaml.Input.KeyRoutedEventArgs e)
+        {
+            bool isDown = e.Key == Windows.System.VirtualKey.Down || e.OriginalKey == Windows.System.VirtualKey.GamepadDPadDown;
+            bool isUp = e.Key == Windows.System.VirtualKey.Up || e.OriginalKey == Windows.System.VirtualKey.GamepadDPadUp;
+            if (!isDown && !isUp) return;
+
+            var items = AddonsList.ItemsSource as IList<AddonListItem>;
+            if (items == null || items.Count == 0) return;
+
+            var focused = Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() as FrameworkElement;
+            if (focused == null) return;
+
+            var currentItem = focused.DataContext as AddonListItem;
+            if (currentItem == null) return;
+
+            int idx = items.IndexOf(currentItem);
+            if (idx < 0) return;
+
+            string controlName = !string.IsNullOrEmpty(focused.Name) ? focused.Name : "AddonEnabledToggle";
+            if (isDown)
+            {
+                if (idx + 1 < items.Count && FocusAddonRowControl(idx + 1, controlName))
+                {
+                    e.Handled = true;
+                }
+            }
+            else if (isUp)
+            {
+                if (idx > 0 && FocusAddonRowControl(idx - 1, controlName))
+                {
+                    e.Handled = true;
+                }
+                else if (idx == 0)
+                {
+                    AddonUrlBox.Focus(FocusState.Programmatic);
+                    e.Handled = true;
+                }
+            }
+        }
+
+        private bool FocusAddonRowControl(int rowIndex, string controlName)
+        {
+            try
+            {
+                var container = AddonsList.ContainerFromIndex(rowIndex) as FrameworkElement;
+                if (container == null) return false;
+
+                var target = (FindDescendantByName(container, controlName) as Control)
+                             ?? (FindDescendantByName(container, "AddonEnabledToggle") as Control);
+                if (target == null) return false;
+
+                container.StartBringIntoView();
+                return target.Focus(FocusState.Programmatic);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static DependencyObject FindDescendantByName(DependencyObject root, string name)
+        {
+            if (root == null || string.IsNullOrEmpty(name)) return null;
+            int count = Windows.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < count; i++)
+            {
+                var child = Windows.UI.Xaml.Media.VisualTreeHelper.GetChild(root, i);
+                if (child is FrameworkElement fe && fe.Name == name)
+                    return fe;
+                var match = FindDescendantByName(child, name);
+                if (match != null) return match;
+            }
+            return null;
         }
 
         private async void MoveUp_Click(object sender, RoutedEventArgs e)

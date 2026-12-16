@@ -84,6 +84,21 @@ namespace NuvioXbox.Views
             await SettingsService.Instance.SaveSettingsAsync();
         }
 
+        private void FullscreenToggle_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                var view = Windows.UI.ViewManagement.ApplicationView.GetForCurrentView();
+                if (view.IsFullScreenMode)
+                    view.ExitFullScreenMode();
+                else
+                    view.TryEnterFullScreenMode();
+            }
+            catch
+            {
+            }
+        }
+
         private async void PlayerEngineCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_loading) return;

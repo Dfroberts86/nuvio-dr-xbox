@@ -4,7 +4,8 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:vlc="using:LibVLCSharp.Platforms.Windows"
     Background="Black"
-    XYFocusKeyboardNavigation="Enabled">
+    XYFocusKeyboardNavigation="Enabled"
+    PreviewKeyDown="PlayerPage_PreviewKeyDown">
 
     <Grid>
         <!-- Native Xbox Hardware Video Surface -->
@@ -18,6 +19,17 @@
 
         <!-- LibVLC UWP SwapChain Video Surface -->
         <vlc:VideoView x:Name="VideoView" IsTabStop="False" Initialized="VideoView_Initialized" />
+
+        <!-- Hidden Focus Sink so Xbox controller input stays routed when OSD is hidden -->
+        <Button
+            x:Name="PlayerFocusSink"
+            Width="1"
+            Height="1"
+            Opacity="0"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Top"
+            IsTabStop="True"
+            IsHitTestVisible="False" />
 
         <!-- Mouse / Pointer Input Layer (wakes OSD on click/move when OSD is hidden) -->
         <Grid
@@ -110,6 +122,7 @@
                     <Button x:Name="AudioTracksButton" Content="Audio" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="AudioTracksButton_Click" />
                     <Button x:Name="SubtitlesButton" Content="Subtitles" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="SubtitlesButton_Click" />
                     <Button x:Name="AspectButton" Content="Aspect: Fit" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="AspectButton_Click" />
+                    <Button x:Name="FullscreenButton" Content="⛶ Fullscreen" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="FullscreenButton_Click" />
                     <Button x:Name="NextEpisodeButton" Content="Next Ep ⏭" Style="{StaticResource NuvioPrimaryButtonStyle}" Visibility="Collapsed" Click="NextEpisodeButton_Click" />
                 </StackPanel>
             </Grid>
