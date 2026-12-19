@@ -13,6 +13,7 @@ All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file
 - **In-player episode picker/search**: Episodes button for series with a searchable list of episodes, current/watched markers, and navigation to the chosen episode's stream list.
 - **Search history and query retention**: per-profile recent searches (8 maximum), click-to-search, remove/clear, and the last query is restored when returning to Search.
 - **Play Next source preference**: next-episode stream list sorts matching `BingeGroup` first, then the same addon, before quality/HDR/seed ordering.
+- **Auto-fallback on stream start failure**: when a stream cannot be resolved/started (including P2P timeout/unavailable), the next untried sorted candidate is attempted automatically. Toggle in Settings → Playback.
 - **Catalog extras correctness**: required catalog extras with defaults are sent automatically; catalogs with unsatisfied required extras are hidden from Home; `extraRequired` and explicit `showInHome` are honored. Discover disables Load More for catalogs without skip support.
 
 ### Improved

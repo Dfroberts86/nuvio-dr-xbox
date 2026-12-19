@@ -32,7 +32,7 @@ Everything else below is the remaining delta to **1.2.0-beta.8**.
 
 Local commit `54d893c` adds: chapters + chapter-title Skip Intro (VLC), audio delay, codec badges, per-language subtitle offsets, subtitle style editor, ASS/SSA → VLC fallback, in-player episode search picker, search history + query retention, BingeGroup/addon Play Next preference, catalog required-extra defaults/eligibility and Discover skip gate, P2P cached-piece reuse, bounded pending cleanup and tail-probe preemption. Brightness UI was removed and brightness is fixed at 100%.
 
-Still missing from the tables below: automatic next-stream fallback, in-player source switching with position carry, episode calendar/premieres, Trakt/MDBList ratings, updater/localization, and larger integrations. Rows overlapping with the list above reflect the pre-1.8.0 baseline.
+Still missing from the tables below: in-player source switching with position carry, episode calendar/premieres, Trakt/MDBList ratings, updater/localization, and larger integrations. Automatic fallback on initial stream-start failure is implemented in the settings toggle; mid-playback failure fallback is not. Rows overlapping with the list above reflect the pre-1.8.0 baseline.
 
 ### Stack differences (why some things don't port 1:1)
 

@@ -53,6 +53,7 @@ namespace NuvioXbox.Views
                 AutoPlayBestStreamToggle.IsOn = s.AutoPlayBestStream;
                 AutoSwitchHdmiHdrToggle.IsOn = s.AutoSwitchHdmiHdr;
                 AutoPlayNextToggle.IsOn = s.AutoPlayNextEpisode;
+                AutoFallbackToggle.IsOn = s.AutoFallbackNextStream;
                 BlurUnwatchedToggle.IsOn = s.BlurUnwatchedEpisodes;
                 EnableP2PToggle.IsOn = s.EnableP2PTorrentStreaming;
                 SeekSecondsBox.Text = s.SeekStepSeconds.ToString();
@@ -130,6 +131,7 @@ namespace NuvioXbox.Views
             SettingsService.Instance.Settings.AutoPlayBestStream = AutoPlayBestStreamToggle.IsOn;
             SettingsService.Instance.Settings.AutoSwitchHdmiHdr = AutoSwitchHdmiHdrToggle.IsOn;
             SettingsService.Instance.Settings.AutoPlayNextEpisode = AutoPlayNextToggle.IsOn;
+            SettingsService.Instance.Settings.AutoFallbackNextStream = AutoFallbackToggle.IsOn;
             SettingsService.Instance.Settings.BlurUnwatchedEpisodes = BlurUnwatchedToggle.IsOn;
             SettingsService.Instance.Settings.EnableP2PTorrentStreaming = EnableP2PToggle.IsOn;
             SettingsService.Instance.Settings.TraktScrobblingEnabled = TraktScrobbleToggle.IsOn;

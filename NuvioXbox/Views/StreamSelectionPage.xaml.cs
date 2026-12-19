@@ -54,6 +54,7 @@ namespace NuvioXbox.Views
         private bool _suppressFilters;
         private bool _isLoading;
         private bool _isResolving;
+        private readonly HashSet<string> _fallbackTried = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private bool _focusedStreams;
         private bool _allowAutoPlayBest;
         private bool _autoPlayTriggered;
@@ -382,8 +383,35 @@ namespace NuvioXbox.Views
             await LaunchStreamAsync(stream);
         }
 
-        private async Task LaunchStreamAsync(StreamItem stream)
+        private static string StreamCandidateKey(StreamItem s)
         {
+            if (s == null) return string.Empty;
+            if (!string.IsNullOrWhiteSpace(s.PlayableHttpUrl)) return "url|" + s.PlayableHttpUrl;
+            if (!string.IsNullOrWhiteSpace(s.EffectiveInfoHash)) return $"hash|{s.EffectiveInfoHash}|{s.EffectiveFileIdx}";
+            return "url|" + (s.Url ?? s.ExternalUrl ?? string.Empty);
+        }
+
+        private async Task<bool> TryFallbackAsync(StreamItem failed)
+        {
+            if (!SettingsService.Instance.Settings.AutoFallbackNextStream || failed == null) return false;
+            _fallbackTried.Add(StreamCandidateKey(failed));
+            int idx = _allStreams.FindIndex(s => ReferenceEquals(s, failed));
+            for (int i = idx + 1; i < _allStreams.Count; i++)
+            {
+                var candidate = _allStreams[i];
+                string key = StreamCandidateKey(candidate);
+                if (string.IsNullOrWhiteSpace(key) || !_fallbackTried.Add(key)) continue;
+                _isResolving = false;
+                await LaunchStreamAsync(candidate, isFallback: true);
+                _isResolving = true;
+                return true;
+            }
+            return false;
+        }
+
+        private async Task LaunchStreamAsync(StreamItem stream, bool isFallback = false)
+        {
+            if (!isFallback) _fallbackTried.Clear();
             if (_isResolving) return;
             _isResolving = true;
             try
@@ -432,6 +460,7 @@ namespace NuvioXbox.Views
                         }
                         catch (OperationCanceledException)
                         {
+                            if (await TryFallbackAsync(stream)) return;
                             await new MessageDialog(
                                 "Timed out waiting for torrent metadata/peers on this source. Try another stream with more seeders.",
                                 "P2P Timeout").ShowAsync();
@@ -453,6 +482,7 @@ namespace NuvioXbox.Views
 
                     if (string.IsNullOrWhiteSpace(resolvedUrl))
                     {
+                        if (await TryFallbackAsync(stream)) return;
                         string message = "Could not start this torrent stream (no peers/seeds available or not cached on Debrid).";
                         if (!string.IsNullOrWhiteSpace(DebridService.Instance.LastResolveError))
                             message += "\n\nDebrid: " + DebridService.Instance.LastResolveError;
@@ -464,6 +494,7 @@ namespace NuvioXbox.Views
 
                 if (string.IsNullOrWhiteSpace(resolvedUrl))
                 {
+                    if (await TryFallbackAsync(stream)) return;
                     var dlg = new MessageDialog("This stream does not contain a direct HTTP or resolvable URL.", "Unsupported Stream");
                     await dlg.ShowAsync();
                     return;
@@ -497,6 +528,7 @@ namespace NuvioXbox.Views
             catch (Exception ex)
             {
                 ResolvingOverlay.Visibility = Visibility.Collapsed;
+                if (await TryFallbackAsync(stream)) return;
                 var root = ex;
                 while (root.InnerException != null) root = root.InnerException;
                 await new MessageDialog($"Could not open stream: {root.Message}", "Playback Error").ShowAsync();

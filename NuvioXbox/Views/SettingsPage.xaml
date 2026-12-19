@@ -42,6 +42,7 @@
                     <ToggleSwitch x:Name="AutoPlayBestStreamToggle" Header="Auto-Play Best Display-Matched Stream" Toggled="PlaybackOption_Changed" />
                     <ToggleSwitch x:Name="AutoSwitchHdmiHdrToggle" Header="Auto-Switch Xbox TV Mode to HDR / Dolby Vision" Toggled="PlaybackOption_Changed" />
                     <ToggleSwitch x:Name="AutoPlayNextToggle" Header="Up Next Episode Countdown" Toggled="PlaybackOption_Changed" />
+                    <ToggleSwitch x:Name="AutoFallbackToggle" Header="Auto-Fallback to Next Stream on Start Failure" Toggled="PlaybackOption_Changed" />
                     <ToggleSwitch x:Name="BlurUnwatchedToggle" Header="Hide Unwatched Episode Thumbnails (Spoiler Protection)" Toggled="PlaybackOption_Changed" />
                     <ToggleSwitch x:Name="EnableP2PToggle" Header="Built-In P2P Torrent Streaming (Torrentio without Debrid)" Toggled="PlaybackOption_Changed" />
                     <TextBox x:Name="SeekSecondsBox" Header="Seek Step (seconds)" Width="180" HorizontalAlignment="Left" LostFocus="SeekSecondsBox_LostFocus" />
