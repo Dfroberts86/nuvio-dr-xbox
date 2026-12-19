@@ -141,7 +141,7 @@ namespace NuvioXbox.Views
             if (reset)
             {
                 _currentSkip = 0;
-                _hasMorePages = true;
+                _hasMorePages = entry.Catalog.SupportsSkip;
                 _items.Clear();
             }
 
@@ -175,6 +175,7 @@ namespace NuvioXbox.Views
                 else
                 {
                     _currentSkip += row.Items.Count;
+                    if (!entry.Catalog.SupportsSkip) _hasMorePages = false;
                 }
             }
             catch

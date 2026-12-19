@@ -61,6 +61,8 @@ namespace NuvioXbox.Views
         private bool _supportsHdr10;
         private bool _supportsDolbyVision;
         private string _targetDisplayLabel = "1080p SDR";
+        private string _preferredAddonName;
+        private string _preferredBingeGroup;
 
         public StreamSelectionPage()
         {
@@ -77,6 +79,8 @@ namespace NuvioXbox.Views
             base.OnNavigatedTo(e);
             _args = e.Parameter as StreamNavigationArgs;
             if (_args == null) return;
+            _preferredAddonName = _args.PreferredAddonName;
+            _preferredBingeGroup = _args.PreferredBingeGroup;
 
             _allowAutoPlayBest = e.NavigationMode != NavigationMode.Back
                                  && SettingsService.Instance.Settings.AutoPlayBestStream;
@@ -272,6 +276,14 @@ namespace NuvioXbox.Views
                         _suppressFilters = false;
 
                         ApplyFilters();
+
+                        // Start fetching .torrent metadata as soon as a group arrives, so a
+                        // stream selected from the first results can skip the slow BEP-9
+                        // peer metadata handshake.
+                        if (SettingsService.Instance.Settings.EnableP2PTorrentStreaming && group.Streams.Count > 0)
+                        {
+                            TorrentStreamingService.Instance.PrefetchMetadata(group.Streams);
+                        }
 
                         if (!_focusedStreams)
                         {
@@ -631,7 +643,11 @@ namespace NuvioXbox.Views
         private List<StreamItem> SortStreamsForDisplay(IEnumerable<StreamItem> streams)
         {
             return streams
-                .OrderBy(s => GetResolutionBucket(s.ResolutionHeight))
+                .OrderBy(s => string.IsNullOrWhiteSpace(_preferredBingeGroup) ? 1
+                    : (string.Equals(s.BehaviorHints?.BingeGroup, _preferredBingeGroup, StringComparison.Ordinal) ? 0 : 1))
+                .ThenBy(s => string.IsNullOrWhiteSpace(_preferredAddonName) ? 1
+                    : (string.Equals(s.AddonName, _preferredAddonName, StringComparison.OrdinalIgnoreCase) ? 0 : 1))
+                .ThenBy(s => GetResolutionBucket(s.ResolutionHeight))
                 .ThenBy(s => GetResolutionTieBreaker(s.ResolutionHeight))
                 .ThenBy(s => GetDynamicRangePriority(s))
                 .ThenByDescending(s => !string.IsNullOrWhiteSpace(s.PlayableHttpUrl))

@@ -48,6 +48,27 @@
                 </StackPanel>
             </Border>
 
+            <!-- Subtitle Style -->
+            <Border Background="{StaticResource NuvioSurfaceBrush}" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="14" Padding="22">
+                <StackPanel Spacing="14">
+                    <TextBlock Text="Subtitle Style" Foreground="White" FontSize="20" FontWeight="SemiBold" />
+                    <TextBlock Text="VLC applies font, size, colour, background, outline and shadow. The native player applies font, size, colour and background." Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
+                    <ComboBox x:Name="SubtitleFontCombo" Header="Subtitle Font" MinWidth="240" SelectionChanged="SubtitleStyleCombo_SelectionChanged" />
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <ComboBox x:Name="SubtitleSizeCombo" Header="Text Size" MinWidth="130" SelectionChanged="SubtitleStyleCombo_SelectionChanged" />
+                        <ComboBox x:Name="SubtitleColorCombo" Header="Text Colour" MinWidth="170" SelectionChanged="SubtitleStyleCombo_SelectionChanged" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <ComboBox x:Name="SubtitleBackgroundCombo" Header="Background" MinWidth="190" SelectionChanged="SubtitleStyleCombo_SelectionChanged" />
+                        <ComboBox x:Name="SubtitleOutlineCombo" Header="Outline Thickness (VLC)" MinWidth="170" SelectionChanged="SubtitleStyleCombo_SelectionChanged" />
+                    </StackPanel>
+                    <ComboBox x:Name="SubtitleShadowCombo" Header="Shadow (VLC)" MinWidth="180" SelectionChanged="SubtitleStyleCombo_SelectionChanged" />
+                    <Border x:Name="SubtitleStylePreviewBorder" Padding="16,8" CornerRadius="8" HorizontalAlignment="Left" Background="#B3000000">
+                        <TextBlock x:Name="SubtitleStylePreview" Text="Subtitle preview — The quick brown fox" Foreground="White" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" MaxWidth="620" />
+                    </Border>
+                </StackPanel>
+            </Border>
+
             <!-- Debrid Providers -->
             <Border Background="{StaticResource NuvioSurfaceBrush}" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="14" Padding="22">
                 <StackPanel Spacing="14">

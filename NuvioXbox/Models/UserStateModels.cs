@@ -116,11 +116,20 @@ namespace NuvioXbox.Models
         public bool TraktScrobblingEnabled { get; set; } = true;
         public int TraktCompletionThresholdPercent { get; set; } = 85;
         public bool AskProfileAtLaunch { get; set; } = true;
-        public int VideoBrightnessPercent { get; set; } = 100;
         public bool AutoPlayBestStream { get; set; } = false;
         public string PlayerEnginePreference { get; set; } = "Auto";
         public bool AutoSwitchHdmiHdr { get; set; } = true;
         public bool BlurUnwatchedEpisodes { get; set; } = false;
         public bool EnableP2PTorrentStreaming { get; set; } = true;
+        public bool AutoFallbackNextStream { get; set; } = true;
+        public int AudioDelayMs { get; set; } = 0;
+        public Dictionary<string, int> SubtitleDelayMsByLanguage { get; set; } = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        public string SubtitleFontFamily { get; set; } = "Segoe UI";
+        public int SubtitleFontSize { get; set; } = 22;
+        public string SubtitleTextColor { get; set; } = "#FFFFFFFF";
+        public string SubtitleBackgroundColor { get; set; } = "#B3000000";
+        public string SubtitleOutlineColor { get; set; } = "#FF000000";
+        public int SubtitleOutlineThickness { get; set; } = 1;
+        public string SubtitleShadowStrength { get; set; } = "Soft";
     }
 }

@@ -4,5 +4,9 @@
     <Assembly Name="Newtonsoft.Json" Dynamic="Required All" />
     <Assembly Name="LibVLCSharp" Dynamic="Required All" />
     <Assembly Name="QRCoder" Dynamic="Required All" />
+    <Assembly Name="MonoTorrent">
+      <Type Name="MonoTorrent.Client.PiecePicking.StreamingPieceRequester" Dynamic="Required All" />
+      <Type Name="MonoTorrent.Streaming.StreamProvider" Dynamic="Required All" />
+    </Assembly>
   </Application>
 </Directives>

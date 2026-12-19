@@ -30,6 +30,8 @@ namespace NuvioXbox.Views
         public string EpisodeTitle { get; set; }
         public int? Season { get; set; }
         public int? EpisodeNumber { get; set; }
+        public string PreferredAddonName { get; set; }
+        public string PreferredBingeGroup { get; set; }
     }
 
     public sealed class PlayerNavigationArgs

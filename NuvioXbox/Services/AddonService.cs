@@ -96,9 +96,18 @@ namespace NuvioXbox.Services
             int skip = 0,
             Dictionary<string, string> extraArgs = null)
         {
-            var args = extraArgs != null
-                ? new Dictionary<string, string>(extraArgs)
-                : new Dictionary<string, string>();
+            var args = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            // Required catalog extras with defaults must be sent or the addon returns
+            // an empty/error row. Caller selections override those defaults.
+            if (catalog?.GetRequiredExtraDefaults() != null)
+            {
+                foreach (var kv in catalog.GetRequiredExtraDefaults())
+                    args[kv.Key] = kv.Value;
+            }
+            if (extraArgs != null)
+            {
+                foreach (var kv in extraArgs) args[kv.Key] = kv.Value;
+            }
 
             if (skip > 0 && !args.ContainsKey("skip"))
             {
@@ -557,8 +566,18 @@ namespace NuvioXbox.Services
                         Id = cObj.Value<string>("id") ?? string.Empty,
                         Name = cObj.Value<string>("name") ?? string.Empty,
                         PageSize = cObj.Value<int?>("pageSize"),
-                        ShowInHome = cObj.Value<bool?>("showInHome") ?? true
+                        ShowInHome = cObj.Value<bool?>("showInHome") ?? true,
+                        HasExplicitShowInHome = cObj["showInHome"] != null && cObj["showInHome"].Type == JTokenType.Boolean
                     };
+                    if (cObj["extraRequired"] is JArray reqArr)
+                    {
+                        foreach (var r in reqArr)
+                        {
+                            string reqName = r.Value<string>();
+                            if (!string.IsNullOrWhiteSpace(reqName) && !cat.ExtraRequired.Any(n => string.Equals(n, reqName, StringComparison.OrdinalIgnoreCase)))
+                                cat.ExtraRequired.Add(reqName);
+                        }
+                    }
 
                     if (cObj["extra"] is JArray exArr)
                     {

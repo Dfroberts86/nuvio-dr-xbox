@@ -71,17 +71,81 @@ namespace NuvioXbox.Models
         public string Id { get; set; } = string.Empty;
         public string Name { get; set; } = string.Empty;
         public List<AddonCatalogExtra> Extra { get; set; } = new List<AddonCatalogExtra>();
+        public List<string> ExtraRequired { get; set; } = new List<string>();
         public int? PageSize { get; set; }
         public bool ShowInHome { get; set; } = true;
+        public bool HasExplicitShowInHome { get; set; }
+
+        public bool SupportsExtra(string name) =>
+            Extra.Any(e => string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase)) ||
+            ExtraRequired.Any(e => string.Equals(e, name, StringComparison.OrdinalIgnoreCase));
 
         public bool IsSearchOnly =>
-            Extra.Any(e => string.Equals(e.Name, "search", StringComparison.OrdinalIgnoreCase) && e.IsRequired);
+            Extra.Any(e => string.Equals(e.Name, "search", StringComparison.OrdinalIgnoreCase) && e.IsRequired) ||
+            ExtraRequired.Any(e => string.Equals(e, "search", StringComparison.OrdinalIgnoreCase));
 
-        public bool SupportsSearch =>
-            Extra.Any(e => string.Equals(e.Name, "search", StringComparison.OrdinalIgnoreCase));
+        public bool SupportsSearch => SupportsExtra("search");
 
-        public bool SupportsSkip =>
-            Extra.Any(e => string.Equals(e.Name, "skip", StringComparison.OrdinalIgnoreCase));
+        public bool SupportsSkip => SupportsExtra("skip");
+
+        /// <summary>
+        /// Defaults for required catalog extras that can be sent as URL arguments.
+        /// Search and skip are request controls, never auto-filled catalog extras.
+        /// </summary>
+        public Dictionary<string, string> GetRequiredExtraDefaults()
+        {
+            var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var name in ExtraRequired ?? new List<string>())
+            {
+                if (string.IsNullOrWhiteSpace(name) ||
+                    string.Equals(name, "search", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(name, "skip", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var rich = Extra.FirstOrDefault(e => string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase));
+                if (rich != null && !string.IsNullOrWhiteSpace(rich.DefaultValue))
+                    result[rich.Name] = rich.DefaultValue.Trim();
+            }
+            foreach (var e in Extra ?? new List<AddonCatalogExtra>())
+            {
+                if (e == null || !e.IsRequired || string.IsNullOrWhiteSpace(e.Name) ||
+                    string.Equals(e.Name, "search", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(e.Name, "skip", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!string.IsNullOrWhiteSpace(e.DefaultValue))
+                    result[e.Name] = e.DefaultValue.Trim();
+                else
+                    result.Remove(e.Name);
+            }
+            return result;
+        }
+
+        public bool HasRequiredExtraWithoutDefault()
+        {
+            var defaults = GetRequiredExtraDefaults();
+            foreach (var name in ExtraRequired ?? new List<string>())
+            {
+                if (string.IsNullOrWhiteSpace(name) ||
+                    string.Equals(name, "search", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(name, "skip", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!defaults.ContainsKey(name)) return true;
+            }
+            foreach (var e in Extra ?? new List<AddonCatalogExtra>())
+            {
+                if (e == null || !e.IsRequired || string.IsNullOrWhiteSpace(e.Name) ||
+                    string.Equals(e.Name, "search", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(e.Name, "skip", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!defaults.ContainsKey(e.Name)) return true;
+            }
+            return Extra.Any(e => string.Equals(e.Name, "search", StringComparison.OrdinalIgnoreCase) && e.IsRequired);
+        }
+
+        public bool IsHomeRequestEligible()
+        {
+            if (HasExplicitShowInHome) return ShowInHome && !HasRequiredExtraWithoutDefault();
+            return !HasRequiredExtraWithoutDefault();
+        }
 
         public List<string> GenreOptions =>
             Extra.FirstOrDefault(e => string.Equals(e.Name, "genre", StringComparison.OrdinalIgnoreCase))?.Options

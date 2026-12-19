@@ -28,6 +28,7 @@
                 Padding="16,12"
                 Background="{StaticResource NuvioSurfaceBrush}"
                 Foreground="White"
+                GotFocus="SearchBox_GotFocus"
                 KeyDown="SearchBox_KeyDown" />
             <Button
                 x:Name="SearchButton"
@@ -46,6 +47,28 @@
                 </StackPanel>
 
                 <TextBlock x:Name="EmptyStateText" Text="Type a title and press Search." Foreground="{StaticResource NuvioTextMutedBrush}" FontSize="16" />
+
+                <StackPanel x:Name="RecentSearchesPanel" Spacing="8" Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <TextBlock Text="Recent searches" Foreground="White" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <Button Content="Clear all" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="ClearHistory_Click" />
+                    </StackPanel>
+                    <ItemsControl x:Name="RecentSearchesList">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <ItemsWrapGrid Orientation="Horizontal" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal" Spacing="2" Margin="0,0,6,6">
+                                    <Button Content="{Binding}" Tag="{Binding}" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="RecentSearch_Click" />
+                                    <Button Content="✕" Tag="{Binding}" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="RemoveRecentSearch_Click" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
 
                 <ItemsControl x:Name="SearchRowsControl">
                     <ItemsControl.ItemTemplate>

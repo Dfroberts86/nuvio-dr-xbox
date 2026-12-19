@@ -111,7 +111,7 @@ namespace NuvioXbox.Views
                 foreach (var addon in addons.Where(a => a.Enabled))
                 {
                     var homeCatalogs = addon.Catalogs
-                        .Where(c => !c.IsSearchOnly && c.ShowInHome)
+                .Where(c => c.IsHomeRequestEligible())
                         .Take(4);
 
                     foreach (var cat in homeCatalogs)
@@ -127,7 +127,7 @@ namespace NuvioXbox.Views
                     var fallback = await AddonService.Instance.GetFallbackCatalogAddonAsync();
                     if (fallback != null)
                     {
-                        foreach (var cat in fallback.Catalogs.Where(c => !c.IsSearchOnly && c.ShowInHome).Take(4))
+                foreach (var cat in fallback.Catalogs.Where(c => c.IsHomeRequestEligible()).Take(4))
                         {
                             catalogTasks.Add(FetchCatalogSafeAsync(fallback, cat));
                         }
@@ -144,7 +144,7 @@ namespace NuvioXbox.Views
                     if (fallback != null)
                     {
                         var fbTasks = fallback.Catalogs
-                            .Where(c => !c.IsSearchOnly && c.ShowInHome)
+                .Where(c => c.IsHomeRequestEligible())
                             .Take(4)
                             .Select(cat => FetchCatalogSafeAsync(fallback, cat));
                         rows = (await Task.WhenAll(fbTasks))

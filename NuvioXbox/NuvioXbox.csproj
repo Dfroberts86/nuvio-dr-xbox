@@ -113,6 +113,7 @@
       <DependentUpon>AddonManagerPage.xaml</DependentUpon>
     </Compile>
     <Compile Include="Services\TorrentStreamingService.cs" />
+    <Compile Include="Services\P2PDiagnostics.cs" />
     <Compile Include="Views\DetailPage.xaml.cs">
       <DependentUpon>DetailPage.xaml</DependentUpon>
     </Compile>

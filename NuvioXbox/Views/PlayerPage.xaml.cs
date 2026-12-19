@@ -9,6 +9,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using LibVLCSharp.Platforms.Windows;
 using LibVLCSharp.Shared;
+using LibVLCSharp.Shared.Structures;
 using NuvioXbox.Models;
 using NuvioXbox.Services;
 using Windows.Graphics.Display.Core;
@@ -37,6 +38,10 @@ namespace NuvioXbox.Views
         public string ExternalSubUrl { get; set; }
         public bool IsAudio { get; set; }
         public bool DisableSubtitles { get; set; }
+        public string LanguageKey { get; set; }
+        public bool IsChapter { get; set; }
+        public long ChapterStartMs { get; set; }
+        public VideoEpisode Episode { get; set; }
     }
 
     public sealed partial class PlayerPage : Page
@@ -78,8 +83,16 @@ namespace NuvioXbox.Views
         private static readonly HttpClient _subHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
 
         private int _aspectModeIndex;
-        private int _brightnessPercent = 100;
         private long _subtitleDelayMs;
+        private long _audioDelayMs;
+        private string _currentSubtitleLanguageKey = string.Empty;
+        private List<ChapterDescription> _vlcChapters = new List<ChapterDescription>();
+        private long _introStartMs = -1;
+        private long _introEndMs = -1;
+        private int _chapterProbeAttempts;
+        private string _pendingVlcExternalSubtitleUrl;
+        private bool _episodePickerActive;
+        private List<PlayerTrackChoice> _episodePickerChoices = new List<PlayerTrackChoice>();
         private bool _upNextShown;
         private bool _upNextDismissed;
         private bool _nextEpisodePreloaded;
@@ -120,6 +133,20 @@ namespace NuvioXbox.Views
             _lastProgressSaveTickMs = 0;
             _resumeOverrideMs = 0;
             _subtitleDelayMs = 0;
+            _audioDelayMs = Math.Max(-30000, Math.Min(30000, SettingsService.Instance.Settings.AudioDelayMs));
+            _currentSubtitleLanguageKey = string.Empty;
+            _vlcChapters.Clear();
+            _introStartMs = -1;
+            _introEndMs = -1;
+            _chapterProbeAttempts = 0;
+            _pendingVlcExternalSubtitleUrl = null;
+            _episodePickerActive = false;
+            _episodePickerChoices.Clear();
+            EpisodeSearchBox.Visibility = Visibility.Collapsed;
+            SkipIntroButton.Visibility = Visibility.Collapsed;
+            ChaptersButton.Visibility = Visibility.Collapsed;
+            PlayerTrackBadgeText.Text = string.Empty;
+            PlayerTrackBadgeText.Visibility = Visibility.Collapsed;
             _upNextShown = false;
             _upNextDismissed = false;
             _nextEpisodePreloaded = false;
@@ -127,16 +154,13 @@ namespace NuvioXbox.Views
             _originalHdmiMode = null;
             _hdmiModeSwitched = false;
             ClearNativeSubtitleOverlay();
+            ApplyNativeSubtitleStyle();
             DetectSystemLanguagePreference();
             UpNextOverlay.Visibility = Visibility.Collapsed;
             UpdateSubtitleSyncLabel();
 
             _args = e.Parameter as PlayerNavigationArgs;
             if (_args == null) return;
-
-            _brightnessPercent = SettingsService.Instance.Settings.VideoBrightnessPercent;
-            if (_brightnessPercent < 70 || _brightnessPercent > 160) _brightnessPercent = 100;
-            UpdateBrightnessButtonLabel();
 
             var proxyHeaders = _args.Stream?.BehaviorHints?.ProxyHeaders?.Request;
             bool hasProxyHeaders = proxyHeaders != null && proxyHeaders.Any(kv => !string.IsNullOrWhiteSpace(kv.Value));
@@ -154,7 +178,7 @@ namespace NuvioXbox.Views
             {
                 // Prefer VLC for local P2P streams because VLC honors a 12-second read-ahead cache,
                 // whereas Windows Media Foundation treats 127.0.0.1 as zero-latency and barely buffers.
-                _useNativeEngine = !hasProxyHeaders && !isLocalP2P && _brightnessPercent == 100;
+                _useNativeEngine = !hasProxyHeaders && !isLocalP2P;
             }
             UpdateEngineButtonLabel();
             UpdateFullscreenButtonLabel();
@@ -168,6 +192,7 @@ namespace NuvioXbox.Views
             PlayerSubtitleText.Text = (_args.Season.HasValue && _args.EpisodeNumber.HasValue)
                 ? $"S{_args.Season:D2}E{_args.EpisodeNumber:D2} • {_args.EpisodeTitle}"
                 : (_args.Stream?.AddonName ?? string.Empty);
+            UpdateTrackBadges();
 
             UpdateNextEpisodeButton();
             _ = LoadExternalSubtitlesAsync();
@@ -282,8 +307,14 @@ namespace NuvioXbox.Views
 
                 VideoView.Visibility = Visibility.Collapsed;
                 NativeVideoView.Visibility = Visibility.Visible;
+                ChaptersButton.Visibility = Visibility.Collapsed;
+                SkipIntroButton.Visibility = Visibility.Collapsed;
                 BufferingPanel.Visibility = Visibility.Visible;
                 BufferingText.Text = "Loading stream (Xbox Hardware Player)...";
+                if (TorrentStreamingService.IsLocalTorrentUrl(streamUri.AbsoluteUri))
+                {
+                    TorrentStreamingService.Instance.LogPlaybackEvent("player: native start requested");
+                }
                 UpdateEngineButtonLabel();
             UpdateFullscreenButtonLabel();
 
@@ -340,8 +371,13 @@ namespace NuvioXbox.Views
             try
             {
                 _nativeMediaOpened = true;
+                if (TorrentStreamingService.IsLocalTorrentUrl(_args?.StreamUrl))
+                {
+                    TorrentStreamingService.Instance.LogPlaybackEvent("player: native player MediaOpened");
+                }
                 ApplyNativeDefaultTracks();
                 ValidateNativeTracks();
+                UpdateTrackBadges();
                 if (_nativeFallbackTriggered || !_useNativeEngine || _nativePlayer == null)
                     return;
 
@@ -535,12 +571,15 @@ namespace NuvioXbox.Views
 
                 bool useHwDecode = SettingsService.Instance.Settings.HardwareDecoding;
                 bool isLocalP2PStream = TorrentStreamingService.IsLocalTorrentUrl(streamUri.AbsoluteUri);
-                int netCacheMs = isLocalP2PStream ? 6000 : 4500;
+                int netCacheMs = isLocalP2PStream ? 2500 : 4500;
+                if (isLocalP2PStream)
+                {
+                    TorrentStreamingService.Instance.LogPlaybackEvent($"player: VLC start requested (network-caching={netCacheMs} ms)");
+                }
                 var options = new List<string>(_swapChainOptions ?? Array.Empty<string>())
                 {
                     $"--audio-language={_systemLangVlcArg}",
                     $"--sub-language={_systemLangVlcArg}",
-                    "--sub-text-scale=75",
                     $"--network-caching={netCacheMs}",
                     "--file-caching=3000",
                     "--live-caching=3000",
@@ -548,6 +587,7 @@ namespace NuvioXbox.Views
                     "--no-audio-time-stretch",
                     "--clock-jitter=0"
                 };
+                AppendVlcSubtitleStyleOptions(options);
                 if (useHwDecode)
                 {
                     options.Add("--avcodec-hw=d3d11va");
@@ -569,7 +609,6 @@ namespace NuvioXbox.Views
                     {
                         $"--audio-language={_systemLangVlcArg}",
                         $"--sub-language={_systemLangVlcArg}",
-                        "--sub-text-scale=75",
                         $"--network-caching={netCacheMs}",
                         "--file-caching=3000",
                         "--live-caching=3000",
@@ -580,6 +619,7 @@ namespace NuvioXbox.Views
                         "--avcodec-fast",
                         "--avcodec-skiploopfilter=1"
                     };
+                    AppendVlcSubtitleStyleOptions(swOptions);
                     _libVLC = new LibVLC(swOptions.ToArray());
                 }
 
@@ -621,9 +661,8 @@ namespace NuvioXbox.Views
 
                 _currentMedia = new Media(_libVLC, streamUri);
                 bool isLocalP2P = TorrentStreamingService.IsLocalTorrentUrl(streamUri.AbsoluteUri);
-                _currentMedia.AddOption(isLocalP2P ? ":network-caching=6000" : ":network-caching=4500");
+                _currentMedia.AddOption(isLocalP2P ? ":network-caching=2500" : ":network-caching=4500");
                 _currentMedia.AddOption(":http-reconnect");
-                _currentMedia.AddOption(":sub-text-scale=75");
                 var headers = _args.Stream?.BehaviorHints?.ProxyHeaders?.Request;
                 if (headers != null)
                 {
@@ -676,9 +715,13 @@ namespace NuvioXbox.Views
             try
             {
                 if (_disposed || _mediaPlayer == null) return;
+                if (TorrentStreamingService.IsLocalTorrentUrl(_args?.StreamUrl))
+                {
+                    TorrentStreamingService.Instance.LogPlaybackEvent("player: VLC reported Playing");
+                }
                 SetKeepScreenAwake(true);
-                ApplyVlcBrightness();
                 ApplyVlcSubtitleDelay();
+                ApplyVlcAudioDelay();
                 BufferingPanel.Visibility = Visibility.Collapsed;
                 PlayPauseButton.Content = "⏸ Pause";
                 ResetOsdTimer();
@@ -698,8 +741,12 @@ namespace NuvioXbox.Views
                     if (!_disposed && _mediaPlayer != null)
                     {
                         ApplyVlcDefaultEnglishTracks();
+                        ApplyVlcAudioDelay();
                     }
                 }
+
+                RefreshVlcChapters();
+                UpdateTrackBadges();
 
                 if (!_scrobbledStart && _args != null)
                 {
@@ -736,7 +783,9 @@ namespace NuvioXbox.Views
                         Title = _args.Title,
                         EpisodeTitle = nextEp.Title,
                         Season = nextEp.Season,
-                        EpisodeNumber = nextEp.Episode
+                        EpisodeNumber = nextEp.Episode,
+                        PreferredAddonName = _args.Stream?.AddonName,
+                        PreferredBingeGroup = _args.Stream?.BehaviorHints?.BingeGroup
                     });
                 }
             }
@@ -779,7 +828,7 @@ namespace NuvioXbox.Views
 
         private void ApplyNativeDefaultTracks()
         {
-            if (_disposed || _nativeItem == null) return;
+            if (_disposed || !_useNativeEngine || _nativeItem == null) return;
             try
             {
                 if (_nativeItem.AudioTracks != null && _nativeItem.AudioTracks.Count > 1)
@@ -837,15 +886,25 @@ namespace NuvioXbox.Views
                     if (prefIdx >= 0)
                     {
                         SelectNativeSubtitleTrack(prefIdx);
+                        var chosen = _nativeItem.TimedMetadataTracks[prefIdx];
+                        LoadSubtitleOffsetFor(chosen.Language ?? chosen.Label);
                         _subtitlePreferenceApplied = true;
                     }
                     else if (!_nativeExternalSubRequested && _nativeSource != null)
                     {
                         var prefExt = _externalSubtitles.FirstOrDefault(s =>
                             !string.IsNullOrWhiteSpace(s.Url) && IsPreferredLanguageTrack(s.Lang));
+                        if (prefExt != null && IsAssOrSsaUrl(prefExt.Url))
+                        {
+                            _pendingVlcExternalSubtitleUrl = prefExt.Url;
+                            _subtitlePreferenceApplied = false;
+                            SwitchToVlcFallback("ASS/SSA subtitles render in VLC — switching player...");
+                            return;
+                        }
                         if (prefExt != null && Uri.TryCreate(prefExt.Url, UriKind.Absolute, out var subUri))
                         {
                             _nativeExternalSubRequested = true;
+                            LoadSubtitleOffsetFor(prefExt.Lang);
                             var tts = TimedTextSource.CreateFromUri(subUri);
                             tts.Resolved += (s, ev) =>
                             {
@@ -886,6 +945,11 @@ namespace NuvioXbox.Views
 
                 if (!_subtitlePreferenceApplied)
                 {
+                    if (!string.IsNullOrWhiteSpace(_pendingVlcExternalSubtitleUrl))
+                    {
+                        TryApplyVlcExternalEnglishSubtitle();
+                        return;
+                    }
                     var spuTracks = _mediaPlayer.SpuDescription;
                     if (spuTracks != null && spuTracks.Length > 0)
                     {
@@ -893,6 +957,7 @@ namespace NuvioXbox.Views
                         if (prefSub.Id > 0)
                         {
                             _mediaPlayer.SetSpu(prefSub.Id);
+                            LoadSubtitleOffsetFor(prefSub.Name);
                             _subtitlePreferenceApplied = true;
                             return;
                         }
@@ -911,16 +976,29 @@ namespace NuvioXbox.Views
             if (_disposed || _mediaPlayer == null || _subtitlePreferenceApplied) return;
             try
             {
-                var prefExt = _externalSubtitles.FirstOrDefault(s =>
-                    !string.IsNullOrWhiteSpace(s.Url) && IsPreferredLanguageTrack(s.Lang));
-                if (prefExt != null)
+                string preferredUrl = _pendingVlcExternalSubtitleUrl;
+                string languageKey = null;
+                if (string.IsNullOrWhiteSpace(preferredUrl))
                 {
-                    _subtitlePreferenceApplied = true;
-                    string subUri = await DownloadAndSanitizeExternalSubtitleAsync(prefExt.Url);
-                    if (!_disposed && _mediaPlayer != null && !string.IsNullOrWhiteSpace(subUri))
-                    {
-                        _mediaPlayer.AddSlave(MediaSlaveType.Subtitle, subUri, true);
-                    }
+                    var prefExt = _externalSubtitles.FirstOrDefault(s =>
+                        !string.IsNullOrWhiteSpace(s.Url) && IsPreferredLanguageTrack(s.Lang));
+                    if (prefExt == null) return;
+                    preferredUrl = prefExt.Url;
+                    languageKey = prefExt.Lang;
+                }
+                else
+                {
+                    var match = _externalSubtitles.FirstOrDefault(s => string.Equals(s.Url, preferredUrl, StringComparison.OrdinalIgnoreCase));
+                    if (match != null) languageKey = match.Lang;
+                }
+                _pendingVlcExternalSubtitleUrl = null;
+                _subtitlePreferenceApplied = true;
+                LoadSubtitleOffsetFor(languageKey);
+                string subUri = await DownloadAndSanitizeExternalSubtitleAsync(preferredUrl);
+                if (!_disposed && _mediaPlayer != null && !string.IsNullOrWhiteSpace(subUri))
+                {
+                    _mediaPlayer.AddSlave(MediaSlaveType.Subtitle, subUri, true);
+                    ApplyVlcSubtitleDelay();
                 }
             }
             catch
@@ -1073,8 +1151,12 @@ namespace NuvioXbox.Views
             {
                 string content = await _subHttp.GetStringAsync(url);
                 if (string.IsNullOrWhiteSpace(content)) return url;
-                string cleaned = SanitizeSubtitleFileContent(content);
-                string ext = content.TrimStart().StartsWith("WEBVTT", StringComparison.OrdinalIgnoreCase) ? ".vtt" : ".srt";
+                bool isAss = IsAssOrSsaUrl(url) ||
+                             content.TrimStart().StartsWith("[Script Info]", StringComparison.OrdinalIgnoreCase) ||
+                             Regex.IsMatch(content, @"(?m)^\s*Dialogue\s*:");
+                string cleaned = isAss ? content : SanitizeSubtitleFileContent(content);
+                string ext = isAss ? ".ass"
+                    : (content.TrimStart().StartsWith("WEBVTT", StringComparison.OrdinalIgnoreCase) ? ".vtt" : ".srt");
                 string fileName = $"nuvio_sub_{Guid.NewGuid():N}{ext}";
                 var file = await ApplicationData.Current.TemporaryFolder.CreateFileAsync(fileName, CreationCollisionOption.ReplaceExisting);
                 await FileIO.WriteTextAsync(file, cleaned, Windows.Storage.Streams.UnicodeEncoding.Utf8);
@@ -1244,6 +1326,12 @@ namespace NuvioXbox.Views
                     }
 
                     UpdateUpNextCountdown(timeMs, lenMs);
+                    UpdateSkipIntro(timeMs);
+                    if (!_useNativeEngine && _vlcChapters.Count == 0 && _chapterProbeAttempts < 6)
+                    {
+                        _chapterProbeAttempts++;
+                        RefreshVlcChapters();
+                    }
                 }
             }
             catch
@@ -1594,64 +1682,6 @@ namespace NuvioXbox.Views
             EngineButton.Content = _useNativeEngine ? "Player: Native" : "Player: VLC";
         }
 
-        private void UpdateBrightnessButtonLabel()
-        {
-            BrightnessButton.Content = $"Bright: {_brightnessPercent}%";
-        }
-
-        private void ApplyVlcBrightness()
-        {
-            if (_mediaPlayer == null) return;
-            try
-            {
-                if (_brightnessPercent == 100)
-                {
-                    _mediaPlayer.SetAdjustInt(VideoAdjustOption.Enable, 0);
-                }
-                else
-                {
-                    float scale = _brightnessPercent / 100f;
-                    float gamma = _brightnessPercent > 100
-                        ? 1.0f + ((_brightnessPercent - 100) / 100f) * 0.65f
-                        : 1.0f;
-                    _mediaPlayer.SetAdjustInt(VideoAdjustOption.Enable, 1);
-                    _mediaPlayer.SetAdjustFloat(VideoAdjustOption.Brightness, scale);
-                    _mediaPlayer.SetAdjustFloat(VideoAdjustOption.Gamma, gamma);
-                }
-            }
-            catch
-            {
-            }
-        }
-
-        private async void BrightnessButton_Click(object sender, RoutedEventArgs e)
-        {
-            int[] presets = { 100, 115, 130, 145, 85 };
-            int idx = Array.IndexOf(presets, _brightnessPercent);
-            _brightnessPercent = presets[(idx + 1) % presets.Length];
-            UpdateBrightnessButtonLabel();
-
-            SettingsService.Instance.Settings.VideoBrightnessPercent = _brightnessPercent;
-            try
-            {
-                await SettingsService.Instance.SaveSettingsAsync();
-            }
-            catch
-            {
-            }
-
-            if (_useNativeEngine && _brightnessPercent != 100)
-            {
-                SwitchToVlcFallback($"Applying {_brightnessPercent}% brightness in VLC...");
-            }
-            else if (!_useNativeEngine)
-            {
-                ApplyVlcBrightness();
-                ShowSeekToast($"Brightness: {_brightnessPercent}%");
-            }
-            ResetOsdTimer();
-        }
-
         private void SetKeepScreenAwake(bool active)
         {
             try
@@ -1720,7 +1750,7 @@ namespace NuvioXbox.Views
                     }
                 }
             }
-            OpenTrackPanel("Audio Tracks", choices, showSubtitleSync: false);
+            OpenTrackPanel("Audio Tracks", choices, showSubtitleSync: false, showAudioSync: !_useNativeEngine);
         }
 
         private void SubtitlesButton_Click(object sender, RoutedEventArgs e)
@@ -1741,7 +1771,7 @@ namespace NuvioXbox.Views
                             continue;
                         string label = !string.IsNullOrWhiteSpace(t.Label) ? t.Label
                             : (!string.IsNullOrWhiteSpace(t.Language) ? t.Language : $"Subtitle {i + 1}");
-                        choices.Add(new PlayerTrackChoice { Label = $"Track: {label}", TrackId = i });
+                        choices.Add(new PlayerTrackChoice { Label = $"Track: {label}", TrackId = i, LanguageKey = !string.IsNullOrWhiteSpace(t.Language) ? t.Language : t.Label });
                     }
                 }
             }
@@ -1752,24 +1782,26 @@ namespace NuvioXbox.Views
                 {
                     foreach (var t in embedded.Where(x => x.Id != -1))
                     {
-                        choices.Add(new PlayerTrackChoice { Label = $"Embedded: {t.Name}", TrackId = t.Id });
+                        choices.Add(new PlayerTrackChoice { Label = $"Embedded: {t.Name}", TrackId = t.Id, LanguageKey = t.Name });
                     }
                 }
             }
 
             foreach (var ext in _externalSubtitles.Take(40))
             {
-                choices.Add(new PlayerTrackChoice { Label = $"Addon: {ext.DisplayLabel}", ExternalSubUrl = ext.Url });
+                choices.Add(new PlayerTrackChoice { Label = $"Addon: {ext.DisplayLabel}", ExternalSubUrl = ext.Url, LanguageKey = ext.Lang });
             }
 
             OpenTrackPanel("Subtitles", choices, showSubtitleSync: true);
         }
 
-        private async void OpenTrackPanel(string title, List<PlayerTrackChoice> choices, bool showSubtitleSync)
+        private async void OpenTrackPanel(string title, List<PlayerTrackChoice> choices, bool showSubtitleSync, bool showAudioSync = false)
         {
             TrackPanelTitle.Text = title;
             SubtitleSyncBar.Visibility = showSubtitleSync ? Visibility.Visible : Visibility.Collapsed;
+            AudioDelayBar.Visibility = showAudioSync ? Visibility.Visible : Visibility.Collapsed;
             UpdateSubtitleSyncLabel();
+            UpdateAudioDelayLabel();
             TrackPanelList.ItemsSource = choices;
             OsdOverlay.IsHitTestVisible = false;
             TrackPanel.Visibility = Visibility.Visible;
@@ -1797,6 +1829,8 @@ namespace NuvioXbox.Views
         private void CloseTrackPanel()
         {
             TrackPanel.Visibility = Visibility.Collapsed;
+            _episodePickerActive = false;
+            EpisodeSearchBox.Visibility = Visibility.Collapsed;
             OsdOverlay.IsHitTestVisible = true;
             PlayPauseButton.Focus(FocusState.Programmatic);
             ResetOsdTimer();
@@ -1805,6 +1839,31 @@ namespace NuvioXbox.Views
         private async void TrackPanelList_ItemClick(object sender, ItemClickEventArgs e)
         {
             if (!(e.ClickedItem is PlayerTrackChoice choice)) return;
+
+            if (choice.Episode != null)
+            {
+                var selectedEpisode = choice.Episode;
+                CloseTrackPanel();
+                NavigateToEpisode(selectedEpisode);
+                return;
+            }
+
+            if (choice.IsChapter)
+            {
+                try
+                {
+                    if (_mediaPlayer != null)
+                    {
+                        _mediaPlayer.Time = choice.ChapterStartMs;
+                        CloseTrackPanel();
+                        ShowSeekToast($"Chapter: {choice.Label}");
+                        return;
+                    }
+                }
+                catch
+                {
+                }
+            }
 
             if (_useNativeEngine)
             {
@@ -1825,12 +1884,23 @@ namespace NuvioXbox.Views
                 else if (choice.TrackId.HasValue && choice.TrackId.Value >= 0 && choice.TrackId.Value < _nativeItem.TimedMetadataTracks.Count)
                 {
                     _subtitlePreferenceApplied = true;
+                    var chosen = _nativeItem.TimedMetadataTracks[choice.TrackId.Value];
+                    LoadSubtitleOffsetFor(chosen.Language ?? chosen.Label);
                     SelectNativeSubtitleTrack(choice.TrackId.Value);
                 }
                 else if (!string.IsNullOrWhiteSpace(choice.ExternalSubUrl) && _nativeSource != null &&
                          Uri.TryCreate(choice.ExternalSubUrl, UriKind.Absolute, out var subUri))
                 {
+                    if (IsAssOrSsaUrl(choice.ExternalSubUrl))
+                    {
+                        _pendingVlcExternalSubtitleUrl = choice.ExternalSubUrl;
+                        _subtitlePreferenceApplied = false;
+                        CloseTrackPanel();
+                        SwitchToVlcFallback("ASS/SSA subtitles render in VLC — switching player...");
+                        return;
+                    }
                     _subtitlePreferenceApplied = true;
+                    LoadSubtitleOffsetFor(choice.LanguageKey);
                     var tts = TimedTextSource.CreateFromUri(subUri);
                     tts.Resolved += (s, ev) =>
                     {
@@ -1863,14 +1933,17 @@ namespace NuvioXbox.Views
                 {
                     _subtitlePreferenceApplied = true;
                     _mediaPlayer.SetSpu(choice.TrackId.Value);
+                    LoadSubtitleOffsetFor(choice.LanguageKey);
                 }
                 else if (!string.IsNullOrWhiteSpace(choice.ExternalSubUrl))
                 {
                     _subtitlePreferenceApplied = true;
+                    LoadSubtitleOffsetFor(choice.LanguageKey);
                     string subUri = await DownloadAndSanitizeExternalSubtitleAsync(choice.ExternalSubUrl);
                     if (!_disposed && _mediaPlayer != null && !string.IsNullOrWhiteSpace(subUri))
                     {
                         _mediaPlayer.AddSlave(MediaSlaveType.Subtitle, subUri, true);
+                        ApplyVlcSubtitleDelay();
                     }
                 }
             }
@@ -1934,9 +2007,441 @@ namespace NuvioXbox.Views
             }
         }
 
+        private static bool IsAssOrSsaUrl(string url)
+        {
+            try
+            {
+                string path = new Uri(url).AbsolutePath.ToLowerInvariant();
+                return path.EndsWith(".ass", StringComparison.Ordinal) || path.EndsWith(".ssa", StringComparison.Ordinal);
+            }
+            catch
+            {
+                string lower = (url ?? string.Empty).ToLowerInvariant();
+                return lower.Contains(".ass?") || lower.Contains(".ssa?") || lower.EndsWith(".ass") || lower.EndsWith(".ssa");
+            }
+        }
+
+        private static Windows.UI.Color ParseArgbColor(string hex, Windows.UI.Color fallback)
+        {
+            try
+            {
+                string value = (hex ?? string.Empty).Trim().TrimStart('#');
+                if (value.Length == 6) value = "FF" + value;
+                if (value.Length != 8) return fallback;
+                uint argb = Convert.ToUInt32(value, 16);
+                return Windows.UI.Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb);
+            }
+            catch
+            {
+                return fallback;
+            }
+        }
+
+        private void ApplyNativeSubtitleStyle()
+        {
+            try
+            {
+                var s = SettingsService.Instance.Settings;
+                NativeSubtitleText.Foreground = new SolidColorBrush(ParseArgbColor(s.SubtitleTextColor, Windows.UI.Colors.White));
+                NativeSubtitleOverlay.Background = new SolidColorBrush(ParseArgbColor(s.SubtitleBackgroundColor, Windows.UI.Color.FromArgb(0xB3, 0, 0, 0)));
+                NativeSubtitleText.FontSize = Math.Max(12, Math.Min(48, s.SubtitleFontSize));
+                NativeSubtitleText.FontFamily = new FontFamily(string.IsNullOrWhiteSpace(s.SubtitleFontFamily) ? "Segoe UI" : s.SubtitleFontFamily);
+            }
+            catch
+            {
+            }
+        }
+
+        private void AppendVlcSubtitleStyleOptions(List<string> options)
+        {
+            if (options == null) return;
+            try
+            {
+                var s = SettingsService.Instance.Settings;
+                var text = ParseArgbColor(s.SubtitleTextColor, Windows.UI.Colors.White);
+                var bg = ParseArgbColor(s.SubtitleBackgroundColor, Windows.UI.Color.FromArgb(0xB3, 0, 0, 0));
+                var outline = ParseArgbColor(s.SubtitleOutlineColor, Windows.UI.Colors.Black);
+                string font = string.IsNullOrWhiteSpace(s.SubtitleFontFamily) ? "Segoe UI" : s.SubtitleFontFamily.Trim();
+                int size = Math.Max(12, Math.Min(48, s.SubtitleFontSize));
+                int thickness = Math.Max(0, Math.Min(3, s.SubtitleOutlineThickness));
+                int shadowOpacity = string.Equals(s.SubtitleShadowStrength, "Strong", StringComparison.OrdinalIgnoreCase) ? 220
+                    : (string.Equals(s.SubtitleShadowStrength, "Off", StringComparison.OrdinalIgnoreCase) ? 0 : 150);
+                options.Add($"--freetype-font={font}");
+                options.Add("--freetype-fontsize=" + size.ToString(CultureInfo.InvariantCulture));
+                options.Add("--freetype-color=" + ((text.R << 16) | (text.G << 8) | text.B).ToString(CultureInfo.InvariantCulture));
+                options.Add("--freetype-background-color=" + ((bg.R << 16) | (bg.G << 8) | bg.B).ToString(CultureInfo.InvariantCulture));
+                options.Add("--freetype-background-opacity=" + bg.A.ToString(CultureInfo.InvariantCulture));
+                options.Add("--freetype-outline-color=" + ((outline.R << 16) | (outline.G << 8) | outline.B).ToString(CultureInfo.InvariantCulture));
+                options.Add("--freetype-outline-opacity=" + (thickness > 0 ? 255 : 0).ToString(CultureInfo.InvariantCulture));
+                options.Add("--freetype-outline-thickness=" + thickness.ToString(CultureInfo.InvariantCulture));
+                options.Add("--freetype-shadow-opacity=" + shadowOpacity.ToString(CultureInfo.InvariantCulture));
+                options.Add("--freetype-shadow-angle=135");
+                options.Add("--freetype-shadow-distance=" + (shadowOpacity > 0 ? 2 : 0).ToString(CultureInfo.InvariantCulture));
+            }
+            catch
+            {
+            }
+        }
+
+        private static string NormalizeSubtitleLanguageKey(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+            var match = Regex.Match(raw.ToLowerInvariant(), @"[a-z]+");
+            if (!match.Success) return string.Empty;
+            string token = match.Value;
+            switch (token)
+            {
+                case "en": case "eng": case "english": return "en";
+                case "es": case "spa": case "spanish": return "es";
+                case "fr": case "fra": case "fre": case "french": return "fr";
+                case "de": case "deu": case "ger": case "german": return "de";
+                case "it": case "ita": case "italian": return "it";
+                case "pt": case "por": case "portuguese": return "pt";
+                case "nl": case "nld": case "dut": case "dutch": return "nl";
+                case "ru": case "rus": case "russian": return "ru";
+                case "ja": case "jpn": case "japanese": return "ja";
+                case "ko": case "kor": case "korean": return "ko";
+                case "zh": case "chi": case "zho": case "chinese": return "zh";
+                case "ar": case "ara": case "arabic": return "ar";
+                case "hi": case "hin": case "hindi": return "hi";
+                case "pl": case "pol": case "polish": return "pl";
+                case "tr": case "tur": case "turkish": return "tr";
+                case "sv": case "swe": case "swedish": return "sv";
+                default: return token;
+            }
+        }
+
+        private void LoadSubtitleOffsetFor(string rawLanguage)
+        {
+            string key = NormalizeSubtitleLanguageKey(rawLanguage);
+            if (string.IsNullOrEmpty(key)) return;
+            _currentSubtitleLanguageKey = key;
+            int saved = 0;
+            var map = SettingsService.Instance.Settings.SubtitleDelayMsByLanguage;
+            if (map != null)
+            {
+                foreach (var kv in map)
+                {
+                    if (string.Equals(kv.Key, key, StringComparison.OrdinalIgnoreCase))
+                    {
+                        saved = kv.Value;
+                        break;
+                    }
+                }
+            }
+            _subtitleDelayMs = Math.Max(-30000, Math.Min(30000, saved));
+            UpdateSubtitleSyncLabel();
+            if (!_useNativeEngine) ApplyVlcSubtitleDelay();
+        }
+
+        private void PersistSubtitleOffset()
+        {
+            string key = _currentSubtitleLanguageKey;
+            if (string.IsNullOrWhiteSpace(key)) return;
+            var s = SettingsService.Instance.Settings;
+            if (s.SubtitleDelayMsByLanguage == null)
+                s.SubtitleDelayMsByLanguage = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var existing in s.SubtitleDelayMsByLanguage.Keys.ToList())
+            {
+                if (string.Equals(existing, key, StringComparison.OrdinalIgnoreCase))
+                    s.SubtitleDelayMsByLanguage.Remove(existing);
+            }
+            if (_subtitleDelayMs != 0)
+                s.SubtitleDelayMsByLanguage[key] = (int)_subtitleDelayMs;
+            _ = SettingsService.Instance.SaveSettingsAsync();
+        }
+
+        private void RefreshVlcChapters()
+        {
+            if (_disposed || _useNativeEngine || _mediaPlayer == null) return;
+            try
+            {
+                var descriptions = _mediaPlayer.FullChapterDescriptions(-1);
+                if (descriptions == null || descriptions.Length == 0) return;
+                var ordered = descriptions.Where(c => c.TimeOffset >= 0).OrderBy(c => c.TimeOffset).ToList();
+                if (ordered.Count == 0) return;
+                _vlcChapters = ordered;
+                ChaptersButton.Visibility = Visibility.Visible;
+                _introStartMs = -1;
+                _introEndMs = -1;
+                for (int i = 0; i < ordered.Count; i++)
+                {
+                    string name = ordered[i].Name ?? string.Empty;
+                    if (!Regex.IsMatch(name, @"(^|\W)(intro|opening|opening credits|opening theme|intro credits)(\W|$)", RegexOptions.IgnoreCase))
+                        continue;
+                    _introStartMs = Math.Max(0, ordered[i].TimeOffset);
+                    long candidateEnd = ordered[i].TimeOffset + Math.Max(0, ordered[i].Duration);
+                    if (candidateEnd <= _introStartMs && i + 1 < ordered.Count) candidateEnd = ordered[i + 1].TimeOffset;
+                    _introEndMs = candidateEnd > _introStartMs ? candidateEnd : _introStartMs + 90000;
+                    break;
+                }
+                _chapterProbeAttempts = 99;
+            }
+            catch
+            {
+            }
+        }
+
+        private void ChaptersButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_useNativeEngine || _mediaPlayer == null)
+            {
+                ShowSeekToast("Chapters are available in the VLC player.");
+                return;
+            }
+            if (_vlcChapters.Count == 0) RefreshVlcChapters();
+            if (_vlcChapters.Count == 0)
+            {
+                ShowSeekToast("No chapters found in this stream.");
+                return;
+            }
+            var choices = new List<PlayerTrackChoice>();
+            for (int i = 0; i < _vlcChapters.Count; i++)
+            {
+                var chapter = _vlcChapters[i];
+                string name = string.IsNullOrWhiteSpace(chapter.Name) ? $"Chapter {i + 1}" : chapter.Name.Trim();
+                choices.Add(new PlayerTrackChoice
+                {
+                    Label = $"{FormatTime(Math.Max(0, chapter.TimeOffset))}  •  {name}",
+                    IsChapter = true,
+                    ChapterStartMs = Math.Max(0, chapter.TimeOffset)
+                });
+            }
+            OpenTrackPanel("Chapters", choices, showSubtitleSync: false);
+        }
+
+        private void SkipIntroButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_useNativeEngine || _mediaPlayer == null || _introStartMs < 0) return;
+            try
+            {
+                _mediaPlayer.Time = _introEndMs;
+                SkipIntroButton.Visibility = Visibility.Collapsed;
+                ShowSeekToast("Skipped intro");
+            }
+            catch
+            {
+            }
+        }
+
+        private void UpdateSkipIntro(long timeMs)
+        {
+            bool show = !_useNativeEngine && _introStartMs >= 0 && _introEndMs > _introStartMs &&
+                        timeMs >= _introStartMs - 500 && timeMs < _introEndMs - 1200;
+            if (show)
+            {
+                bool wasCollapsed = SkipIntroButton.Visibility != Visibility.Visible;
+                SkipIntroButton.Visibility = Visibility.Visible;
+                if (wasCollapsed && OsdOverlay.Visibility == Visibility.Collapsed && TrackPanel.Visibility == Visibility.Collapsed)
+                    SkipIntroButton.Focus(FocusState.Programmatic);
+            }
+            else
+            {
+                SkipIntroButton.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private void UpdateAudioDelayLabel()
+        {
+            if (AudioDelayLabel == null) return;
+            double sec = _audioDelayMs / 1000.0;
+            string sign = sec > 0 ? "+" : string.Empty;
+            AudioDelayLabel.Text = $"Audio Delay: {sign}{sec:0.0}s";
+        }
+
+        private void ApplyVlcAudioDelay()
+        {
+            if (_mediaPlayer == null) return;
+            try
+            {
+                _mediaPlayer.SetAudioDelay(_audioDelayMs * 1000L);
+            }
+            catch
+            {
+            }
+        }
+
+        private void AdjustAudioDelay(long deltaMs)
+        {
+            _audioDelayMs = deltaMs == 0 ? 0 : Math.Max(-30000, Math.Min(30000, _audioDelayMs + deltaMs));
+            SettingsService.Instance.Settings.AudioDelayMs = (int)_audioDelayMs;
+            _ = SettingsService.Instance.SaveSettingsAsync();
+            UpdateAudioDelayLabel();
+            ApplyVlcAudioDelay();
+            ShowSeekToast($"Audio Delay: {_audioDelayMs / 1000.0:+0.0;-0.0;0.0}s");
+        }
+
+        private void AudioSyncMinus_Click(object sender, RoutedEventArgs e) => AdjustAudioDelay(-100);
+        private void AudioSyncReset_Click(object sender, RoutedEventArgs e) => AdjustAudioDelay(0);
+        private void AudioSyncPlus_Click(object sender, RoutedEventArgs e) => AdjustAudioDelay(100);
+
+        private static string FourCcToCodecLabel(uint raw)
+        {
+            if (raw == 0) return string.Empty;
+            try
+            {
+                byte[] bytes = BitConverter.GetBytes(raw);
+                string four = new string(new[] { (char)(bytes[0] & 0xff), (char)(bytes[1] & 0xff), (char)(bytes[2] & 0xff), (char)(bytes[3] & 0xff) }).TrimEnd('\0').ToLowerInvariant();
+                switch (four)
+                {
+                    case "avc1": case "h264": case "x264": case "v264": return "H.264";
+                    case "hvc1": case "hev1": case "hevc": return "HEVC";
+                    case "av01": return "AV1";
+                    case "vp09": case "vp90": return "VP9";
+                    case "mp4a": return "AAC";
+                    case "ac-3": case "ac3 ": return "AC3";
+                    case "ec-3": case "eac3": return "EAC3";
+                    case "dtsc": case "dtsh": case "dtsl": case "dtsx": return "DTS";
+                    case "flac": return "FLAC";
+                    case "opus": return "Opus";
+                    case "mp3 ": case "mp3.": return "MP3";
+                    default: return string.Empty;
+                }
+            }
+            catch
+            {
+                return string.Empty;
+            }
+        }
+
+        private static string DetectVideoCodecLabel(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+            if (Regex.IsMatch(text, @"\b(hevc|h\.?265|x265|hev1|hvc1)\b", RegexOptions.IgnoreCase)) return "HEVC";
+            if (Regex.IsMatch(text, @"\b(av1|av01)\b", RegexOptions.IgnoreCase)) return "AV1";
+            if (Regex.IsMatch(text, @"\b(h\.?264|x264|avc1?)\b", RegexOptions.IgnoreCase)) return "H.264";
+            if (Regex.IsMatch(text, @"\b(vp9|vp09)\b", RegexOptions.IgnoreCase)) return "VP9";
+            if (Regex.IsMatch(text, @"\b(mpeg-?2)\b", RegexOptions.IgnoreCase)) return "MPEG-2";
+            if (Regex.IsMatch(text, @"\bxvid\b", RegexOptions.IgnoreCase)) return "XviD";
+            return string.Empty;
+        }
+
+        private static string DetectAudioCodecLabel(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+            if (Regex.IsMatch(text, @"\b(truehd|atmos)\b", RegexOptions.IgnoreCase)) return "TrueHD";
+            if (Regex.IsMatch(text, @"\b(e-?ac-?3|eac3|ddp|dd\+)\b", RegexOptions.IgnoreCase)) return "EAC3";
+            if (Regex.IsMatch(text, @"\b(ac-?3|dd5\.1|dolby digital)\b", RegexOptions.IgnoreCase)) return "AC3";
+            if (Regex.IsMatch(text, @"\bdts(?:-?hd|x)?\b", RegexOptions.IgnoreCase)) return "DTS";
+            if (Regex.IsMatch(text, @"\baac\b", RegexOptions.IgnoreCase)) return "AAC";
+            if (Regex.IsMatch(text, @"\bflac\b", RegexOptions.IgnoreCase)) return "FLAC";
+            if (Regex.IsMatch(text, @"\bopus\b", RegexOptions.IgnoreCase)) return "Opus";
+            if (Regex.IsMatch(text, @"\bmp3\b", RegexOptions.IgnoreCase)) return "MP3";
+            return string.Empty;
+        }
+
+        private void TryReadVlcCodecLabels(out string videoLabel, out string audioLabel)
+        {
+            videoLabel = string.Empty;
+            audioLabel = string.Empty;
+            try
+            {
+                if (_currentMedia?.Tracks == null) return;
+                foreach (var track in _currentMedia.Tracks)
+                {
+                    string label = FourCcToCodecLabel((uint)track.OriginalFourcc);
+                    if (string.IsNullOrEmpty(label)) label = FourCcToCodecLabel((uint)track.Codec);
+                    if (string.IsNullOrEmpty(label)) continue;
+                    if (track.TrackType == TrackType.Video && string.IsNullOrEmpty(videoLabel)) videoLabel = label;
+                    else if (track.TrackType == TrackType.Audio && string.IsNullOrEmpty(audioLabel)) audioLabel = label;
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private void UpdateTrackBadges()
+        {
+            try
+            {
+                var stream = _args?.Stream;
+                if (stream == null)
+                {
+                    PlayerTrackBadgeText.Visibility = Visibility.Collapsed;
+                    return;
+                }
+                var tokens = new List<string>();
+                string res = stream.ResolutionHeight > 0 ? stream.ResolutionHeight + "p" : string.Empty;
+                if (!string.IsNullOrEmpty(res)) tokens.Add(res);
+                if (!string.IsNullOrWhiteSpace(stream.DynamicRangeBadge)) tokens.Add(stream.DynamicRangeBadge);
+                string meta = $"{stream.Name} {stream.Title} {stream.Description} {stream.BehaviorHints?.Filename}";
+                string video = DetectVideoCodecLabel(meta);
+                string audio = DetectAudioCodecLabel(meta);
+                if ((string.IsNullOrEmpty(video) || string.IsNullOrEmpty(audio)) && !_useNativeEngine)
+                {
+                    TryReadVlcCodecLabels(out string runtimeVideo, out string runtimeAudio);
+                    if (string.IsNullOrEmpty(video)) video = runtimeVideo;
+                    if (string.IsNullOrEmpty(audio)) audio = runtimeAudio;
+                }
+                if (!string.IsNullOrEmpty(video)) tokens.Add(video);
+                if (!string.IsNullOrEmpty(audio)) tokens.Add(audio);
+                var unique = tokens.Where(t => !string.IsNullOrWhiteSpace(t)).Distinct().ToList();
+                if (unique.Count == 0)
+                {
+                    PlayerTrackBadgeText.Text = string.Empty;
+                    PlayerTrackBadgeText.Visibility = Visibility.Collapsed;
+                }
+                else
+                {
+                    PlayerTrackBadgeText.Text = string.Join("  •  ", unique);
+                    PlayerTrackBadgeText.Visibility = Visibility.Visible;
+                }
+            }
+            catch
+            {
+            }
+        }
+
         private void UpdateNextEpisodeButton()
         {
             NextEpisodeButton.Visibility = TryGetNextEpisode(out _) ? Visibility.Visible : Visibility.Collapsed;
+            EpisodesButton.Visibility = _args?.Meta?.Videos != null && _args.Meta.Videos.Count > 0
+                && string.Equals(_args.ContentType, "series", StringComparison.OrdinalIgnoreCase)
+                ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void EpisodesButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_args?.Meta?.Videos == null) return;
+            _episodePickerChoices = _args.Meta.Videos
+                .Where(v => v.Season.HasValue && v.Episode.HasValue && v.Season.Value > 0)
+                .OrderBy(v => v.Season.Value).ThenBy(v => v.Episode.Value)
+                .Select(v => new PlayerTrackChoice
+                {
+                    Label = $"{CodeMark(v)} {v.CodeLabel}  •  {v.Title}",
+                    Episode = v
+                }).ToList();
+            _episodePickerActive = true;
+            EpisodeSearchBox.Text = string.Empty;
+            EpisodeSearchBox.Visibility = Visibility.Visible;
+            FilterEpisodePicker();
+            OpenTrackPanel("Episodes", _episodePickerChoices.ToList(), showSubtitleSync: false);
+        }
+
+        private string CodeMark(VideoEpisode v)
+        {
+            if (_args != null && string.Equals(v.Id, _args.VideoId, StringComparison.OrdinalIgnoreCase)) return "▶";
+            if (v.IsWatched) return "✓";
+            return "•";
+        }
+
+        private void EpisodeSearchBox_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (_episodePickerActive) FilterEpisodePicker();
+        }
+
+        private void FilterEpisodePicker()
+        {
+            string query = (EpisodeSearchBox.Text ?? string.Empty).Trim();
+            IEnumerable<PlayerTrackChoice> source = _episodePickerChoices;
+            if (!string.IsNullOrWhiteSpace(query))
+            {
+                source = source.Where(c => c.Episode != null &&
+                    ((c.Label ?? string.Empty).IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     (c.Episode.Overview ?? string.Empty).IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0));
+            }
+            TrackPanelList.ItemsSource = source.ToList();
         }
 
         private bool TryGetNextEpisode(out VideoEpisode next)
@@ -1986,18 +2491,27 @@ namespace NuvioXbox.Views
             UpNextOverlay.Visibility = Visibility.Collapsed;
             if (TryGetNextEpisode(out var nextEp))
             {
-                MainShellPage.Current.NavigateToStreams(new StreamNavigationArgs
-                {
-                    Meta = _args.Meta,
-                    Episode = nextEp,
-                    VideoId = nextEp.Id,
-                    ContentType = _args.ContentType,
-                    Title = _args.Title,
-                    EpisodeTitle = nextEp.Title,
-                    Season = nextEp.Season,
-                    EpisodeNumber = nextEp.Episode
-                });
+                NavigateToEpisode(nextEp);
             }
+        }
+
+        private void NavigateToEpisode(VideoEpisode nextEp)
+        {
+            if (nextEp == null || _args == null) return;
+            UpNextOverlay.Visibility = Visibility.Collapsed;
+            MainShellPage.Current.NavigateToStreams(new StreamNavigationArgs
+            {
+                Meta = _args.Meta,
+                Episode = nextEp,
+                VideoId = nextEp.Id,
+                ContentType = _args.ContentType,
+                Title = _args.Title,
+                EpisodeTitle = nextEp.Title,
+                Season = nextEp.Season,
+                EpisodeNumber = nextEp.Episode,
+                PreferredAddonName = _args.Stream?.AddonName,
+                PreferredBingeGroup = _args.Stream?.BehaviorHints?.BingeGroup
+            });
         }
 
         private void UpdateUpNextCountdown(long timeMs, long lenMs)
@@ -2083,6 +2597,7 @@ namespace NuvioXbox.Views
         private void AdjustSubtitleDelay(long deltaMs)
         {
             _subtitleDelayMs = deltaMs == 0 ? 0 : Math.Max(-30000, Math.Min(30000, _subtitleDelayMs + deltaMs));
+            PersistSubtitleOffset();
             UpdateSubtitleSyncLabel();
 
             if (_useNativeEngine && _subtitleDelayMs != 0)
@@ -2233,6 +2748,12 @@ namespace NuvioXbox.Views
                 _currentMedia = null;
                 _libVLC?.Dispose();
                 _libVLC = null;
+                _vlcChapters.Clear();
+                _introStartMs = -1;
+                _introEndMs = -1;
+                _chapterProbeAttempts = 0;
+                if (SkipIntroButton != null) SkipIntroButton.Visibility = Visibility.Collapsed;
+                if (ChaptersButton != null) ChaptersButton.Visibility = Visibility.Collapsed;
             }
             catch
             {

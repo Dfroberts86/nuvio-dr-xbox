@@ -27,6 +27,7 @@ namespace NuvioXbox.Services
         public List<InstalledAddonConfig> Addons { get; private set; } = new List<InstalledAddonConfig>();
         public List<WatchProgressItem> WatchProgress { get; private set; } = new List<WatchProgressItem>();
         public List<SavedLibraryItem> Library { get; private set; } = new List<SavedLibraryItem>();
+        public List<string> SearchHistory { get; private set; } = new List<string>();
         public int ActiveProfileIndex { get; private set; } = 1;
 
         public event EventHandler SettingsChanged;
@@ -63,6 +64,8 @@ namespace NuvioXbox.Services
                     ?? new List<WatchProgressItem>();
                 Library = await ReadJsonAsync<List<SavedLibraryItem>>(LibraryFileNameFor(ActiveProfileIndex))
                     ?? new List<SavedLibraryItem>();
+                SearchHistory = await ReadJsonAsync<List<string>>(SearchHistoryFileNameFor(ActiveProfileIndex))
+                    ?? new List<string>();
                 NormalizeLibraryStatuses();
                 _initialized = true;
             }
@@ -92,6 +95,8 @@ namespace NuvioXbox.Services
                         ?? new List<WatchProgressItem>();
                     Library = await ReadJsonAsync<List<SavedLibraryItem>>(LibraryFileNameFor(profileIndex))
                         ?? new List<SavedLibraryItem>();
+                    SearchHistory = await ReadJsonAsync<List<string>>(SearchHistoryFileNameFor(profileIndex))
+                        ?? new List<string>();
                     NormalizeLibraryStatuses();
                     changed = true;
                 }
@@ -113,6 +118,69 @@ namespace NuvioXbox.Services
 
         private static string LibraryFileNameFor(int profileIndex)
             => $"nuvio_library_p{Math.Max(1, profileIndex)}.json";
+
+        private static string SearchHistoryFileNameFor(int profileIndex)
+            => $"nuvio_search_history_p{Math.Max(1, profileIndex)}.json";
+
+        public async Task RecordSearchAsync(string query)
+        {
+            string value = (query ?? string.Empty).Trim();
+            if (string.IsNullOrWhiteSpace(value)) return;
+            await _ioLock.WaitAsync();
+            try
+            {
+                var list = SearchHistory ?? new List<string>();
+                list.RemoveAll(x => string.Equals((x ?? string.Empty).Trim(), value, StringComparison.OrdinalIgnoreCase));
+                list.Insert(0, value);
+                if (list.Count > 8) list.RemoveRange(8, list.Count - 8);
+                SearchHistory = list;
+                await WriteJsonAsync(SearchHistoryFileNameFor(ActiveProfileIndex), SearchHistory);
+            }
+            catch
+            {
+            }
+            finally
+            {
+                _ioLock.Release();
+            }
+        }
+
+        public async Task RemoveSearchAsync(string query)
+        {
+            string value = (query ?? string.Empty).Trim();
+            await _ioLock.WaitAsync();
+            try
+            {
+                var list = SearchHistory ?? new List<string>();
+                list.RemoveAll(x => string.Equals((x ?? string.Empty).Trim(), value, StringComparison.OrdinalIgnoreCase));
+                SearchHistory = list;
+                await WriteJsonAsync(SearchHistoryFileNameFor(ActiveProfileIndex), SearchHistory);
+            }
+            catch
+            {
+            }
+            finally
+            {
+                _ioLock.Release();
+            }
+        }
+
+        public async Task ClearSearchHistoryAsync()
+        {
+            await _ioLock.WaitAsync();
+            try
+            {
+                SearchHistory = new List<string>();
+                await WriteJsonAsync(SearchHistoryFileNameFor(ActiveProfileIndex), SearchHistory);
+            }
+            catch
+            {
+            }
+            finally
+            {
+                _ioLock.Release();
+            }
+        }
 
         private static int ReadStoredProfileIndex()
         {

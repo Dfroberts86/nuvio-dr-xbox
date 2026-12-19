@@ -28,7 +28,13 @@ namespace NuvioXbox.Services
             "udp://tracker.openbittorrent.com:6969/announce",
             "udp://open.demonii.com:1337/announce",
             "udp://explodie.org:6969/announce",
-            "http://tracker.opentrackr.org:1337/announce"
+            "http://tracker.opentrackr.org:1337/announce",
+            "udp://tracker.dler.org:6969/announce",
+            "udp://tracker.tiny-vps.com:6969/announce",
+            "udp://tracker.qu.ax:6969/announce",
+            "udp://tracker.bitsearch.to:1337/announce",
+            "udp://opentracker.io:6969/announce",
+            "udp://tracker.filemail.com:6969/announce"
         };
 
         private static readonly HashSet<string> VideoExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -37,7 +43,9 @@ namespace NuvioXbox.Services
         };
 
         private readonly SemaphoreSlim _lifecycleLock = new SemaphoreSlim(1, 1);
-        private readonly SemaphoreSlim _streamReadLock = new SemaphoreSlim(1, 1);
+        private readonly object _cleanupLock = new object();
+        private readonly Dictionary<string, Task> _pendingCleanupByHash = new Dictionary<string, Task>(StringComparer.OrdinalIgnoreCase);
+        private SemaphoreSlim _streamReadLock = new SemaphoreSlim(1, 1);
         private static readonly HttpClient _metaHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
 
         private ClientEngine _engine;
@@ -48,6 +56,29 @@ namespace NuvioXbox.Services
         private string _currentSessionDir;
         private long _fileLength;
         private string _contentType = "video/x-matroska";
+
+        private static readonly object _prefetchLock = new object();
+        private static readonly HashSet<string> _prefetchInFlight =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, DateTime> _prefetchFailures =
+            new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        private const int MaxConcurrentMetadataPrefetches = 4;
+        private const int MetadataPrefetchCount = 4;
+        // Logs from slow swarms showed 0 bytes arriving in the old 2 s window,
+        // so waiting that long only delayed VLC startup. Give the header a
+        // brief head start and let VLC's own reader take over after 300 ms.
+        private const int WarmupTimeoutMs = 300;
+        private static readonly TimeSpan PrefetchFailureCooldown = TimeSpan.FromMinutes(10);
+        private readonly System.Diagnostics.Stopwatch _startupClock = new System.Diagnostics.Stopwatch();
+        private string _activeHash = string.Empty;
+        private string _managerHash = string.Empty;
+        private int _httpFirstRequestLogged;
+        private int _httpFirstByteLogged;
+        private int _httpRequestCount;
+        private long _httpBytesServed;
+        private CancellationTokenSource _firstByteWaitCts;
+        private int _sessionGeneration;
+        private const int StreamingHighPriorityPieces = 2;
 
         private TorrentStreamingService() { }
 
@@ -70,25 +101,99 @@ namespace NuvioXbox.Services
         public void PrefetchMetadata(IEnumerable<StreamItem> streams)
         {
             if (streams == null) return;
+
             var targets = streams
                 .Where(s => s != null && string.IsNullOrWhiteSpace(s.PlayableHttpUrl) && !string.IsNullOrWhiteSpace(s.EffectiveInfoHash))
-                .Take(2)
+                .Take(MetadataPrefetchCount)
                 .ToList();
             if (targets.Count == 0) return;
 
-            _ = Task.Run(async () =>
+            foreach (var target in targets)
             {
-                foreach (var s in targets)
+                string hash = (target.EffectiveInfoHash ?? string.Empty).Trim().ToUpperInvariant();
+                if (hash.Length != 40) continue;
+
+                lock (_prefetchLock)
                 {
+                    // Keep a bounded number of background fetches alive, never fetch
+                    // the same torrent twice, and don't hammer caches that just failed.
+                    if (_prefetchInFlight.Count >= MaxConcurrentMetadataPrefetches || _prefetchInFlight.Contains(hash)) continue;
+                    if (File.Exists(GetMetadataCachePath(hash))) continue;
+                    if (_prefetchFailures.TryGetValue(hash, out DateTime failedAt) &&
+                        DateTime.UtcNow - failedAt < PrefetchFailureCooldown)
+                    {
+                        continue;
+                    }
+                    _prefetchInFlight.Add(hash);
+                }
+
+                _ = Task.Run(async () =>
+                {
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    bool succeeded = false;
                     try
                     {
-                        await TryFetchTorrentMetadataFastAsync(s, CancellationToken.None);
+                        var torrent = await TryFetchTorrentMetadataFastAsync(
+                            target,
+                            CancellationToken.None,
+                            message => P2PDiagnostics.Log($"[prefetch {ShortHash(hash)}] {message}"));
+                        succeeded = torrent != null;
+                        P2PDiagnostics.Log(
+                            $"[prefetch {ShortHash(hash)}] {(torrent != null ? "metadata cached" : "metadata unavailable")} in {sw.ElapsedMilliseconds} ms");
                     }
-                    catch
+                    catch (Exception ex)
                     {
+                        P2PDiagnostics.Log($"[prefetch {ShortHash(hash)}] failed: {ex.Message}");
                     }
-                }
-            });
+                    finally
+                    {
+                        lock (_prefetchLock)
+                        {
+                            _prefetchInFlight.Remove(hash);
+                            if (succeeded)
+                                _prefetchFailures.Remove(hash);
+                            else
+                                _prefetchFailures[hash] = DateTime.UtcNow;
+                        }
+                    }
+                });
+            }
+        }
+
+        /// <summary>
+        /// Logs a playback milestone using the same clock as the torrent startup stages.
+        /// Called by the player so metadata, warmup and VLC buffering can be compared.
+        /// </summary>
+        public void LogPlaybackEvent(string message)
+        {
+            if (string.IsNullOrWhiteSpace(message)) return;
+            if (_startupClock.IsRunning)
+            {
+                LogStage(message);
+            }
+            else
+            {
+                P2PDiagnostics.Log(message);
+            }
+        }
+
+        private void LogStage(string message)
+        {
+            P2PDiagnostics.Log($"[{_startupClock.ElapsedMilliseconds,6} ms] {message}");
+        }
+
+        private static string ShortHash(string hash)
+        {
+            if (string.IsNullOrWhiteSpace(hash)) return "????????";
+            return hash.Length <= 10 ? hash : hash.Substring(0, 10);
+        }
+
+        private static string GetMetadataCachePath(string hash)
+        {
+            return Path.Combine(
+                ApplicationData.Current.TemporaryFolder.Path,
+                "NuvioP2PMeta",
+                hash + ".torrent");
         }
 
         public static bool IsLocalTorrentUrl(string url) =>
@@ -119,59 +224,117 @@ namespace NuvioXbox.Services
             if (streamItem == null || string.IsNullOrWhiteSpace(streamItem.EffectiveInfoHash))
                 throw new InvalidOperationException("This stream does not contain a valid torrent infoHash.");
 
+            _activeHash = (streamItem.EffectiveInfoHash ?? string.Empty).Trim().ToUpperInvariant();
+            _startupClock.Restart();
+            LogStage($"start hash={ShortHash(_activeHash)} fileIdx={streamItem.EffectiveFileIdx?.ToString() ?? "auto"} name=\"{streamItem.DisplayName}\"");
+            P2PDiagnostics.Log($"--- new P2P session {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss} ---");
+
             await StopAsync();
+            LogStage("previous session cleanup done");
 
             await _lifecycleLock.WaitAsync(cancellationToken);
             try
             {
+                // Any handler still running for an older session must not touch
+                // this session's stream, read lock or first-byte diagnostics.
+                int sessionGeneration = Interlocked.Increment(ref _sessionGeneration);
+                bool engineWasWarm = _engine != null;
                 EnsureEngineInitialized();
+                LogStage(engineWasWarm ? "engine already warm" : "engine initialized");
+                await AwaitPendingCleanupAsync(_activeHash);
 
                 string magnetUri = BuildEnrichedMagnetUri(streamItem);
                 if (!MagnetLink.TryParse(magnetUri, out var magnet))
                     throw new InvalidOperationException("Could not parse torrent magnet link.");
 
-                string rootTemp = Path.Combine(ApplicationData.Current.TemporaryFolder.Path, "NuvioP2P");
+                // A stable per-hash directory lets MonoTorrent load its fast-resume bitfield
+                // and reuse pieces already downloaded when the user returns to this torrent.
+                string rootTemp = Path.Combine(ApplicationData.Current.LocalCacheFolder.Path, "NuvioP2PRecent");
                 Directory.CreateDirectory(rootTemp);
-                _currentSessionDir = Path.Combine(rootTemp, Guid.NewGuid().ToString("N"));
+                _currentSessionDir = Path.Combine(rootTemp, _activeHash);
                 Directory.CreateDirectory(_currentSessionDir);
+                _streamReadLock = new SemaphoreSlim(1, 1);
+                _httpFirstRequestLogged = 0;
+                _httpFirstByteLogged = 0;
+                _httpRequestCount = 0;
+                Interlocked.Exchange(ref _httpBytesServed, 0);
 
                 onStatus?.Invoke("Connecting to P2P swarm & fetching metadata...");
 
-                // Fast path: try fetching the small .torrent metadata file over HTTP (0.5-2s)
-                // to skip the slow BEP-9 peer metadata handshake when cached.
-                Torrent fastTorrent = await TryFetchTorrentMetadataFastAsync(streamItem, cancellationToken);
-                if (fastTorrent != null)
+                string hash = _activeHash;
+                Action<string> metaDiag = message => LogStage("metadata: " + message);
+
+                // Instant path: .torrent already in our local cache (prefetch or previous play).
+                if (TryLoadCachedTorrent(hash, out Torrent cachedTorrent, metaDiag))
                 {
-                    _manager = await _engine.AddStreamingAsync(fastTorrent, _currentSessionDir);
-                    foreach (var tr in CollectTrackers(streamItem))
-                    {
-                        try
-                        {
-                            if (Uri.TryCreate(tr, UriKind.Absolute, out var trUri))
-                                await _manager.TrackerManager.AddTrackerAsync(trUri);
-                        }
-                        catch { }
-                    }
+                    _manager = await _engine.AddStreamingAsync(cachedTorrent, _currentSessionDir);
+                    _managerHash = hash;
+                    await AddTrackersAsync(_manager, streamItem);
                     await _manager.StartAsync();
+                    LogStage($"torrent added from local metadata cache ({_manager.Files.Count} file(s)), manager started");
                 }
                 else
                 {
-                    _manager = await _engine.AddStreamingAsync(magnet, _currentSessionDir);
-                    await _manager.StartAsync();
-
-                    // Poll peer count while waiting for torrent metadata via BEP-9
+                    // Race public .torrent caches against BEP-9 metadata exchange. Previously the
+                    // HTTP fetch had to time out (1.8s) before the magnet was even started, adding
+                    // a fixed delay for every torrent missing from the public caches.
+                    using (var metaRaceCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+                    using (var bep9Cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
                     using (var metaProgressCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
                     {
                         var progressTask = ReportProgressLoopAsync(
                             "Fetching torrent metadata",
                             onStatus,
                             metaProgressCts.Token);
+                        var metaWaitSw = System.Diagnostics.Stopwatch.StartNew();
                         try
                         {
-                            using (var metaTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+                            Task<Torrent> httpTask = TryFetchTorrentMetadataOnlineAsync(hash, metaRaceCts.Token, metaDiag);
+
+                            _manager = await _engine.AddStreamingAsync(magnet, _currentSessionDir);
+                            await _manager.StartAsync();
+                            LogStage("magnet added, manager started; racing HTTP metadata caches with BEP-9");
+
+                            bep9Cts.CancelAfter(TimeSpan.FromSeconds(45));
+                            Task bep9Task = _manager.WaitForMetadataAsync(bep9Cts.Token);
+
+                            var first = await Task.WhenAny(bep9Task, httpTask);
+                            Torrent httpTorrent = null;
+                            if (first == httpTask)
                             {
-                                metaTimeoutCts.CancelAfter(TimeSpan.FromSeconds(45));
-                                await _manager.WaitForMetadataAsync(metaTimeoutCts.Token);
+                                try { httpTorrent = await httpTask; } catch { }
+                            }
+
+                            if (httpTorrent != null)
+                            {
+                                LogStage($"metadata won by HTTP cache in {metaWaitSw.ElapsedMilliseconds} ms; switching from magnet to parsed torrent");
+                                bep9Cts.Cancel();
+                                try { await Task.WhenAny(bep9Task, Task.Delay(250)); } catch { }
+                                try { await _manager.StopAsync(TimeSpan.FromSeconds(1)); } catch { }
+                                try { await _engine.RemoveAsync(_manager, RemoveMode.KeepAllData); } catch { }
+                                _manager = null;
+
+                                _manager = await _engine.AddStreamingAsync(httpTorrent, _currentSessionDir);
+                                _managerHash = hash;
+                                await AddTrackersAsync(_manager, streamItem);
+                                await _manager.StartAsync();
+                                LogStage($"torrent added from HTTP metadata ({_manager.Files.Count} file(s)), manager started");
+                            }
+                            else
+                            {
+                                try
+                                {
+                                    await bep9Task;
+                                }
+                                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                                {
+                                    LogStage($"metadata timed out after {metaWaitSw.ElapsedMilliseconds} ms (peers={_manager.OpenConnections})");
+                                    throw;
+                                }
+                                metaRaceCts.Cancel();
+                                _managerHash = hash;
+                                LogStage($"metadata received via BEP-9 in {metaWaitSw.ElapsedMilliseconds} ms (peers={_manager.OpenConnections})");
+                                TryCacheManagerMetadata(_manager, hash, metaDiag);
                             }
                         }
                         finally
@@ -181,6 +344,9 @@ namespace NuvioXbox.Services
                         }
                     }
                 }
+
+                TuneStreamingRequester(_manager, metaDiag);
+                LogStage($"pieceLength={_manager.PieceLength} bytes, peers={_manager.OpenConnections}");
 
                 var targetFile = SelectTargetVideoFile(_manager.Files, streamItem.EffectiveFileIdx);
                 if (targetFile == null)
@@ -194,30 +360,35 @@ namespace NuvioXbox.Services
                     }
                 }
                 await _manager.SetFilePriorityAsync(targetFile, Priority.Highest);
+                LogStage($"target file=\"{targetFile.Path}\" size={targetFile.Length} bytes");
 
                 _fileLength = targetFile.Length;
                 _contentType = GuessContentType(targetFile.Path);
 
                 // Use prebuffer: false because MonoTorrent's built-in prebuffer waits for ~5% of the
                 // entire file (50-100 MB on a 1080p movie). Instead, create the sequential stream
-                // immediately and warm up just the first 3 MB so playback starts in a few seconds.
+                // immediately and warm up just the first 256 KB so playback starts in a few seconds.
                 _mediaStream = await _manager.StreamProvider.CreateStreamAsync(
                     targetFile,
                     prebuffer: false,
                     cancellationToken);
+                LogStage("sequential stream created");
 
-                // Warm up just the first 512 KB (container header) so playback launches immediately
-                // while VLC's 6-second cache fills in parallel with the BitTorrent swarm.
-                long warmupTargetBytes = Math.Min(512L * 1024, Math.Max(0, _fileLength / 10));
+                // Briefly warm up the first 256 KB (container header) so playback can launch
+                // immediately when the swarm is fast. On slow swarms the first data takes
+                // several seconds; don't hold the player for that time - hand off after 300 ms
+                // and let VLC's own reader drive the download.
+                long warmupTargetBytes = Math.Min(256L * 1024, Math.Max(0, _fileLength / 10));
                 if (warmupTargetBytes > 0 && _mediaStream != null)
                 {
                     using (var warmupTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
                     {
-                        warmupTimeoutCts.CancelAfter(TimeSpan.FromSeconds(12));
+                        warmupTimeoutCts.CancelAfter(TimeSpan.FromMilliseconds(WarmupTimeoutMs));
                         _mediaStream.Seek(0, SeekOrigin.Begin);
                         byte[] warmBuf = new byte[256 * 1024];
                         long warmed = 0;
                         long lastUiTick = 0;
+                        var warmupSw = System.Diagnostics.Stopwatch.StartNew();
                         try
                         {
                             while (warmed < warmupTargetBytes && !warmupTimeoutCts.IsCancellationRequested)
@@ -225,6 +396,10 @@ namespace NuvioXbox.Services
                                 int toRead = (int)Math.Min(warmBuf.Length, warmupTargetBytes - warmed);
                                 int read = await _mediaStream.ReadAsync(warmBuf, 0, toRead, warmupTimeoutCts.Token);
                                 if (read <= 0) break;
+                                if (warmed == 0)
+                                {
+                                    LogStage($"warmup first chunk {read} bytes at {warmupSw.ElapsedMilliseconds} ms (peers={_manager?.OpenConnections ?? 0}, {GetLiveStatsSummary()})");
+                                }
                                 warmed += read;
 
                                 long nowTick = Environment.TickCount;
@@ -239,8 +414,9 @@ namespace NuvioXbox.Services
                         }
                         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                         {
-                            // Warmup timed out before hitting 1.5 MB: proceed to launch player so VLC takes over buffering.
+                            // Warmup timed out before hitting the target: proceed to launch player so VLC takes over buffering.
                         }
+                        LogStage($"warmup finished {warmed}/{warmupTargetBytes} bytes in {warmupSw.ElapsedMilliseconds} ms (peers={_manager?.OpenConnections ?? 0}, {GetLiveStatsSummary()})");
                         _mediaStream.Seek(0, SeekOrigin.Begin);
                     }
                 }
@@ -254,11 +430,14 @@ namespace NuvioXbox.Services
                 if (string.IsNullOrWhiteSpace(ext)) ext = ".mkv";
                 string localUrl = $"http://127.0.0.1:{_listener.Information.LocalPort}/stream{ext}";
 
+                LogStage($"local HTTP listener ready at {localUrl}; handing off to player");
+                StartFirstByteWaitMonitor();
                 onStatus?.Invoke("Starting playback...");
                 return localUrl;
             }
-            catch
+            catch (Exception ex)
             {
+                LogStage("startup failed: " + ex.Message);
                 await CleanupInternalAsync();
                 throw;
             }
@@ -295,6 +474,7 @@ namespace NuvioXbox.Services
                 DiskCacheBytes = 32 * 1024 * 1024, // 32 MB RAM cache for smooth 1080p read-ahead
                 MaximumConnections = 100,
                 MaximumHalfOpenConnections = 40, // Dial peers faster during initial startup
+                ConnectionTimeout = TimeSpan.FromSeconds(7), // Replace dead peers quicker
                 AllowPortForwarding = false,
                 AllowLocalPeerDiscovery = false,
                 MaximumUploadSpeed = 256 * 1024 // Keep bandwidth & CPU focused on downloading
@@ -303,64 +483,233 @@ namespace NuvioXbox.Services
             _engine = new ClientEngine(settings);
         }
 
-        private async Task CleanupInternalAsync()
+        private Task CleanupInternalAsync()
+        {
+            var oldCts = _activeRequestCts;
+            var oldWaitCts = _firstByteWaitCts;
+            var oldListener = _listener;
+            var oldStream = _mediaStream;
+            var oldManager = _manager;
+            string oldHash = _managerHash;
+            string oldDir = _currentSessionDir;
+
+            _activeRequestCts = null;
+            _firstByteWaitCts = null;
+            _listener = null;
+            _mediaStream = null;
+            _manager = null;
+            _managerHash = string.Empty;
+            _currentSessionDir = null;
+
+            try { oldWaitCts?.Cancel(); } catch { }
+            try { oldWaitCts?.Dispose(); } catch { }
+
+            try
+            {
+                oldCts?.Cancel();
+                oldCts?.Dispose();
+            }
+            catch { }
+
+            try
+            {
+                if (oldListener != null)
+                {
+                    oldListener.ConnectionReceived -= OnHttpConnectionReceived;
+                    oldListener.Dispose();
+                }
+            }
+            catch { }
+
+            if (oldStream == null && oldManager == null)
+            {
+                return Task.CompletedTask;
+            }
+
+            // Slow teardown (stream dispose, MonoTorrent stop/remove) must never
+            // block navigation or the next stream's startup. Detach the session
+            // fields synchronously, then finish cleanup in the background.
+            var cleanupClock = System.Diagnostics.Stopwatch.StartNew();
+            P2PDiagnostics.Log($"[cleanup {ShortHash(oldHash)}] detaching old session");
+
+            Task cleanupTask = Task.Run(async () =>
+            {
+                try { oldStream?.Dispose(); } catch { }
+                P2PDiagnostics.Log($"[cleanup {ShortHash(oldHash)}] stream disposed at {cleanupClock.ElapsedMilliseconds} ms");
+
+                if (oldManager != null)
+                {
+                    // The parameterless overload waits for the final tracker announce and
+                    // was taking 39-60 s. A bounded announce lets the old manager release
+                    // its peers and memory shortly after the new stream starts.
+                    try { await oldManager.StopAsync(TimeSpan.FromSeconds(1)); } catch { }
+                    P2PDiagnostics.Log($"[cleanup {ShortHash(oldHash)}] manager stopped at {cleanupClock.ElapsedMilliseconds} ms");
+
+                    try
+                    {
+                        if (!string.IsNullOrWhiteSpace(oldHash))
+                            TryCacheManagerMetadata(oldManager, oldHash, m => P2PDiagnostics.Log("[metadata-cache] " + m));
+                    }
+                    catch { }
+
+                    try
+                    {
+                        var engine = _engine;
+                        if (engine != null)
+                            await engine.RemoveAsync(oldManager, RemoveMode.KeepAllData);
+                    }
+                    catch { }
+                    P2PDiagnostics.Log($"[cleanup {ShortHash(oldHash)}] manager removed at {cleanupClock.ElapsedMilliseconds} ms");
+                }
+
+                PruneRecentCache(oldHash);
+                P2PDiagnostics.Log($"[cleanup {ShortHash(oldHash)}] finished at {cleanupClock.ElapsedMilliseconds} ms");
+            });
+
+            if (!string.IsNullOrWhiteSpace(oldHash))
+            {
+                lock (_cleanupLock) { _pendingCleanupByHash[oldHash] = cleanupTask; }
+                _ = cleanupTask.ContinueWith(t =>
+                {
+                    lock (_cleanupLock)
+                    {
+                        if (_pendingCleanupByHash.TryGetValue(oldHash, out var current) && ReferenceEquals(current, t))
+                            _pendingCleanupByHash.Remove(oldHash);
+                    }
+                });
+            }
+
+            return Task.CompletedTask;
+        }
+
+        private async Task AwaitPendingCleanupAsync(string hash)
+        {
+            if (string.IsNullOrWhiteSpace(hash)) return;
+            Task pending;
+            lock (_cleanupLock) { _pendingCleanupByHash.TryGetValue(hash, out pending); }
+            if (pending == null) return;
+            try { await pending; } catch { }
+        }
+
+        private static void PruneRecentCache(string keepHash)
         {
             try
             {
-                _activeRequestCts?.Cancel();
-                _activeRequestCts?.Dispose();
-                _activeRequestCts = null;
-            }
-            catch { }
-
-            try
-            {
-                if (_listener != null)
+                string root = Path.Combine(ApplicationData.Current.LocalCacheFolder.Path, "NuvioP2PRecent");
+                if (!Directory.Exists(root)) return;
+                var dirs = Directory.GetDirectories(root)
+                    .OrderByDescending(d => Directory.GetLastWriteTimeUtc(d))
+                    .ToList();
+                foreach (var dir in dirs.Skip(4))
                 {
-                    _listener.ConnectionReceived -= OnHttpConnectionReceived;
-                    _listener.Dispose();
-                    _listener = null;
+                    if (string.Equals(Path.GetFileName(dir), keepHash, StringComparison.OrdinalIgnoreCase)) continue;
+                    try { Directory.Delete(dir, true); } catch { }
                 }
             }
             catch { }
+        }
 
-            try
+        private static void DeleteDirectoryInBackground(string dir)
+        {
+            if (string.IsNullOrWhiteSpace(dir)) return;
+            _ = Task.Run(() =>
             {
-                _mediaStream?.Dispose();
-                _mediaStream = null;
-            }
-            catch { }
-
-            try
-            {
-                if (_manager != null)
+                try
                 {
-                    try { await _manager.StopAsync(); } catch { }
-                    try
-                    {
-                        if (_engine != null)
-                            await _engine.RemoveAsync(_manager, RemoveMode.CacheDataAndDownloadedData);
-                    }
-                    catch { }
-                    _manager = null;
+                    if (Directory.Exists(dir))
+                        Directory.Delete(dir, recursive: true);
                 }
-            }
-            catch { }
+                catch { }
+            });
+        }
 
-            if (!string.IsNullOrWhiteSpace(_currentSessionDir))
+        /// <summary>
+        /// MonoTorrent's streaming picker keeps 15 high-priority pieces (and 30
+        /// low-priority pieces) in flight by default. On large-piece torrents
+        /// (8 MB pieces are common) that splits limited swarm bandwidth across a
+        /// 120 MB+ window and delays the very first piece VLC needs. Narrowing
+        /// the window makes piece 0 finish as fast as possible.
+        /// </summary>
+        private static void TuneStreamingRequester(TorrentManager manager, Action<string> diagnostics = null)
+        {
+            try
             {
-                string dirToDelete = _currentSessionDir;
-                _currentSessionDir = null;
-                _ = Task.Run(() =>
+                var provider = manager?.StreamProvider;
+                if (provider == null)
                 {
-                    try
-                    {
-                        if (Directory.Exists(dirToDelete))
-                            Directory.Delete(dirToDelete, recursive: true);
-                    }
-                    catch { }
-                });
+                    diagnostics?.Invoke("streaming piece requester unavailable");
+                    return;
+                }
+
+                var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+                var providerType = provider.GetType();
+                var pieceRequesterProp = providerType.GetProperty("PieceRequester", flags);
+                object requester = pieceRequesterProp?.GetValue(provider);
+                if (requester == null)
+                {
+                    var field = providerType.GetField("<PieceRequester>k__BackingField", flags);
+                    requester = field?.GetValue(provider);
+                }
+                if (requester == null)
+                {
+                    diagnostics?.Invoke("streaming piece requester unavailable");
+                    return;
+                }
+
+                var type = requester.GetType();
+                var highProp = type.GetProperty("HighPriorityCount", flags);
+                if (highProp == null || !highProp.CanWrite)
+                {
+                    diagnostics?.Invoke("HighPriorityCount property unavailable");
+                    return;
+                }
+
+                highProp.SetValue(requester, StreamingHighPriorityPieces);
+                object high = null, low = null;
+                try { high = highProp.GetValue(requester); } catch { }
+                try { low = type.GetProperty("LowPriorityCount", flags)?.GetValue(requester); } catch { }
+                diagnostics?.Invoke($"streaming window: high={high} low={low} pieces");
             }
+            catch (Exception ex)
+            {
+                diagnostics?.Invoke("streaming window tuning failed: " + ex.Message);
+            }
+        }
+
+        private void StartFirstByteWaitMonitor()
+        {
+            try { _firstByteWaitCts?.Cancel(); } catch { }
+            var cts = new CancellationTokenSource();
+            _firstByteWaitCts = cts;
+            var token = cts.Token;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    for (int i = 0; i < 36; i++)
+                    {
+                        await Task.Delay(5000, token);
+                        if (token.IsCancellationRequested || Volatile.Read(ref _httpFirstByteLogged) != 0)
+                            break;
+                        var mgr = _manager;
+                        if (mgr == null) break;
+                        string peerInfo = string.Empty;
+                        try
+                        {
+                            var peers = mgr.Peers;
+                            peerInfo = $"available={peers.Available} seeds={peers.Seeds} leechs={peers.Leechs}";
+                        }
+                        catch { }
+                        LogStage($"waiting for first data: peers={mgr.OpenConnections} {peerInfo} {GetLiveStatsSummary()}");
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                }
+                catch
+                {
+                }
+            });
         }
 
         private async Task ReportProgressLoopAsync(string prefix, Action<string> onStatus, CancellationToken ct)
@@ -394,6 +743,15 @@ namespace NuvioXbox.Services
             var socket = args.Socket;
             if (socket == null) return;
 
+            // Capture the session resources for this connection so a slow old
+            // request can never release a newer session's read lock or read its
+            // file length/content type.
+            int sessionGeneration = Volatile.Read(ref _sessionGeneration);
+            var sessionReadLock = _streamReadLock;
+            var sessionMediaStream = _mediaStream;
+            long sessionFileLength = _fileLength;
+            string sessionContentType = _contentType;
+
             CancellationTokenSource myCts = null;
             try
             {
@@ -403,6 +761,8 @@ namespace NuvioXbox.Services
                 {
                     string requestHeaders = await ReadHttpHeaderBlockAsync(inputStream);
                     if (string.IsNullOrWhiteSpace(requestHeaders)) return;
+                    if (Volatile.Read(ref _sessionGeneration) != sessionGeneration) return;
+                    if (sessionMediaStream == null) return;
 
                     var lines = requestHeaders.Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries);
                     if (lines.Length == 0) return;
@@ -410,7 +770,7 @@ namespace NuvioXbox.Services
                     var requestParts = lines[0].Split(' ');
                     string method = requestParts.Length > 0 ? requestParts[0].ToUpperInvariant() : "GET";
 
-                    long totalLen = _fileLength;
+                    long totalLen = sessionFileLength;
                     long start = 0;
                     long end = Math.Max(0, totalLen - 1);
                     bool isRange = false;
@@ -447,9 +807,15 @@ namespace NuvioXbox.Services
                     }
 
                     long contentLength = Math.Max(0, end - start + 1);
+                    int requestNo = Interlocked.Increment(ref _httpRequestCount);
+                    LogStage($"local server request #{requestNo}: {method} {(isRange ? $"range {start}-{end}" : "full")} (contentLength={contentLength})");
+                    if (Interlocked.Exchange(ref _httpFirstRequestLogged, 1) == 0)
+                    {
+                        LogStage($"local server first request: {method} {(isRange ? $"range {start}-{end}" : "full")} (contentLength={contentLength})");
+                    }
                     var headerSb = new StringBuilder();
                     headerSb.Append(isRange ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n");
-                    headerSb.Append($"Content-Type: {_contentType}\r\n");
+                    headerSb.Append($"Content-Type: {sessionContentType}\r\n");
                     headerSb.Append("Accept-Ranges: bytes\r\n");
                     headerSb.Append($"Content-Length: {contentLength}\r\n");
                     if (isRange)
@@ -464,13 +830,29 @@ namespace NuvioXbox.Services
 
                     if (method == "HEAD" || contentLength <= 0) return;
 
-                    // Small range probes (e.g. MKV/MP4 header or index reads <= 2 MB) should NOT kill
-                    // the main sequential video stream; only cancel the previous stream on a full/seek stream.
+                    // Small range probes (e.g. MP4 moov/MKV cues near EOF) are needed by VLC before
+                    // it can report Playing. They must not wait behind a large main request that is
+                    // blocked waiting for its next piece. Give the main read a short grace period,
+                    // then pre-empt it so the probe can seek to the index and complete.
                     bool isSmallProbe = isRange && contentLength <= 2L * 1024 * 1024;
+                    bool probeLockTaken = false;
+                    bool probePreemptedMain = false;
+                    var probeClock = System.Diagnostics.Stopwatch.StartNew();
                     CancellationToken ct;
                     if (isSmallProbe)
                     {
                         ct = CancellationToken.None;
+                        if (start > sessionFileLength / 2)
+                        {
+                            probeLockTaken = await sessionReadLock.WaitAsync(400);
+                            if (!probeLockTaken && Volatile.Read(ref _sessionGeneration) == sessionGeneration)
+                            {
+                                var active = Volatile.Read(ref _activeRequestCts);
+                                try { active?.Cancel(); } catch { }
+                                probePreemptedMain = true;
+                                LogStage($"small tail probe {start}-{end} waited 400 ms behind main read; pre-empting main request");
+                            }
+                        }
                     }
                     else
                     {
@@ -480,11 +862,16 @@ namespace NuvioXbox.Services
                         ct = myCts.Token;
                     }
 
-                    await _streamReadLock.WaitAsync(ct);
+                    if (!probeLockTaken)
+                        await sessionReadLock.WaitAsync(ct);
                     try
                     {
-                        var media = _mediaStream;
-                        if (media == null) return;
+                        if (Volatile.Read(ref _sessionGeneration) != sessionGeneration) return;
+                        if (isSmallProbe)
+                        {
+                            LogStage($"small probe {start}-{end} acquired read lock after {probeClock.ElapsedMilliseconds} ms (preemptedMain={probePreemptedMain})");
+                        }
+                        var media = sessionMediaStream;
 
                         long savedPosition = media.Position;
                         if (media.Position != start)
@@ -500,19 +887,31 @@ namespace NuvioXbox.Services
                             int read = await media.ReadAsync(buffer, 0, toRead, ct);
                             if (read <= 0) break;
 
+                            if (Volatile.Read(ref _sessionGeneration) == sessionGeneration &&
+                                Interlocked.Exchange(ref _httpFirstByteLogged, 1) == 0)
+                            {
+                                LogStage($"first media chunk ({read} bytes) delivered to player at {_startupClock.ElapsedMilliseconds} ms (peers={_manager?.OpenConnections ?? 0}, {GetLiveStatsSummary()})");
+                                try { _firstByteWaitCts?.Cancel(); } catch { }
+                            }
+                            Interlocked.Add(ref _httpBytesServed, read);
+
                             await outputStream.WriteAsync(buffer, 0, read, ct);
                             remaining -= read;
                         }
                         await outputStream.FlushAsync(ct);
 
-                        if (isSmallProbe && savedPosition >= 0 && savedPosition < _fileLength)
+                        if (isSmallProbe && savedPosition >= 0 && savedPosition < sessionFileLength)
                         {
                             media.Seek(savedPosition, SeekOrigin.Begin);
+                        }
+                        if (!isSmallProbe)
+                        {
+                            LogStage($"player stream request ended; served {Interlocked.Read(ref _httpBytesServed)} bytes total (peers={_manager?.OpenConnections ?? 0}, {GetLiveStatsSummary()})");
                         }
                     }
                     finally
                     {
-                        _streamReadLock.Release();
+                        sessionReadLock.Release();
                     }
                 }
             }
@@ -553,45 +952,85 @@ namespace NuvioXbox.Services
             return Encoding.ASCII.GetString(ms.ToArray());
         }
 
-        private static async Task<Torrent> TryFetchTorrentMetadataFastAsync(StreamItem streamItem, CancellationToken ct)
+        private static bool TryLoadCachedTorrent(string hash, out Torrent torrent, Action<string> diagnostics = null)
         {
-            string hash = streamItem?.EffectiveInfoHash?.Trim()?.ToUpperInvariant();
-            if (string.IsNullOrWhiteSpace(hash) || hash.Length != 40)
-                return null;
-
-            string metaCacheDir = Path.Combine(ApplicationData.Current.TemporaryFolder.Path, "NuvioP2PMeta");
-            string cachedPath = Path.Combine(metaCacheDir, hash + ".torrent");
+            torrent = null;
+            if (string.IsNullOrWhiteSpace(hash) || hash.Length != 40) return false;
 
             try
             {
+                string cachedPath = GetMetadataCachePath(hash);
                 if (File.Exists(cachedPath))
                 {
                     byte[] cachedBytes = File.ReadAllBytes(cachedPath);
                     if (cachedBytes != null && cachedBytes.Length > 64 && Torrent.TryLoad(cachedBytes, out var cachedTorrent))
                     {
-                        return cachedTorrent;
+                        diagnostics?.Invoke("local cache hit");
+                        torrent = cachedTorrent;
+                        return true;
                     }
+                    diagnostics?.Invoke("local cache entry invalid; refetching");
                 }
             }
             catch
             {
             }
+            return false;
+        }
 
+        private static async Task<Torrent> TryFetchTorrentMetadataFastAsync(
+            StreamItem streamItem,
+            CancellationToken ct,
+            Action<string> diagnostics = null)
+        {
+            string hash = streamItem?.EffectiveInfoHash?.Trim()?.ToUpperInvariant();
+            if (string.IsNullOrWhiteSpace(hash) || hash.Length != 40)
+                return null;
+
+            if (TryLoadCachedTorrent(hash, out var cachedTorrent, diagnostics))
+                return cachedTorrent;
+
+            diagnostics?.Invoke("cache miss; trying online .torrent caches");
+            return await TryFetchTorrentMetadataOnlineAsync(hash, ct, diagnostics);
+        }
+
+        private static async Task<Torrent> TryFetchTorrentMetadataOnlineAsync(
+            string hash,
+            CancellationToken ct,
+            Action<string> diagnostics = null)
+        {
+            if (string.IsNullOrWhiteSpace(hash) || hash.Length != 40)
+                return null;
+
+            string cachedPath = GetMetadataCachePath(hash);
+
+            // itorrents.net and itorrents.org serve the same cache but have separate
+            // availability; torrage is an independent fallback. Racing all three avoids
+            // losing 1-2 seconds when one host is slow or blocked.
             string[] urls =
             {
+                $"https://itorrents.net/torrent/{hash}.torrent",
                 $"https://itorrents.org/torrent/{hash}.torrent",
                 $"https://torrage.info/torrent.php?h={hash}"
             };
+
+            var fetchSw = System.Diagnostics.Stopwatch.StartNew();
 
             using (var raceCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
                 raceCts.CancelAfter(TimeSpan.FromMilliseconds(1800));
                 var tasks = urls.Select(url => FetchTorrentBytesAsync(url, raceCts.Token)).ToList();
+                var urlsByTask = new Dictionary<Task<byte[]>, string>();
+                for (int i = 0; i < tasks.Count && i < urls.Length; i++)
+                {
+                    urlsByTask[tasks[i]] = urls[i];
+                }
 
                 while (tasks.Count > 0)
                 {
                     var finished = await Task.WhenAny(tasks);
                     tasks.Remove(finished);
+                    urlsByTask.TryGetValue(finished, out string sourceUrl);
                     try
                     {
                         byte[] bytes = await finished;
@@ -600,10 +1039,14 @@ namespace NuvioXbox.Services
                             raceCts.Cancel();
                             try
                             {
-                                Directory.CreateDirectory(metaCacheDir);
+                                Directory.CreateDirectory(Path.GetDirectoryName(cachedPath));
                                 File.WriteAllBytes(cachedPath, bytes);
                             }
                             catch { }
+
+                            string host = "cache";
+                            try { host = new Uri(sourceUrl).Host; } catch { }
+                            diagnostics?.Invoke($"downloaded from {host} in {fetchSw.ElapsedMilliseconds} ms ({bytes.Length} bytes)");
                             return torrent;
                         }
                     }
@@ -612,14 +1055,78 @@ namespace NuvioXbox.Services
                     }
                 }
             }
+
+            diagnostics?.Invoke($"online caches failed after {fetchSw.ElapsedMilliseconds} ms");
             return null;
+        }
+
+        private static async Task AddTrackersAsync(TorrentManager manager, StreamItem streamItem)
+        {
+            if (manager == null || streamItem == null) return;
+            foreach (var tr in CollectTrackers(streamItem))
+            {
+                try
+                {
+                    if (Uri.TryCreate(tr, UriKind.Absolute, out var trUri))
+                        await manager.TrackerManager.AddTrackerAsync(trUri);
+                }
+                catch
+                {
+                }
+            }
+        }
+
+        /// <summary>
+        /// Persists metadata retrieved via BEP-9 into our own cache so the next play of
+        /// the same torrent can skip both the peer handshake and public cache lookups.
+        /// </summary>
+        private static void TryCacheManagerMetadata(TorrentManager manager, string hash, Action<string> diagnostics = null)
+        {
+            try
+            {
+                if (manager == null || string.IsNullOrWhiteSpace(hash) || hash.Length != 40) return;
+                string dest = GetMetadataCachePath(hash);
+                if (File.Exists(dest)) return;
+
+                byte[] bytes = null;
+                try
+                {
+                    string metaPath = manager.MetadataPath;
+                    if (!string.IsNullOrWhiteSpace(metaPath) && File.Exists(metaPath))
+                        bytes = File.ReadAllBytes(metaPath);
+                }
+                catch
+                {
+                }
+
+                if ((bytes == null || bytes.Length <= 64) && manager.Torrent != null)
+                    diagnostics?.Invoke("BEP-9 metadata file is not available yet");
+
+                if (bytes == null || bytes.Length <= 64)
+                {
+                    return;
+                }
+                if (!Torrent.TryLoad(bytes, out _))
+                {
+                    diagnostics?.Invoke("cached metadata file failed validation");
+                    return;
+                }
+
+                Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                File.WriteAllBytes(dest, bytes);
+                diagnostics?.Invoke($"metadata saved to local cache ({bytes.Length} bytes)");
+            }
+            catch (Exception ex)
+            {
+                diagnostics?.Invoke("metadata cache save failed: " + ex.Message);
+            }
         }
 
         private static async Task<byte[]> FetchTorrentBytesAsync(string url, CancellationToken ct)
         {
             using (var req = new HttpRequestMessage(HttpMethod.Get, url))
             {
-                req.Headers.UserAgent.ParseAdd("Nuvio/1.7.0");
+                req.Headers.UserAgent.ParseAdd("Nuvio/1.8.0");
                 using (var res = await _metaHttp.SendAsync(req, ct))
                 {
                     if (!res.IsSuccessStatusCode) return null;

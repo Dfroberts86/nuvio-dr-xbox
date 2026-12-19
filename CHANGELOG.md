@@ -2,6 +2,29 @@
 
 All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file.
 
+## [1.8.0] - 2026-12-19
+
+### Added
+- **Player chapters and Skip Intro (VLC)**: chapter list in the player panel, seek by chapter, and a Skip Intro button when a chapter title is `Intro`, `Opening`, `Opening Credits`, or `Opening Theme`.
+- **Audio delay + per-language subtitle offsets**: audio sync controls in the Audio panel, remembered subtitle offsets keyed by language, and persisted audio delay.
+- **Player codec badges**: resolution, HDR label, video codec and audio codec shown in the player title area.
+- **Subtitle style editor**: font, size, text colour, background, outline thickness and shadow strength with a live preview. VLC applies all settings; native player applies font, size, colour and background.
+- **ASS/SSA subtitle handling**: ASS/SSA downloads are preserved raw and the player automatically switches from Native to VLC when a preferred external subtitle requires libass rendering.
+- **In-player episode picker/search**: Episodes button for series with a searchable list of episodes, current/watched markers, and navigation to the chosen episode's stream list.
+- **Search history and query retention**: per-profile recent searches (8 maximum), click-to-search, remove/clear, and the last query is restored when returning to Search.
+- **Play Next source preference**: next-episode stream list sorts matching `BingeGroup` first, then the same addon, before quality/HDR/seed ordering.
+- **Catalog extras correctness**: required catalog extras with defaults are sent automatically; catalogs with unsatisfied required extras are hidden from Home; `extraRequired` and explicit `showInHome` are honored. Discover disables Load More for catalogs without skip support.
+
+### Improved
+- **P2P startup and resume**:
+  - stable per-hash cache directory under `LocalCacheFolder\NuvioP2PRecent` with fast-resume state, retaining up to four recent torrents so reopening a torrent reuses downloaded pieces;
+  - pending per-hash cleanup is awaited only when reopening the same torrent, avoiding manager-registration races;
+  - small VLC tail/index range probes get a 400 ms grace period and then pre-empt a blocked main stream read, with timing diagnostics;
+  - metadata racing/caching, bounded warmup (~300 ms), narrowed streaming window (`high=2 low=4`), bounded manager stop (~1 s), and more trackers from the prior tuning rounds are now part of this release.
+
+### Removed
+- **Brightness UI and controls**: the player brightness button and all brightness adjustment code were removed; playback remains at 100% brightness.
+
 ## [1.7.0] - 2026-12-18
 
 ### Added

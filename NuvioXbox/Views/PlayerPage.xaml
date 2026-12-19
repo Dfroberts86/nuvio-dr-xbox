@@ -114,16 +114,17 @@
                 <StackPanel Grid.Column="1" Margin="20,0" VerticalAlignment="Center">
                     <TextBlock x:Name="PlayerTitleText" Foreground="White" FontSize="24" FontWeight="Bold" TextTrimming="CharacterEllipsis" />
                     <TextBlock x:Name="PlayerSubtitleText" Foreground="#FFCCCCCC" FontSize="14" />
+                    <TextBlock x:Name="PlayerTrackBadgeText" Foreground="#FFB8D8FF" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
                 </StackPanel>
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10">
                     <Button x:Name="EngineButton" Content="Player: Native" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="EngineButton_Click" />
-                    <Button x:Name="BrightnessButton" Content="Bright: 100%" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="BrightnessButton_Click" />
                     <Button x:Name="AudioTracksButton" Content="Audio" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="AudioTracksButton_Click" />
                     <Button x:Name="SubtitlesButton" Content="Subtitles" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="SubtitlesButton_Click" />
                     <Button x:Name="AspectButton" Content="Aspect: Fit" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="AspectButton_Click" />
                     <Button x:Name="FullscreenButton" Content="⛶ Fullscreen" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="FullscreenButton_Click" />
                     <Button x:Name="NextEpisodeButton" Content="Next Ep ⏭" Style="{StaticResource NuvioPrimaryButtonStyle}" Visibility="Collapsed" Click="NextEpisodeButton_Click" />
+                    <Button x:Name="EpisodesButton" Content="Episodes" Style="{StaticResource NuvioSecondaryButtonStyle}" Visibility="Collapsed" Click="EpisodesButton_Click" />
                 </StackPanel>
             </Grid>
 
@@ -159,6 +160,7 @@
                     <Button x:Name="PlayPauseButton" Content="⏸ Pause" Style="{StaticResource NuvioPrimaryButtonStyle}" Click="PlayPauseButton_Click" />
                     <Button Content="+10s ▶" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="SeekFwd10_Click" />
                     <Button Content="+30s ⏩" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="SeekFwd30_Click" />
+                    <Button x:Name="ChaptersButton" Content="Chapters" Style="{StaticResource NuvioSecondaryButtonStyle}" Visibility="Collapsed" Click="ChaptersButton_Click" />
                 </StackPanel>
             </StackPanel>
         </Grid>
@@ -186,6 +188,18 @@
             </StackPanel>
         </Border>
 
+        <!-- Intro Skip (visible even when OSD auto-hides) -->
+        <Button
+            x:Name="SkipIntroButton"
+            Content="⏭ Skip Intro"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Bottom"
+            Margin="0,0,44,128"
+            Padding="20,12"
+            Style="{StaticResource NuvioPrimaryButtonStyle}"
+            Visibility="Collapsed"
+            Click="SkipIntroButton_Click" />
+
         <!-- Track Selection Side Panel -->
         <Border
             x:Name="TrackPanel"
@@ -206,12 +220,21 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <TextBlock x:Name="TrackPanelTitle" Grid.Row="0" Text="Tracks" Foreground="White" FontSize="22" FontWeight="Bold" Margin="0,0,0,12" />
+                <TextBox x:Name="EpisodeSearchBox" Grid.Row="1" PlaceholderText="Search episodes..." Margin="0,0,0,12" Visibility="Collapsed" TextChanged="EpisodeSearchBox_TextChanged" />
                 <StackPanel x:Name="SubtitleSyncBar" Grid.Row="1" Spacing="8" Margin="0,0,0,14" Visibility="Collapsed">
                     <TextBlock x:Name="SubtitleSyncLabel" Text="Subtitle Sync: 0.0s" Foreground="#FFCCCCCC" FontSize="13" FontWeight="SemiBold" />
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <Button Content="-0.5s" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="SubSyncMinus_Click" />
                         <Button Content="Reset" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="SubSyncReset_Click" />
                         <Button Content="+0.5s" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="SubSyncPlus_Click" />
+                    </StackPanel>
+                </StackPanel>
+                <StackPanel x:Name="AudioDelayBar" Grid.Row="1" Spacing="8" Margin="0,0,0,14" Visibility="Collapsed">
+                    <TextBlock x:Name="AudioDelayLabel" Text="Audio Delay: 0.0s" Foreground="#FFCCCCCC" FontSize="13" FontWeight="SemiBold" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="-0.1s" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="AudioSyncMinus_Click" />
+                        <Button Content="Reset" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="AudioSyncReset_Click" />
+                        <Button Content="+0.1s" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="AudioSyncPlus_Click" />
                     </StackPanel>
                 </StackPanel>
                 <ListView x:Name="TrackPanelList" Grid.Row="2" SelectionMode="None" IsItemClickEnabled="True" ItemClick="TrackPanelList_ItemClick">

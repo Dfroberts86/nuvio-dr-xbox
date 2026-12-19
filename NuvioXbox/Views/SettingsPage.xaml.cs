@@ -1,16 +1,26 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using NuvioXbox.Models;
 using NuvioXbox.Services;
+using Windows.UI;
 using Windows.UI.Popups;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
+using Windows.UI.Xaml.Media;
 using Windows.UI.Xaml.Navigation;
 
 namespace NuvioXbox.Views
 {
     public sealed partial class SettingsPage : Page
     {
+        private sealed class SubtitleOption
+        {
+            public string Label { get; set; }
+            public string Value { get; set; }
+            public override string ToString() => Label;
+        }
+
         private bool _loading;
         private TraktDeviceCodeInfo _pendingDeviceCode;
 
@@ -46,6 +56,7 @@ namespace NuvioXbox.Views
                 BlurUnwatchedToggle.IsOn = s.BlurUnwatchedEpisodes;
                 EnableP2PToggle.IsOn = s.EnableP2PTorrentStreaming;
                 SeekSecondsBox.Text = s.SeekStepSeconds.ToString();
+                InitSubtitleStyleControls(s);
 
                 RealDebridBox.Password = s.RealDebridApiKey ?? string.Empty;
                 TorboxBox.Password = s.TorboxApiKey ?? string.Empty;
@@ -122,6 +133,86 @@ namespace NuvioXbox.Views
             SettingsService.Instance.Settings.BlurUnwatchedEpisodes = BlurUnwatchedToggle.IsOn;
             SettingsService.Instance.Settings.EnableP2PTorrentStreaming = EnableP2PToggle.IsOn;
             SettingsService.Instance.Settings.TraktScrobblingEnabled = TraktScrobbleToggle.IsOn;
+            await SettingsService.Instance.SaveSettingsAsync();
+        }
+
+        private void InitSubtitleStyleControls(AppSettings s)
+        {
+            var fonts = new[] { "Segoe UI", "Arial", "Verdana", "Georgia", "Consolas" };
+            SubtitleFontCombo.ItemsSource = fonts;
+            SubtitleFontCombo.SelectedItem = fonts.Contains(s.SubtitleFontFamily) ? s.SubtitleFontFamily : "Segoe UI";
+
+            var sizes = new[] { 16, 18, 22, 26, 30, 34, 38, 42 };
+            SubtitleSizeCombo.ItemsSource = sizes;
+            SubtitleSizeCombo.SelectedItem = sizes.Contains(s.SubtitleFontSize) ? s.SubtitleFontSize : 22;
+
+            var colors = new List<SubtitleOption>
+            {
+                new SubtitleOption { Label = "White", Value = "#FFFFFFFF" },
+                new SubtitleOption { Label = "Warm White", Value = "#FFFFF1D0" },
+                new SubtitleOption { Label = "Yellow", Value = "#FFFFFF00" },
+                new SubtitleOption { Label = "Cyan", Value = "#FF00FFFF" },
+                new SubtitleOption { Label = "Light Green", Value = "#FF80FF80" }
+            };
+            SubtitleColorCombo.ItemsSource = colors;
+            SubtitleColorCombo.SelectedItem = colors.FirstOrDefault(o => string.Equals(o.Value, s.SubtitleTextColor, StringComparison.OrdinalIgnoreCase)) ?? colors[0];
+
+            var backgrounds = new List<SubtitleOption>
+            {
+                new SubtitleOption { Label = "Dark", Value = "#B3000000" },
+                new SubtitleOption { Label = "Black", Value = "#E6000000" },
+                new SubtitleOption { Label = "Translucent", Value = "#66000000" },
+                new SubtitleOption { Label = "None", Value = "#00000000" }
+            };
+            SubtitleBackgroundCombo.ItemsSource = backgrounds;
+            SubtitleBackgroundCombo.SelectedItem = backgrounds.FirstOrDefault(o => string.Equals(o.Value, s.SubtitleBackgroundColor, StringComparison.OrdinalIgnoreCase)) ?? backgrounds[0];
+
+            var outlines = new[] { 0, 1, 2, 3 };
+            SubtitleOutlineCombo.ItemsSource = outlines;
+            SubtitleOutlineCombo.SelectedItem = outlines.Contains(s.SubtitleOutlineThickness) ? s.SubtitleOutlineThickness : 1;
+
+            var shadows = new[] { "Off", "Soft", "Strong" };
+            SubtitleShadowCombo.ItemsSource = shadows;
+            SubtitleShadowCombo.SelectedItem = shadows.Contains(s.SubtitleShadowStrength) ? s.SubtitleShadowStrength : "Soft";
+            UpdateSubtitleStylePreview(s);
+        }
+
+        private static Color ParseColor(string hex, Color fallback)
+        {
+            try
+            {
+                string value = (hex ?? string.Empty).Trim().TrimStart('#');
+                if (value.Length == 6) value = "FF" + value;
+                if (value.Length != 8) return fallback;
+                uint argb = Convert.ToUInt32(value, 16);
+                return Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb);
+            }
+            catch
+            {
+                return fallback;
+            }
+        }
+
+        private void UpdateSubtitleStylePreview(AppSettings s)
+        {
+            if (SubtitleStylePreview == null) return;
+            SubtitleStylePreview.Foreground = new SolidColorBrush(ParseColor(s.SubtitleTextColor, Colors.White));
+            SubtitleStylePreview.FontSize = Math.Max(12, Math.Min(48, s.SubtitleFontSize));
+            try { SubtitleStylePreview.FontFamily = new FontFamily(string.IsNullOrWhiteSpace(s.SubtitleFontFamily) ? "Segoe UI" : s.SubtitleFontFamily); } catch { }
+            SubtitleStylePreviewBorder.Background = new SolidColorBrush(ParseColor(s.SubtitleBackgroundColor, Color.FromArgb(0xB3, 0, 0, 0)));
+        }
+
+        private async void SubtitleStyleCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_loading) return;
+            var s = SettingsService.Instance.Settings;
+            if (SubtitleFontCombo.SelectedItem is string font) s.SubtitleFontFamily = font;
+            if (SubtitleSizeCombo.SelectedItem is int size) s.SubtitleFontSize = size;
+            if (SubtitleColorCombo.SelectedItem is SubtitleOption color) s.SubtitleTextColor = color.Value;
+            if (SubtitleBackgroundCombo.SelectedItem is SubtitleOption bg) s.SubtitleBackgroundColor = bg.Value;
+            if (SubtitleOutlineCombo.SelectedItem is int outline) s.SubtitleOutlineThickness = outline;
+            if (SubtitleShadowCombo.SelectedItem is string shadow) s.SubtitleShadowStrength = shadow;
+            UpdateSubtitleStylePreview(s);
             await SettingsService.Instance.SaveSettingsAsync();
         }
 

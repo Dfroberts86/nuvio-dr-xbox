@@ -13,6 +13,8 @@ namespace NuvioXbox.Views
 {
     public sealed partial class SearchPage : Page
     {
+        private string _lastQuery = string.Empty;
+
         public SearchPage()
         {
             InitializeComponent();
@@ -21,7 +23,51 @@ namespace NuvioXbox.Views
         protected override void OnNavigatedTo(Windows.UI.Xaml.Navigation.NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
+            if (string.IsNullOrWhiteSpace(SearchBox.Text) && !string.IsNullOrWhiteSpace(_lastQuery))
+                SearchBox.Text = _lastQuery;
+            RefreshRecentSearches();
             SearchBox.Focus(FocusState.Programmatic);
+        }
+
+        private void SearchBox_GotFocus(object sender, RoutedEventArgs e)
+        {
+            if (string.IsNullOrWhiteSpace(SearchBox.Text) && !string.IsNullOrWhiteSpace(_lastQuery))
+            {
+                SearchBox.Text = _lastQuery;
+                SearchBox.SelectionStart = SearchBox.Text.Length;
+            }
+        }
+
+        private void RefreshRecentSearches()
+        {
+            var history = SettingsService.Instance.SearchHistory ?? new List<string>();
+            RecentSearchesList.ItemsSource = history.ToList();
+            RecentSearchesPanel.Visibility = history.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private async void RecentSearch_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button b && b.Tag is string q)
+            {
+                SearchBox.Text = q;
+                _lastQuery = q;
+                await RunSearchAsync();
+            }
+        }
+
+        private async void RemoveRecentSearch_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button b && b.Tag is string q)
+            {
+                await SettingsService.Instance.RemoveSearchAsync(q);
+                RefreshRecentSearches();
+            }
+        }
+
+        private async void ClearHistory_Click(object sender, RoutedEventArgs e)
+        {
+            await SettingsService.Instance.ClearSearchHistoryAsync();
+            RefreshRecentSearches();
         }
 
         private async void SearchButton_Click(object sender, RoutedEventArgs e)
@@ -42,7 +88,10 @@ namespace NuvioXbox.Views
         {
             string query = SearchBox.Text?.Trim();
             if (string.IsNullOrWhiteSpace(query)) return;
+            _lastQuery = query;
 
+            SearchRowsControl.ItemsSource = null;
+            RecentSearchesPanel.Visibility = Visibility.Collapsed;
             SearchLoadingPanel.Visibility = Visibility.Visible;
             EmptyStateText.Visibility = Visibility.Collapsed;
             try
@@ -63,10 +112,19 @@ namespace NuvioXbox.Views
                     .ToList();
 
                 SearchRowsControl.ItemsSource = rows;
+                if (rows.Count > 0)
+                {
+                    await SettingsService.Instance.RecordSearchAsync(query);
+                    RefreshRecentSearches();
+                    RecentSearchesPanel.Visibility = Visibility.Collapsed;
+                }
                 if (rows.Count == 0)
                 {
                     EmptyStateText.Text = $"No results found for \"{query}\".";
                     EmptyStateText.Visibility = Visibility.Visible;
+                    RefreshRecentSearches();
+                    if (SettingsService.Instance.SearchHistory != null && SettingsService.Instance.SearchHistory.Count > 0)
+                        RecentSearchesPanel.Visibility = Visibility.Visible;
                 }
             }
             finally
