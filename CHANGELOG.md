@@ -26,6 +26,9 @@ All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file
 ### Removed
 - **Brightness UI and controls**: the player brightness button and all brightness adjustment code were removed; playback remains at 100% brightness.
 
+### Fixed
+- **Profile picker controller navigation**: D-pad Left/Right now moves between profiles explicitly, A recovers selection if an async profile refresh stole focus, and focus is restored after the profile row reloads.
+
 ## [1.7.0] - 2026-12-18
 
 ### Added

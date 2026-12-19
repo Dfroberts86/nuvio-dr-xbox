@@ -1,10 +1,14 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using NuvioXbox.Models;
 using NuvioXbox.Services;
 using Windows.UI;
+using Windows.System;
+using Windows.UI.Core;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
+using Windows.UI.Xaml.Input;
 using Windows.UI.Xaml.Media;
 using Windows.UI.Xaml.Media.Imaging;
 using Windows.UI.Xaml.Navigation;
@@ -15,6 +19,7 @@ namespace NuvioXbox.Views
     public sealed partial class ProfilePickerPage : Page
     {
         private bool _busy;
+        private readonly List<Button> _profileButtons = new List<Button>();
 
         public ProfilePickerPage()
         {
@@ -24,6 +29,7 @@ namespace NuvioXbox.Views
         protected override async void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
+            try { Window.Current.CoreWindow.KeyDown += CoreWindow_KeyDown; } catch { }
             RenderProfiles();
             try
             {
@@ -36,9 +42,42 @@ namespace NuvioXbox.Views
             }
         }
 
+        protected override void OnNavigatedFrom(NavigationEventArgs e)
+        {
+            try { Window.Current.CoreWindow.KeyDown -= CoreWindow_KeyDown; } catch { }
+            base.OnNavigatedFrom(e);
+        }
+
+        private void CoreWindow_KeyDown(CoreWindow sender, KeyEventArgs e)
+        {
+            if (_busy || _profileButtons.Count == 0) return;
+            int delta = 0;
+            if (e.VirtualKey == VirtualKey.GamepadDPadLeft || e.VirtualKey == VirtualKey.Left) delta = -1;
+            else if (e.VirtualKey == VirtualKey.GamepadDPadRight || e.VirtualKey == VirtualKey.Right) delta = 1;
+            if (delta != 0)
+            {
+                var focused = FocusManager.GetFocusedElement() as Button;
+                int idx = _profileButtons.IndexOf(focused);
+                int next = idx < 0
+                    ? (delta > 0 ? 0 : _profileButtons.Count - 1)
+                    : (idx + delta + _profileButtons.Count) % _profileButtons.Count;
+                _profileButtons[next].Focus(FocusState.Keyboard);
+                e.Handled = true;
+            }
+            else if ((e.VirtualKey == VirtualKey.GamepadA || e.VirtualKey == VirtualKey.Enter) &&
+                     !(_profileButtons.Contains(FocusManager.GetFocusedElement() as Button)))
+            {
+                // If a background profile refresh stole focus, A still selects the
+                // highlighted/first profile instead of silently doing nothing.
+                _profileButtons[0].Focus(FocusState.Keyboard);
+                e.Handled = true;
+            }
+        }
+
         private void RenderProfiles()
         {
             ProfilesPanel.Children.Clear();
+            _profileButtons.Clear();
             var account = NuvioAccountService.Instance;
             int count = account.Profiles.Count;
             double avatarSize = count >= 7 ? 76 : (count >= 5 ? 88 : 110);
@@ -47,20 +86,38 @@ namespace NuvioXbox.Views
             ProfilesPanel.Spacing = count >= 7 ? 12 : (count >= 5 ? 16 : 24);
 
             Button first = null;
+            int focusIndex = 0;
+            int buttonIndex = 0;
 
             foreach (var profile in account.Profiles)
             {
                 var button = BuildProfileButton(profile, avatarSize, initialFontSize, nameFontSize);
+                button.XYFocusKeyboardNavigation = XYFocusKeyboardNavigationMode.Enabled;
+                _profileButtons.Add(button);
                 ProfilesPanel.Children.Add(button);
                 if (first == null) first = button;
                 if (profile.ProfileIndex == account.ActiveProfileIndex)
+                {
                     first = button;
+                    focusIndex = buttonIndex;
+                }
+                buttonIndex++;
             }
 
             StatusText.Text = account.Profiles.Count == 0
                 ? "No profiles found on this account."
                 : "Each profile has its own addons, library and watch progress.";
-            first?.Focus(FocusState.Programmatic);
+            if (_profileButtons.Count > 0)
+            {
+                int targetIndex = Math.Max(0, Math.Min(_profileButtons.Count - 1, focusIndex));
+                var target = _profileButtons[targetIndex];
+                // Profiles may refresh asynchronously after this method clears the panel.
+                // Defer focus until the new buttons are laid out so controller focus is not lost.
+                _ = Dispatcher.RunAsync(CoreDispatcherPriority.Low, () =>
+                {
+                    try { target.Focus(FocusState.Programmatic); } catch { }
+                });
+            }
         }
 
         private Button BuildProfileButton(NuvioProfile profile, double avatarSize, double initialFontSize, double nameFontSize)
