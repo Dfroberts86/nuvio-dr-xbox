@@ -2697,6 +2697,14 @@ namespace NuvioXbox.Views
             MainShellPage.Current.GoBack();
         }
 
+        private async void SourcesButton_Click(object sender, RoutedEventArgs e)
+        {
+            // Save the exact playback position before returning to the stream list.
+            // Choosing another source then resumes from that saved position.
+            try { await SaveProgressAsync(isStopping: false); } catch { }
+            MainShellPage.Current.GoBack();
+        }
+
         private void CleanupNativeOnly()
         {
             try

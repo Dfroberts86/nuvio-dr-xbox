@@ -125,6 +125,7 @@
                     <Button x:Name="FullscreenButton" Content="⛶ Fullscreen" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="FullscreenButton_Click" />
                     <Button x:Name="NextEpisodeButton" Content="Next Ep ⏭" Style="{StaticResource NuvioPrimaryButtonStyle}" Visibility="Collapsed" Click="NextEpisodeButton_Click" />
                     <Button x:Name="EpisodesButton" Content="Episodes" Style="{StaticResource NuvioSecondaryButtonStyle}" Visibility="Collapsed" Click="EpisodesButton_Click" />
+                    <Button x:Name="SourcesButton" Content="Sources" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="SourcesButton_Click" />
                 </StackPanel>
             </Grid>
 
