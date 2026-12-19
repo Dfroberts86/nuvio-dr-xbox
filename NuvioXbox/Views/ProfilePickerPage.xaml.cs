@@ -29,7 +29,6 @@ namespace NuvioXbox.Views
         protected override async void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
-            try { Window.Current.CoreWindow.KeyDown += CoreWindow_KeyDown; } catch { }
             RenderProfiles();
             try
             {
@@ -42,18 +41,12 @@ namespace NuvioXbox.Views
             }
         }
 
-        protected override void OnNavigatedFrom(NavigationEventArgs e)
-        {
-            try { Window.Current.CoreWindow.KeyDown -= CoreWindow_KeyDown; } catch { }
-            base.OnNavigatedFrom(e);
-        }
-
-        private void CoreWindow_KeyDown(CoreWindow sender, KeyEventArgs e)
+        private void ProfilePickerPage_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
         {
             if (_busy || _profileButtons.Count == 0) return;
             int delta = 0;
-            if (e.VirtualKey == VirtualKey.GamepadDPadLeft || e.VirtualKey == VirtualKey.Left) delta = -1;
-            else if (e.VirtualKey == VirtualKey.GamepadDPadRight || e.VirtualKey == VirtualKey.Right) delta = 1;
+            if (e.Key == VirtualKey.GamepadDPadLeft || e.Key == VirtualKey.Left) delta = -1;
+            else if (e.Key == VirtualKey.GamepadDPadRight || e.Key == VirtualKey.Right) delta = 1;
             if (delta != 0)
             {
                 var focused = FocusManager.GetFocusedElement() as Button;
@@ -64,7 +57,7 @@ namespace NuvioXbox.Views
                 _profileButtons[next].Focus(FocusState.Keyboard);
                 e.Handled = true;
             }
-            else if ((e.VirtualKey == VirtualKey.GamepadA || e.VirtualKey == VirtualKey.Enter) &&
+            else if ((e.Key == VirtualKey.GamepadA || e.Key == VirtualKey.Enter) &&
                      !(_profileButtons.Contains(FocusManager.GetFocusedElement() as Button)))
             {
                 // If a background profile refresh stole focus, A still selects the
@@ -92,7 +85,6 @@ namespace NuvioXbox.Views
             foreach (var profile in account.Profiles)
             {
                 var button = BuildProfileButton(profile, avatarSize, initialFontSize, nameFontSize);
-                button.XYFocusKeyboardNavigation = XYFocusKeyboardNavigationMode.Enabled;
                 _profileButtons.Add(button);
                 ProfilesPanel.Children.Add(button);
                 if (first == null) first = button;
