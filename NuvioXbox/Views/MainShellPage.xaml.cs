@@ -53,6 +53,7 @@ namespace NuvioXbox.Views
 
         private string _activeSection = "Home";
         private bool _sidebarExpanded;
+        private long _lastBackHandledTick;
 
         public MainShellPage()
         {
@@ -83,6 +84,31 @@ namespace NuvioXbox.Views
                 catch
                 {
                 }
+                return;
+            }
+
+            // Controller B / hardware Back should always unwind navigation, even when the
+            // focused control or a page overlay would otherwise swallow the key.
+            if (e.VirtualKey == Windows.System.VirtualKey.GamepadB ||
+                e.VirtualKey == Windows.System.VirtualKey.GoBack)
+            {
+                // Let the system close flyouts / dialogs first.
+                if (!HasOpenPopups() && HandleBackNavigation())
+                {
+                    e.Handled = true;
+                }
+            }
+        }
+
+        private static bool HasOpenPopups()
+        {
+            try
+            {
+                return VisualTreeHelper.GetOpenPopups(Window.Current).Count > 0;
+            }
+            catch
+            {
+                return false;
             }
         }
 
@@ -188,17 +214,33 @@ namespace NuvioXbox.Views
 
         private void OnBackRequested(object sender, BackRequestedEventArgs e)
         {
+            if (HasOpenPopups()) return;
+            e.Handled = HandleBackNavigation();
+        }
+
+        private bool HandleBackNavigation()
+        {
+            // CoreWindow KeyDown and SystemNavigationManager.BackRequested can both fire
+            // for a single controller B press; debounce so we navigate only once.
+            long now = Environment.TickCount;
+            if (unchecked(now - _lastBackHandledTick) < 250)
+            {
+                return true;
+            }
+            _lastBackHandledTick = now;
+
             if (ContentFrame.Content is PlayerPage player && player.HandleBackPressed())
             {
-                e.Handled = true;
-                return;
+                return true;
             }
 
             if (ContentFrame.CanGoBack)
             {
                 ContentFrame.GoBack();
-                e.Handled = true;
+                return true;
             }
+
+            return false;
         }
 
         public void NavigateSection(string section)

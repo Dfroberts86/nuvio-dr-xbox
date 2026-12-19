@@ -101,6 +101,7 @@ namespace NuvioXbox.Views
             CreditsText.Text = string.Join("\n", credits);
 
             UpdateLibraryButton();
+            UpdateWatchedButton();
 
             if (meta.IsSeries && meta.Videos.Count > 0)
             {
@@ -153,6 +154,53 @@ namespace NuvioXbox.Views
             LibraryToggleButton.Content = saved ? "✓ In Library" : "+ Add to Library";
         }
 
+        private bool IsFullyWatched()
+        {
+            if (_meta == null) return false;
+            if (!_meta.IsSeries)
+                return SettingsService.Instance.GetProgressForEpisode(_meta.Id, _meta.Id)?.IsCompleted == true;
+
+            var episodes = _meta.Videos.Where(v => (v.Season ?? 0) > 0).ToList();
+            if (episodes.Count == 0) episodes = _meta.Videos;
+            if (episodes.Count == 0) return false;
+            return episodes.All(e => SettingsService.Instance.GetProgressForEpisode(_meta.Id, e.Id)?.IsCompleted == true);
+        }
+
+        private void UpdateWatchedButton()
+        {
+            if (_meta == null) return;
+            WatchedToggleButton.Content = IsFullyWatched() ? "✓ Watched" : "Mark as Watched";
+        }
+
+        private async void WatchedToggleButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_meta == null) return;
+            bool currentlyWatched = IsFullyWatched();
+            await SettingsService.Instance.SetContentWatchedAsync(_meta, !currentlyWatched);
+            RefreshEpisodeProgress();
+        }
+
+        private void RefreshEpisodeProgress()
+        {
+            if (_meta == null) return;
+            bool blurUnwatched = SettingsService.Instance.Settings.BlurUnwatchedEpisodes;
+            foreach (var ep in _meta.Videos)
+            {
+                var prog = SettingsService.Instance.GetProgressForEpisode(_meta.Id, ep.Id);
+                ep.ProgressRatio = prog?.ProgressRatio ?? 0;
+                ep.IsWatched = prog?.IsCompleted == true;
+                ep.HideThumbnailAsSpoiler = blurUnwatched && !ep.IsWatched && ep.ProgressRatio < 0.05;
+            }
+
+            if (_seasonGroups.Count > 0)
+            {
+                int idx = SeasonsList.SelectedIndex;
+                if (idx < 0 || idx >= _seasonGroups.Count) idx = 0;
+                EpisodesList.ItemsSource = _seasonGroups[idx].ToList();
+            }
+            UpdateWatchedButton();
+        }
+
         private async void LibraryToggleButton_Click(object sender, RoutedEventArgs e)
         {
             if (_meta == null) return;
@@ -165,9 +213,39 @@ namespace NuvioXbox.Views
                 Background = _meta.Background,
                 ReleaseInfo = _meta.ReleaseInfo,
                 ImdbRating = _meta.ImdbRating,
-                AddonBaseUrl = _meta.AddonBaseUrl
+                AddonBaseUrl = _meta.AddonBaseUrl,
+                Status = GetInitialLibraryStatus()
             });
             UpdateLibraryButton();
+        }
+
+        private string GetInitialLibraryStatus()
+        {
+            if (_meta == null) return LibraryStatus.Watchlist;
+
+            if (!_meta.IsSeries)
+            {
+                var prog = SettingsService.Instance.GetProgressForEpisode(_meta.Id, _meta.Id);
+                if (prog == null) return LibraryStatus.Watchlist;
+                if (prog.IsCompleted) return LibraryStatus.Completed;
+                return prog.PositionMs > 0 ? LibraryStatus.Watching : LibraryStatus.Watchlist;
+            }
+
+            var episodes = _meta.Videos.Where(v => (v.Season ?? 0) > 0).ToList();
+            if (episodes.Count == 0) episodes = _meta.Videos;
+            if (episodes.Count == 0) return LibraryStatus.Watchlist;
+
+            bool anyProgress = false;
+            bool allCompleted = true;
+            foreach (var ep in episodes)
+            {
+                var prog = SettingsService.Instance.GetProgressForEpisode(_meta.Id, ep.Id);
+                if (prog == null) { allCompleted = false; continue; }
+                if (prog.PositionMs > 0 || prog.IsCompleted) anyProgress = true;
+                if (!prog.IsCompleted) allCompleted = false;
+            }
+            if (allCompleted) return LibraryStatus.Completed;
+            return anyProgress ? LibraryStatus.Watching : LibraryStatus.Watchlist;
         }
 
         private void SeasonsList_SelectionChanged(object sender, SelectionChangedEventArgs e)

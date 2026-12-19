@@ -2,6 +2,20 @@
 
 All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file.
 
+## [1.7.0] - 2026-12-18
+
+### Added
+- **Library Statuses & Filters** *(ported from NuvioTV 1.2.0-beta.7)*: Each saved title now carries a status — Watchlist, Watching, Paused, Dropped, or Completed — shown as a badge on its library card. Filter the Library by status and by type, and press Menu / right-click a card to change status or remove it. Status updates automatically during playback: in-library titles switch to Watching when watched and Completed at 90%; titles manually set to Dropped stay dropped.
+- **Mark as Watched on the Details Hero** *(ported from NuvioTV 1.2.0-beta.5)*: A new Watched toggle marks a movie or every episode of a series watched/unwatched, and updates the library entry to Completed or Watchlist.
+- **Trakt Completion Threshold Setting** *(ported from NuvioTV 1.2.0-beta.4+)*: The completion threshold used to decide whether a Trakt scrobble stops as a completed play or pauses is now configurable in Settings (50–99%, default 85%) instead of hard-coded.
+- **Per-Profile Watch Progress & Library** *(ported from NuvioTV 1.2.0-beta.7)*: Watch progress and library data are now stored per profile as `nuvio_progress_p{N}.json` and `nuvio_library_p{N}.json`, matching the existing per-profile addon sync. Existing global `nuvio_progress.json` / `nuvio_library.json` files are migrated once into the active profile and left in place as a fallback.
+
+### Fixed
+- **Controller B Back Navigation**: Gamepad B / hardware Back is now handled at the shell window level with duplicate-event debouncing, so it reliably unwinds navigation even when focus or a page control would otherwise swallow the key; open flyouts/dialogs still receive B first.
+- **Faster Uncached Debrid / Torrentio Fallback**: Real-Debrid polling now stops immediately when a torrent is uncached (`downloading` / terminal status) instead of waiting out the full 6-second poll window, so Torrentio streams fall through to TorBox / Premiumize / P2P playback sooner.
+- **Debrid Provider Fallback Chain** *(ported from NuvioTV 1.2.0-beta.2)*: When Real-Debrid fails, is uncached, or returns no playable link, resolution now falls through to TorBox, then Premiumize, then built-in P2P instead of stopping silently. Provider failures are summarized in the "Stream Unavailable" message to make troubleshooting easier.
+- **Rewatch Progress Reset**: Starting a completed title again resets its local watch progress and moves an in-library entry from Completed back to Watching.
+
 ## [1.6.1] - 2026-12-15
 
 ### Added

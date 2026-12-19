@@ -49,6 +49,7 @@ namespace NuvioXbox
         {
             await SettingsService.Instance.InitializeAsync();
             NuvioAccountService.Instance.Initialize();
+            await SettingsService.Instance.SwitchProfileAsync(NuvioAccountService.Instance.ActiveProfileIndex);
             ThemeService.ApplyTheme(SettingsService.Instance.Settings.Theme, SettingsService.Instance.Settings.AmoledMode);
             XboxInputHelper.ConfigureXboxSafeWindow();
 

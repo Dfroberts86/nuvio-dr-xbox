@@ -99,6 +99,7 @@
                     </StackPanel>
                     <TextBlock x:Name="TraktCodePrompt" Foreground="{StaticResource NuvioAccentBrush}" FontSize="16" FontWeight="Bold" Visibility="Collapsed" TextWrapping="Wrap" />
                     <ToggleSwitch x:Name="TraktScrobbleToggle" Header="Enable Automatic Scrobbling" Toggled="PlaybackOption_Changed" />
+                    <TextBox x:Name="TraktThresholdBox" Header="Mark complete at (%)" Width="180" HorizontalAlignment="Left" LostFocus="TraktThresholdBox_LostFocus" />
                 </StackPanel>
             </Border>
 

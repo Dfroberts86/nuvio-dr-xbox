@@ -1276,8 +1276,10 @@ namespace NuvioXbox.Views
             if (isStopping)
             {
                 double pct = (double)pos / dur * 100.0;
+                int threshold = SettingsService.Instance.Settings.TraktCompletionThresholdPercent;
+                if (threshold < 50 || threshold > 99) threshold = 85;
                 await TraktService.Instance.ScrobbleAsync(
-                    pct >= 85 ? "stop" : "pause",
+                    pct >= threshold ? "stop" : "pause",
                     _args.ContentType,
                     _args.Meta?.ImdbId ?? _args.Meta?.Id,
                     _args.Season,

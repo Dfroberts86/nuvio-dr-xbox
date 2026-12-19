@@ -54,6 +54,7 @@ namespace NuvioXbox.Views
                 TraktClientIdBox.Text = s.TraktClientId ?? string.Empty;
                 TraktClientSecretBox.Password = s.TraktClientSecret ?? string.Empty;
                 TraktScrobbleToggle.IsOn = s.TraktScrobblingEnabled;
+                TraktThresholdBox.Text = s.TraktCompletionThresholdPercent.ToString();
                 AskProfileToggle.IsOn = s.AskProfileAtLaunch;
                 RefreshTraktUi();
                 RefreshAccountUi();
@@ -135,6 +136,20 @@ namespace NuvioXbox.Views
             else
             {
                 SeekSecondsBox.Text = SettingsService.Instance.Settings.SeekStepSeconds.ToString();
+            }
+        }
+
+        private async void TraktThresholdBox_LostFocus(object sender, RoutedEventArgs e)
+        {
+            if (_loading) return;
+            if (int.TryParse(TraktThresholdBox.Text, out int pct) && pct >= 50 && pct <= 99)
+            {
+                SettingsService.Instance.Settings.TraktCompletionThresholdPercent = pct;
+                await SettingsService.Instance.SaveSettingsAsync();
+            }
+            else
+            {
+                TraktThresholdBox.Text = SettingsService.Instance.Settings.TraktCompletionThresholdPercent.ToString();
             }
         }
 

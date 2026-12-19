@@ -14,8 +14,10 @@ namespace NuvioXbox.Services
     {
         private const string SettingsFileName = "nuvio_settings.json";
         private const string AddonsFileName = "nuvio_addons.json";
-        private const string ProgressFileName = "nuvio_progress.json";
-        private const string LibraryFileName = "nuvio_library.json";
+        private const string LegacyProgressFileName = "nuvio_progress.json";
+        private const string LegacyLibraryFileName = "nuvio_library.json";
+        private const string ActiveProfileSettingKey = "nuvio.activeProfile";
+        private const int MaxWatchProgressItems = 500;
 
         private readonly SemaphoreSlim _ioLock = new SemaphoreSlim(1, 1);
 
@@ -25,6 +27,7 @@ namespace NuvioXbox.Services
         public List<InstalledAddonConfig> Addons { get; private set; } = new List<InstalledAddonConfig>();
         public List<WatchProgressItem> WatchProgress { get; private set; } = new List<WatchProgressItem>();
         public List<SavedLibraryItem> Library { get; private set; } = new List<SavedLibraryItem>();
+        public int ActiveProfileIndex { get; private set; } = 1;
 
         public event EventHandler SettingsChanged;
         public event EventHandler AddonsChanged;
@@ -54,13 +57,105 @@ namespace NuvioXbox.Services
                     await WriteJsonAsync(AddonsFileName, Addons);
                 }
 
-                WatchProgress = await ReadJsonAsync<List<WatchProgressItem>>(ProgressFileName) ?? new List<WatchProgressItem>();
-                Library = await ReadJsonAsync<List<SavedLibraryItem>>(LibraryFileName) ?? new List<SavedLibraryItem>();
+                ActiveProfileIndex = ReadStoredProfileIndex();
+                await MigrateLegacyProfileDataAsync(ActiveProfileIndex);
+                WatchProgress = await ReadJsonAsync<List<WatchProgressItem>>(ProgressFileNameFor(ActiveProfileIndex))
+                    ?? new List<WatchProgressItem>();
+                Library = await ReadJsonAsync<List<SavedLibraryItem>>(LibraryFileNameFor(ActiveProfileIndex))
+                    ?? new List<SavedLibraryItem>();
+                NormalizeLibraryStatuses();
                 _initialized = true;
             }
             finally
             {
                 _ioLock.Release();
+            }
+        }
+
+        /// <summary>
+        /// Switches the profile-scoped progress and library files. Addons and account-level
+        /// settings stay global; NuvioAccountService owns addon syncing per profile.
+        /// </summary>
+        public async Task SwitchProfileAsync(int profileIndex)
+        {
+            if (profileIndex <= 0) profileIndex = 1;
+            bool changed = false;
+
+            await _ioLock.WaitAsync();
+            try
+            {
+                if (ActiveProfileIndex == profileIndex) return;
+                ActiveProfileIndex = profileIndex;
+                if (_initialized)
+                {
+                    WatchProgress = await ReadJsonAsync<List<WatchProgressItem>>(ProgressFileNameFor(profileIndex))
+                        ?? new List<WatchProgressItem>();
+                    Library = await ReadJsonAsync<List<SavedLibraryItem>>(LibraryFileNameFor(profileIndex))
+                        ?? new List<SavedLibraryItem>();
+                    NormalizeLibraryStatuses();
+                    changed = true;
+                }
+            }
+            finally
+            {
+                _ioLock.Release();
+            }
+
+            if (changed)
+            {
+                ProgressChanged?.Invoke(this, EventArgs.Empty);
+                LibraryChanged?.Invoke(this, EventArgs.Empty);
+            }
+        }
+
+        private static string ProgressFileNameFor(int profileIndex)
+            => $"nuvio_progress_p{Math.Max(1, profileIndex)}.json";
+
+        private static string LibraryFileNameFor(int profileIndex)
+            => $"nuvio_library_p{Math.Max(1, profileIndex)}.json";
+
+        private static int ReadStoredProfileIndex()
+        {
+            try
+            {
+                if (ApplicationData.Current.LocalSettings.Values[ActiveProfileSettingKey] is int value && value > 0)
+                    return value;
+            }
+            catch
+            {
+            }
+            return 1;
+        }
+
+        private async Task MigrateLegacyProfileDataAsync(int profileIndex)
+        {
+            // Older builds kept one global progress/library file. Copy it into the profile
+            // that was active at upgrade time once, but leave the legacy files untouched as
+            // a safety net.
+            var scopedProgress = await ReadJsonAsync<List<WatchProgressItem>>(ProgressFileNameFor(profileIndex));
+            if (scopedProgress == null)
+            {
+                var legacyProgress = await ReadJsonAsync<List<WatchProgressItem>>(LegacyProgressFileName);
+                if (legacyProgress != null)
+                    await WriteJsonAsync(ProgressFileNameFor(profileIndex), legacyProgress);
+            }
+
+            var scopedLibrary = await ReadJsonAsync<List<SavedLibraryItem>>(LibraryFileNameFor(profileIndex));
+            if (scopedLibrary == null)
+            {
+                var legacyLibrary = await ReadJsonAsync<List<SavedLibraryItem>>(LegacyLibraryFileName);
+                if (legacyLibrary != null)
+                    await WriteJsonAsync(LibraryFileNameFor(profileIndex), legacyLibrary);
+            }
+        }
+
+        private void NormalizeLibraryStatuses()
+        {
+            foreach (var item in Library)
+            {
+                string normalized = LibraryStatus.Normalize(item.Status);
+                if (!string.Equals(item.Status, normalized, StringComparison.Ordinal))
+                    item.Status = normalized;
             }
         }
 
@@ -165,6 +260,7 @@ namespace NuvioXbox.Services
         {
             if (progress == null || string.IsNullOrWhiteSpace(progress.ContentId)) return;
 
+            bool libraryChanged = false;
             await _ioLock.WaitAsync();
             try
             {
@@ -174,18 +270,43 @@ namespace NuvioXbox.Services
 
                 progress.LastWatchedUtc = DateTimeOffset.UtcNow;
                 WatchProgress.Insert(0, progress);
-                if (WatchProgress.Count > 100)
+                if (WatchProgress.Count > MaxWatchProgressItems)
                 {
-                    WatchProgress = WatchProgress.Take(100).ToList();
+                    WatchProgress = WatchProgress.Take(MaxWatchProgressItems).ToList();
                 }
 
-                await WriteJsonAsync(ProgressFileName, WatchProgress);
+                await WriteJsonAsync(ProgressFileNameFor(ActiveProfileIndex), WatchProgress);
+
+                libraryChanged = ApplyPlaybackToLibrary(progress);
+                if (libraryChanged)
+                {
+                    await WriteJsonAsync(LibraryFileNameFor(ActiveProfileIndex), Library);
+                }
             }
             finally
             {
                 _ioLock.Release();
             }
             ProgressChanged?.Invoke(this, EventArgs.Empty);
+            if (libraryChanged) LibraryChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        private bool ApplyPlaybackToLibrary(WatchProgressItem progress)
+        {
+            var item = Library.FirstOrDefault(x =>
+                string.Equals(x.Id, progress.ContentId, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(x.Type, progress.ContentType, StringComparison.OrdinalIgnoreCase));
+            if (item == null) return false;
+
+            string current = LibraryStatus.Normalize(item.Status);
+            // Never resurrect a title the user explicitly dropped.
+            if (string.Equals(current, LibraryStatus.Dropped, StringComparison.Ordinal)) return false;
+
+            string next = progress.IsCompleted ? LibraryStatus.Completed : LibraryStatus.Watching;
+            if (string.Equals(current, next, StringComparison.Ordinal)) return false;
+
+            item.Status = next;
+            return true;
         }
 
         public WatchProgressItem GetProgressForEpisode(string contentId, string videoId)
@@ -214,7 +335,7 @@ namespace NuvioXbox.Services
                     string.Equals(p.VideoId, videoId, StringComparison.OrdinalIgnoreCase));
                 if (removed > 0)
                 {
-                    await WriteJsonAsync(ProgressFileName, WatchProgress);
+                    await WriteJsonAsync(ProgressFileNameFor(ActiveProfileIndex), WatchProgress);
                 }
             }
             finally
@@ -236,7 +357,7 @@ namespace NuvioXbox.Services
                 {
                     item.PositionMs = 0;
                     item.LastWatchedUtc = DateTimeOffset.UtcNow;
-                    await WriteJsonAsync(ProgressFileName, WatchProgress);
+                    await WriteJsonAsync(ProgressFileNameFor(ActiveProfileIndex), WatchProgress);
                 }
             }
             finally
@@ -248,6 +369,7 @@ namespace NuvioXbox.Services
 
         public async Task MarkWatchProgressCompletedAsync(string contentId, string videoId)
         {
+            bool libraryChanged = false;
             await _ioLock.WaitAsync();
             try
             {
@@ -259,7 +381,15 @@ namespace NuvioXbox.Services
                     if (item.DurationMs <= 0) item.DurationMs = 1000;
                     item.PositionMs = item.DurationMs;
                     item.LastWatchedUtc = DateTimeOffset.UtcNow;
-                    await WriteJsonAsync(ProgressFileName, WatchProgress);
+                    await WriteJsonAsync(ProgressFileNameFor(ActiveProfileIndex), WatchProgress);
+
+                    var libItem = FindLibraryItem(item.ContentId, item.ContentType);
+                    if (libItem != null && !string.Equals(LibraryStatus.Normalize(libItem.Status), LibraryStatus.Dropped, StringComparison.Ordinal))
+                    {
+                        libItem.Status = LibraryStatus.Completed;
+                        libraryChanged = true;
+                        await WriteJsonAsync(LibraryFileNameFor(ActiveProfileIndex), Library);
+                    }
                 }
             }
             finally
@@ -267,6 +397,7 @@ namespace NuvioXbox.Services
                 _ioLock.Release();
             }
             ProgressChanged?.Invoke(this, EventArgs.Empty);
+            if (libraryChanged) LibraryChanged?.Invoke(this, EventArgs.Empty);
         }
 
         public bool IsInLibrary(string id, string type)
@@ -274,6 +405,36 @@ namespace NuvioXbox.Services
             return Library.Any(x =>
                 string.Equals(x.Id, id, StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(x.Type, type, StringComparison.OrdinalIgnoreCase));
+        }
+
+        public SavedLibraryItem GetLibraryItem(string id, string type)
+        {
+            return FindLibraryItem(id, type);
+        }
+
+        private SavedLibraryItem FindLibraryItem(string id, string type)
+        {
+            return Library.FirstOrDefault(x =>
+                string.Equals(x.Id, id, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(x.Type, type, StringComparison.OrdinalIgnoreCase));
+        }
+
+        public async Task SetLibraryStatusAsync(SavedLibraryItem item, string status)
+        {
+            if (item == null || string.IsNullOrWhiteSpace(item.Id)) return;
+            await _ioLock.WaitAsync();
+            try
+            {
+                var target = FindLibraryItem(item.Id, item.Type);
+                if (target == null) return;
+                target.Status = LibraryStatus.Normalize(status);
+                await WriteJsonAsync(LibraryFileNameFor(ActiveProfileIndex), Library);
+            }
+            finally
+            {
+                _ioLock.Release();
+            }
+            LibraryChanged?.Invoke(this, EventArgs.Empty);
         }
 
         public async Task ToggleLibraryAsync(SavedLibraryItem item)
@@ -291,16 +452,113 @@ namespace NuvioXbox.Services
                 }
                 else
                 {
+                    item.Status = LibraryStatus.Normalize(item.Status);
                     item.AddedUtc = DateTimeOffset.UtcNow;
                     Library.Insert(0, item);
                 }
-                await WriteJsonAsync(LibraryFileName, Library);
+                await WriteJsonAsync(LibraryFileNameFor(ActiveProfileIndex), Library);
             }
             finally
             {
                 _ioLock.Release();
             }
             LibraryChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        /// <summary>
+        /// Marks a movie or every episode of a series as watched/unwatched and updates the
+        /// matching library entry (Completed / Watchlist) when present.
+        /// </summary>
+        public async Task SetContentWatchedAsync(Meta meta, bool watched)
+        {
+            if (meta == null || string.IsNullOrWhiteSpace(meta.Id)) return;
+
+            bool progressChanged = false;
+            bool libraryChanged = false;
+            await _ioLock.WaitAsync();
+            try
+            {
+                if (!meta.IsSeries)
+                {
+                    progressChanged = SetEpisodeWatchedLocked(meta, meta.Id, null, null, null, watched);
+                }
+                else
+                {
+                    var episodes = meta.Videos.Where(v => (v.Season ?? 0) > 0).ToList();
+                    if (episodes.Count == 0) episodes = meta.Videos;
+                    foreach (var ep in episodes)
+                    {
+                        if (SetEpisodeWatchedLocked(meta, ep.Id, ep.Title, ep.Season, ep.Episode, watched))
+                            progressChanged = true;
+                    }
+                }
+
+                if (progressChanged)
+                {
+                    if (WatchProgress.Count > MaxWatchProgressItems)
+                    {
+                        WatchProgress = WatchProgress.Take(MaxWatchProgressItems).ToList();
+                    }
+                    await WriteJsonAsync(ProgressFileNameFor(ActiveProfileIndex), WatchProgress);
+                }
+
+                var libItem = FindLibraryItem(meta.Id, meta.Type);
+                if (libItem != null)
+                {
+                    string next = watched ? LibraryStatus.Completed : LibraryStatus.Watchlist;
+                    if (!string.Equals(LibraryStatus.Normalize(libItem.Status), next, StringComparison.Ordinal))
+                    {
+                        libItem.Status = next;
+                        libraryChanged = true;
+                        await WriteJsonAsync(LibraryFileNameFor(ActiveProfileIndex), Library);
+                    }
+                }
+            }
+            finally
+            {
+                _ioLock.Release();
+            }
+
+            if (progressChanged) ProgressChanged?.Invoke(this, EventArgs.Empty);
+            if (libraryChanged) LibraryChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        private bool SetEpisodeWatchedLocked(Meta meta, string videoId, string episodeTitle, int? season, int? episode, bool watched)
+        {
+            if (string.IsNullOrWhiteSpace(videoId)) return false;
+
+            var existing = WatchProgress.FirstOrDefault(p =>
+                string.Equals(p.ContentId, meta.Id, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(p.VideoId, videoId, StringComparison.OrdinalIgnoreCase));
+
+            if (watched)
+            {
+                if (existing == null)
+                {
+                    existing = new WatchProgressItem
+                    {
+                        ContentId = meta.Id,
+                        VideoId = videoId,
+                        ContentType = meta.Type,
+                        Title = meta.Name,
+                        EpisodeTitle = episodeTitle,
+                        Season = season,
+                        Episode = episode,
+                        Poster = meta.Poster,
+                        Backdrop = meta.DisplayBackdrop,
+                        DurationMs = 1000
+                    };
+                    WatchProgress.Insert(0, existing);
+                }
+                if (existing.DurationMs <= 0) existing.DurationMs = 1000;
+                existing.PositionMs = existing.DurationMs;
+                existing.LastWatchedUtc = DateTimeOffset.UtcNow;
+                return true;
+            }
+
+            return WatchProgress.RemoveAll(p =>
+                string.Equals(p.ContentId, meta.Id, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(p.VideoId, videoId, StringComparison.OrdinalIgnoreCase)) > 0;
         }
 
         public static string CanonicalizeAddonUrl(string url)

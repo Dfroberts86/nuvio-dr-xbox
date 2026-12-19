@@ -441,7 +441,10 @@ namespace NuvioXbox.Views
 
                     if (string.IsNullOrWhiteSpace(resolvedUrl))
                     {
-                        var dlg = new MessageDialog("Could not start this torrent stream (no peers/seeds available or not cached on Debrid).", "Stream Unavailable");
+                        string message = "Could not start this torrent stream (no peers/seeds available or not cached on Debrid).";
+                        if (!string.IsNullOrWhiteSpace(DebridService.Instance.LastResolveError))
+                            message += "\n\nDebrid: " + DebridService.Instance.LastResolveError;
+                        var dlg = new MessageDialog(message, "Stream Unavailable");
                         await dlg.ShowAsync();
                         return;
                     }

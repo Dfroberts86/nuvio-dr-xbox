@@ -46,6 +46,42 @@ namespace NuvioXbox.Models
         }
     }
 
+    public static class LibraryStatus
+    {
+        public const string All = "all";
+        public const string Watchlist = "watchlist";
+        public const string Watching = "watching";
+        public const string Paused = "paused";
+        public const string Dropped = "dropped";
+        public const string Completed = "completed";
+
+        public static string Normalize(string status)
+        {
+            if (string.IsNullOrWhiteSpace(status)) return Watchlist;
+            switch (status.Trim().ToLowerInvariant())
+            {
+                case Watching: return Watching;
+                case Paused: return Paused;
+                case Dropped: return Dropped;
+                case Completed: return Completed;
+                case Watchlist: return Watchlist;
+                default: return Watchlist;
+            }
+        }
+
+        public static string Label(string status)
+        {
+            switch (Normalize(status))
+            {
+                case Watching: return "Watching";
+                case Paused: return "Paused";
+                case Dropped: return "Dropped";
+                case Completed: return "Completed";
+                default: return "Watchlist";
+            }
+        }
+    }
+
     public class SavedLibraryItem
     {
         public string Id { get; set; } = string.Empty;
@@ -56,7 +92,10 @@ namespace NuvioXbox.Models
         public string ReleaseInfo { get; set; }
         public string ImdbRating { get; set; }
         public string AddonBaseUrl { get; set; }
+        public string Status { get; set; } = LibraryStatus.Watchlist;
         public DateTimeOffset AddedUtc { get; set; } = DateTimeOffset.UtcNow;
+
+        public string StatusLabel => LibraryStatus.Label(Status);
     }
 
     public class AppSettings
@@ -75,6 +114,7 @@ namespace NuvioXbox.Models
         public string TraktClientId { get; set; } = string.Empty;
         public string TraktClientSecret { get; set; } = string.Empty;
         public bool TraktScrobblingEnabled { get; set; } = true;
+        public int TraktCompletionThresholdPercent { get; set; } = 85;
         public bool AskProfileAtLaunch { get; set; } = true;
         public int VideoBrightnessPercent { get; set; } = 100;
         public bool AutoPlayBestStream { get; set; } = false;

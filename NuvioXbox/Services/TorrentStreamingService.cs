@@ -619,7 +619,7 @@ namespace NuvioXbox.Services
         {
             using (var req = new HttpRequestMessage(HttpMethod.Get, url))
             {
-                req.Headers.UserAgent.ParseAdd("Nuvio/1.6.1");
+                req.Headers.UserAgent.ParseAdd("Nuvio/1.7.0");
                 using (var res = await _metaHttp.SendAsync(req, ct))
                 {
                     if (!res.IsSuccessStatusCode) return null;

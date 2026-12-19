@@ -59,7 +59,7 @@ namespace NuvioXbox.Views
 
             StatusText.Text = account.Profiles.Count == 0
                 ? "No profiles found on this account."
-                : "Each profile has its own addons.";
+                : "Each profile has its own addons, library and watch progress.";
             first?.Focus(FocusState.Programmatic);
         }
 

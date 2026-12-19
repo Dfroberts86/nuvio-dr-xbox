@@ -214,6 +214,7 @@ namespace NuvioXbox.Services
             values.Remove("nuvio.profiles");
             values.Remove("nuvio.activeProfile");
 
+            await SettingsService.Instance.SwitchProfileAsync(1);
             AccountChanged?.Invoke(this, EventArgs.Empty);
         }
 
@@ -225,6 +226,7 @@ namespace NuvioXbox.Services
                 ActiveProfileIndex = Profiles[0].ProfileIndex;
                 LocalSettings.Values["nuvio.activeProfile"] = ActiveProfileIndex;
             }
+            await SettingsService.Instance.SwitchProfileAsync(ActiveProfileIndex);
             try { await PullProfileAddonsAsync(); } catch { }
             AccountChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -397,6 +399,7 @@ namespace NuvioXbox.Services
         {
             ActiveProfileIndex = profileIndex;
             LocalSettings.Values["nuvio.activeProfile"] = profileIndex;
+            await SettingsService.Instance.SwitchProfileAsync(profileIndex);
             AccountChanged?.Invoke(this, EventArgs.Empty);
             await PullProfileAddonsAsync();
         }

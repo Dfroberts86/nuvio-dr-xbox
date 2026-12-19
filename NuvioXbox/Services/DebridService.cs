@@ -17,6 +17,12 @@ namespace NuvioXbox.Services
 
         private DebridService() { }
 
+        /// <summary>
+        /// Human-readable summary of the most recent provider failures. Cleared at the
+        /// start of every <see cref="ResolveStreamToUrlAsync"/> call.
+        /// </summary>
+        public string LastResolveError { get; private set; }
+
         public bool HasAnyProviderConfigured()
         {
             var s = SettingsService.Instance.Settings;
@@ -27,33 +33,52 @@ namespace NuvioXbox.Services
 
         public async Task<string> ResolveStreamToUrlAsync(StreamItem stream)
         {
+            LastResolveError = null;
+            if (stream == null) return null;
             if (!string.IsNullOrWhiteSpace(stream.PlayableHttpUrl))
                 return stream.PlayableHttpUrl;
 
             string magnet = stream.MagnetUri;
             if (string.IsNullOrWhiteSpace(magnet))
+            {
+                LastResolveError = "Stream has no direct URL, magnet, or info hash.";
                 return null;
+            }
 
             var settings = SettingsService.Instance.Settings;
+            var errors = new List<string>();
 
-            if (!string.IsNullOrWhiteSpace(settings.RealDebridApiKey))
+            async Task<string> TryProviderAsync(string name, string apiKey, Func<Task<string>> resolve)
             {
-                var rdUrl = await ResolveViaRealDebridAsync(settings.RealDebridApiKey.Trim(), magnet, stream.EffectiveFileIdx);
-                if (!string.IsNullOrWhiteSpace(rdUrl)) return rdUrl;
+                if (string.IsNullOrWhiteSpace(apiKey)) return null;
+                try
+                {
+                    var url = await resolve();
+                    if (!string.IsNullOrWhiteSpace(url)) return url;
+                    errors.Add($"{name}: no playable link");
+                }
+                catch (Exception ex)
+                {
+                    errors.Add($"{name}: {ex.Message}");
+                }
+                return null;
             }
 
-            if (!string.IsNullOrWhiteSpace(settings.TorboxApiKey))
-            {
-                var tbUrl = await ResolveViaTorboxAsync(settings.TorboxApiKey.Trim(), magnet, stream.EffectiveFileIdx);
-                if (!string.IsNullOrWhiteSpace(tbUrl)) return tbUrl;
-            }
+            // Try every configured provider in order. A failed or uncached provider
+            // (including auth errors and timeouts) hands off to the next one, then to P2P.
+            string resolved = await TryProviderAsync("Real-Debrid", settings.RealDebridApiKey,
+                () => ResolveViaRealDebridAsync(settings.RealDebridApiKey.Trim(), magnet, stream.EffectiveFileIdx));
+            if (!string.IsNullOrWhiteSpace(resolved)) return resolved;
 
-            if (!string.IsNullOrWhiteSpace(settings.PremiumizeApiKey))
-            {
-                var pmUrl = await ResolveViaPremiumizeAsync(settings.PremiumizeApiKey.Trim(), magnet);
-                if (!string.IsNullOrWhiteSpace(pmUrl)) return pmUrl;
-            }
+            resolved = await TryProviderAsync("TorBox", settings.TorboxApiKey,
+                () => ResolveViaTorBoxAsync(settings.TorboxApiKey.Trim(), magnet, stream.EffectiveFileIdx));
+            if (!string.IsNullOrWhiteSpace(resolved)) return resolved;
 
+            resolved = await TryProviderAsync("Premiumize", settings.PremiumizeApiKey,
+                () => ResolveViaPremiumizeAsync(settings.PremiumizeApiKey.Trim(), magnet));
+            if (!string.IsNullOrWhiteSpace(resolved)) return resolved;
+
+            LastResolveError = errors.Count > 0 ? string.Join("; ", errors) : "No debrid provider configured.";
             return null;
         }
 
@@ -149,15 +174,28 @@ namespace NuvioXbox.Services
                                 }
                             }
                         }
+
+                        // An uncached torrent stays in "downloading" while Real-Debrid
+                        // fetches it from peers. Don't spend the whole poll window here;
+                        // fall through quickly to the next provider or P2P streaming.
+                        string status = infoJson.Value<string>("status") ?? string.Empty;
+                        if (string.Equals(status, "downloading", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(status, "magnet_error", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(status, "error", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(status, "virus", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(status, "dead", StringComparison.OrdinalIgnoreCase))
+                        {
+                            break;
+                        }
                     }
-                    await Task.Delay(1000);
+                    await Task.Delay(500);
                 }
             }
             catch { }
             return null;
         }
 
-        private async Task<string> ResolveViaTorboxAsync(string apiKey, string magnet, int? fileIdx)
+        private async Task<string> ResolveViaTorBoxAsync(string apiKey, string magnet, int? fileIdx)
         {
             try
             {

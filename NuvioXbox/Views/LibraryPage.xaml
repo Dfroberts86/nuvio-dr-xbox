@@ -9,18 +9,29 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
         <TextBlock Grid.Row="0" Text="Library" Foreground="White" FontSize="32" FontWeight="Bold" Margin="0,0,0,14" />
 
-        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="10" Margin="0,0,0,20">
-            <Button x:Name="FilterAllBtn" Content="All" Style="{StaticResource NuvioPrimaryButtonStyle}" Click="Filter_Click" Tag="all" />
-            <Button x:Name="FilterMovieBtn" Content="Movies" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="Filter_Click" Tag="movie" />
-            <Button x:Name="FilterSeriesBtn" Content="Series" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="Filter_Click" Tag="series" />
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="10" Margin="0,0,0,10">
+            <Button x:Name="StatusAllBtn" Content="All Statuses" Style="{StaticResource NuvioPrimaryButtonStyle}" Click="StatusFilter_Click" Tag="all" />
+            <Button x:Name="StatusWatchlistBtn" Content="Watchlist" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="StatusFilter_Click" Tag="watchlist" />
+            <Button x:Name="StatusWatchingBtn" Content="Watching" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="StatusFilter_Click" Tag="watching" />
+            <Button x:Name="StatusPausedBtn" Content="Paused" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="StatusFilter_Click" Tag="paused" />
+            <Button x:Name="StatusDroppedBtn" Content="Dropped" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="StatusFilter_Click" Tag="dropped" />
+            <Button x:Name="StatusCompletedBtn" Content="Completed" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="StatusFilter_Click" Tag="completed" />
         </StackPanel>
 
-        <Grid Grid.Row="2">
+        <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="10" Margin="0,0,0,20">
+            <Button x:Name="FilterAllBtn" Content="All Types" Style="{StaticResource NuvioPrimaryButtonStyle}" Click="Filter_Click" Tag="all" />
+            <Button x:Name="FilterMovieBtn" Content="Movies" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="Filter_Click" Tag="movie" />
+            <Button x:Name="FilterSeriesBtn" Content="Series" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="Filter_Click" Tag="series" />
+            <TextBlock Text="Press Menu or right-click a card to change its status." Foreground="{StaticResource NuvioTextMutedBrush}" FontSize="12" VerticalAlignment="Center" Margin="10,0,0,0" />
+        </StackPanel>
+
+        <Grid Grid.Row="3">
             <TextBlock
                 x:Name="EmptyLibraryText"
                 Text="Your library is empty. Open any movie or series and select 'Add to Library'."
@@ -32,7 +43,8 @@
                 x:Name="LibraryGrid"
                 SelectionMode="None"
                 IsItemClickEnabled="True"
-                ItemClick="LibraryGrid_ItemClick">
+                ItemClick="LibraryGrid_ItemClick"
+                KeyDown="LibraryGrid_KeyDown">
                 <GridView.ItemContainerStyle>
                     <Style TargetType="GridViewItem">
                         <Setter Property="Margin" Value="0,0,14,18" />
@@ -41,10 +53,21 @@
                 </GridView.ItemContainerStyle>
                 <GridView.ItemTemplate>
                     <DataTemplate x:DataType="models:SavedLibraryItem">
-                        <StackPanel Width="170" Spacing="8">
-                            <Border Width="170" Height="250" CornerRadius="12" Background="{StaticResource NuvioCardBrush}">
-                                <Image Source="{x:Bind Poster, Converter={StaticResource SafeImageSource}}" Stretch="UniformToFill" />
-                            </Border>
+                        <StackPanel Width="170" Spacing="8" ContextRequested="LibraryCard_ContextRequested">
+                            <Grid>
+                                <Border Width="170" Height="250" CornerRadius="12" Background="{StaticResource NuvioCardBrush}">
+                                    <Image Source="{x:Bind Poster, Converter={StaticResource SafeImageSource}}" Stretch="UniformToFill" />
+                                </Border>
+                                <Border
+                                    Background="#CC000000"
+                                    CornerRadius="8"
+                                    Padding="8,3"
+                                    Margin="8"
+                                    HorizontalAlignment="Left"
+                                    VerticalAlignment="Top">
+                                    <TextBlock Text="{x:Bind StatusLabel}" Foreground="{StaticResource NuvioAccentBrush}" FontSize="10" FontWeight="SemiBold" />
+                                </Border>
+                            </Grid>
                             <TextBlock Text="{x:Bind Name}" Foreground="White" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1" />
                             <TextBlock Text="{x:Bind ReleaseInfo}" Foreground="#FF9E9E9E" FontSize="12" MaxLines="1" />
                         </StackPanel>
