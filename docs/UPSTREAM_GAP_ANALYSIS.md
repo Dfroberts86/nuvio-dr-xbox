@@ -28,6 +28,12 @@ The Xbox port already contains these beta.6 items (per `CHANGELOG.md`):
 
 Everything else below is the remaining delta to **1.2.0-beta.8**.
 
+### Implemented locally in 1.8.0 (not pushed yet)
+
+Local commit `54d893c` adds: chapters + chapter-title Skip Intro (VLC), audio delay, codec badges, per-language subtitle offsets, subtitle style editor, ASS/SSA → VLC fallback, in-player episode search picker, search history + query retention, BingeGroup/addon Play Next preference, catalog required-extra defaults/eligibility and Discover skip gate, P2P cached-piece reuse, bounded pending cleanup and tail-probe preemption. Brightness UI was removed and brightness is fixed at 100%.
+
+Still missing from the tables below: automatic next-stream fallback, in-player source switching with position carry, episode calendar/premieres, Trakt/MDBList ratings, updater/localization, and larger integrations. Rows overlapping with the list above reflect the pre-1.8.0 baseline.
+
 ### Stack differences (why some things don't port 1:1)
 
 | Area | NuvioTV | Nuvio Xbox |
