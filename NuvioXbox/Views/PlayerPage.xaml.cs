@@ -1455,13 +1455,31 @@ namespace NuvioXbox.Views
         {
             if (_disposed) return;
 
+            var key = e.VirtualKey;
+            // D-pad Left/Right must always skip 30 seconds while watching, even when
+            // the OSD is visible or focus has moved to a visible button (for example
+            // the Skip Intro button). Handle it at the window level before XY focus
+            // navigation can steal the press and just move OSD focus.
+            if (TrackPanel.Visibility != Visibility.Visible &&
+                (key == VirtualKey.GamepadDPadLeft || key == VirtualKey.GamepadDPadRight ||
+                 key == VirtualKey.Left || key == VirtualKey.Right))
+            {
+                bool left = key == VirtualKey.GamepadDPadLeft || key == VirtualKey.Left;
+                if (TryMarkSkipHandled())
+                {
+                    SeekBy(left ? -30000 : 30000);
+                    ShowSeekToast(left ? "⏪ -30s" : "+30s ⏩");
+                }
+                e.Handled = true;
+                return;
+            }
+
             if (OsdOverlay.Visibility == Visibility.Visible)
             {
                 ResetOsdTimer();
             }
 
             int stepMs = Math.Max(5, SettingsService.Instance.Settings.SeekStepSeconds) * 1000;
-            var key = e.VirtualKey;
 
             if (key == VirtualKey.GamepadMenu || key == VirtualKey.GamepadY || key == VirtualKey.M)
             {
