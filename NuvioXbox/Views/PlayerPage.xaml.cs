@@ -745,8 +745,15 @@ namespace NuvioXbox.Views
                     }
                 }
 
-                RefreshVlcChapters();
-                UpdateTrackBadges();
+                // Only probe chapters/runtime tracks once, on the initial Playing event.
+                // VLC re-raises Playing after every seek; calling FullChapterDescriptions
+                // (a native LibVLC call) again during a seek could crash the player.
+                if (_chapterProbeAttempts == 0)
+                {
+                    _chapterProbeAttempts = 1;
+                    RefreshVlcChapters();
+                    UpdateTrackBadges();
+                }
 
                 if (!_scrobbledStart && _args != null)
                 {
