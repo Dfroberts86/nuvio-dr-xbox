@@ -1406,7 +1406,6 @@ namespace NuvioXbox.Views
         private void PlayerPage_PreviewKeyDown(object sender, Windows.UI.Xaml.Input.KeyRoutedEventArgs e)
         {
             if (_disposed || TrackPanel.Visibility == Visibility.Visible) return;
-            if (OsdOverlay.Visibility != Visibility.Collapsed) return;
 
             var orig = e.OriginalKey;
             var key = e.Key;
@@ -1414,6 +1413,22 @@ namespace NuvioXbox.Views
             // Only D-Pad Left/Right (and keyboard Arrow Left/Right) trigger 30s skip — not the left thumbstick.
             bool isDpadLeft = orig == VirtualKey.GamepadDPadLeft || (key == VirtualKey.Left && orig != VirtualKey.GamepadLeftThumbstickLeft);
             bool isDpadRight = orig == VirtualKey.GamepadDPadRight || (key == VirtualKey.Right && orig != VirtualKey.GamepadLeftThumbstickRight);
+
+            // Skip handling must come before the OSD check and mark PreviewKeyDown
+            // handled, otherwise XY focus navigation moves the highlighted OSD
+            // button (and can reveal the OSD) on the same D-pad press.
+            if (isDpadLeft || isDpadRight)
+            {
+                if (TryMarkSkipHandled())
+                {
+                    SeekBy(isDpadLeft ? -30000 : 30000);
+                    ShowSeekToast(isDpadLeft ? "⏪ -30s" : "+30s ⏩");
+                }
+                e.Handled = true;
+                return;
+            }
+
+            if (OsdOverlay.Visibility != Visibility.Collapsed) return;
 
             if (isDpadLeft)
             {
