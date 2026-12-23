@@ -5,7 +5,7 @@
     Background="{StaticResource NuvioBackgroundBrush}">
 
     <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Padding="36,28,44,48" Spacing="26" MaxWidth="920" HorizontalAlignment="Left">
+        <StackPanel Padding="48,28,48,48" Spacing="26" MaxWidth="920" HorizontalAlignment="Left">
             <TextBlock Text="Nuvio Account" Foreground="White" FontSize="32" FontWeight="Bold" />
 
             <!-- Signed in -->

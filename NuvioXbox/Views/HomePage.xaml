@@ -7,7 +7,7 @@
     NavigationCacheMode="Required">
 
     <ScrollViewer x:Name="HomeScrollViewer" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Padding="32,24,40,48" Spacing="28">
+        <StackPanel Padding="48,27,48,48" Spacing="28">
 
             <!-- Hero Spotlight -->
             <Border

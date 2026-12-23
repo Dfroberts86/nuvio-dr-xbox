@@ -552,6 +552,7 @@ namespace NuvioXbox.Views
             bool isPlayer = e.SourcePageType == typeof(PlayerPage)
                             || e.SourcePageType == typeof(ProfilePickerPage);
             SidebarPanel.Visibility = isPlayer ? Visibility.Collapsed : Visibility.Visible;
+            PromptHints.Visibility = isPlayer ? Visibility.Collapsed : Visibility.Visible;
 
             if (e.SourcePageType == typeof(HomePage)) _activeSection = "Home";
             else if (e.SourcePageType == typeof(SearchPage)) _activeSection = "Search";

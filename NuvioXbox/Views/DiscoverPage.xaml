@@ -6,7 +6,7 @@
     Background="{StaticResource NuvioBackgroundBrush}"
     NavigationCacheMode="Required">
 
-    <Grid Padding="32,28,40,24">
+    <Grid Padding="48,28,48,27">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />

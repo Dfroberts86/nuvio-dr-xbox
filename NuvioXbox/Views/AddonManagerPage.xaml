@@ -5,7 +5,7 @@
     Background="{StaticResource NuvioBackgroundBrush}"
     XYFocusKeyboardNavigation="Enabled">
 
-    <Grid Padding="32,28,40,24" ColumnSpacing="32">
+    <Grid Padding="48,28,48,27" ColumnSpacing="32">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*" />
             <ColumnDefinition Width="340" />
