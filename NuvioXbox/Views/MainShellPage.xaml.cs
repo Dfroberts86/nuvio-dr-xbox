@@ -59,6 +59,7 @@ namespace NuvioXbox.Views
 
         private string _activeSection = "Home";
         private bool _sidebarExpanded;
+        private bool _updatePromptShown;
         private long _lastBackHandledTick;
 
         public MainShellPage()
@@ -564,6 +565,40 @@ namespace NuvioXbox.Views
             UpdateNavHighlight();
             SetSidebarExpanded(false);
             FocusContentArea();
+
+            if (e.SourcePageType == typeof(HomePage))
+            {
+                _ = MaybePromptForUpdateAsync();
+            }
+        }
+
+        private async System.Threading.Tasks.Task MaybePromptForUpdateAsync()
+        {
+            if (_updatePromptShown) return;
+
+            var settings = Services.SettingsService.Instance.Settings;
+            if (settings.LastUpdateCheckUtc != DateTimeOffset.MinValue &&
+                DateTimeOffset.UtcNow - settings.LastUpdateCheckUtc < TimeSpan.FromHours(24))
+                return;
+
+            var info = await Services.UpdateService.CheckAsync();
+
+            settings.LastUpdateCheckUtc = DateTimeOffset.UtcNow;
+            await Services.SettingsService.Instance.SaveSettingsAsync();
+
+            if (!info.IsUpdateAvailable) return;
+            if (string.Equals(settings.DismissedUpdateVersion, info.LatestVersionText, StringComparison.OrdinalIgnoreCase))
+                return;
+            if (ContentFrame.CurrentSourcePageType != typeof(HomePage)) return;
+            if (HasOpenPopups()) return;
+
+            _updatePromptShown = true;
+            bool opened = await Services.UpdateService.ShowUpdatePromptAsync(info);
+            if (!opened)
+            {
+                settings.DismissedUpdateVersion = info.LatestVersionText;
+                await Services.SettingsService.Instance.SaveSettingsAsync();
+            }
         }
 
         public async void FocusContentArea()

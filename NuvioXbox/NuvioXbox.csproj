@@ -106,6 +106,7 @@
     <Compile Include="Services\RemoteManagerService.cs" />
     <Compile Include="Services\ThemeService.cs" />
     <Compile Include="Services\TraktService.cs" />
+    <Compile Include="Services\UpdateService.cs" />
     <Compile Include="Views\AccountPage.xaml.cs">
       <DependentUpon>AccountPage.xaml</DependentUpon>
     </Compile>

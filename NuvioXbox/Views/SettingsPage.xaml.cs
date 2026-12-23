@@ -65,6 +65,8 @@ namespace NuvioXbox.Views
                     VersionText.Text = $"Version {v.Major}.{v.Minor}.{v.Build}.{v.Revision}";
                 }
                 catch { }
+                if (s.LastUpdateCheckUtc != DateTimeOffset.MinValue)
+                    UpdateStatusText.Text = $"Last checked for updates: {s.LastUpdateCheckUtc.ToLocalTime():g}.";
                 InitSubtitleStyleControls(s);
 
                 RealDebridBox.Password = s.RealDebridApiKey ?? string.Empty;
@@ -208,6 +210,43 @@ namespace NuvioXbox.Views
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
             await SettingsService.Instance.ClearAllWatchProgressAsync();
             await new MessageDialog("Continue Watching cleared.", "Settings").ShowAsync();
+        }
+
+        private async void CheckUpdates_Click(object sender, RoutedEventArgs e)
+        {
+            CheckUpdatesButton.IsEnabled = false;
+            UpdateStatusText.Text = "Checking GitHub for the latest release…";
+            try
+            {
+                var info = await UpdateService.CheckAsync();
+                var settings = SettingsService.Instance.Settings;
+                settings.LastUpdateCheckUtc = DateTimeOffset.UtcNow;
+                await SettingsService.Instance.SaveSettingsAsync();
+
+                if (info.IsUpdateAvailable)
+                {
+                    UpdateStatusText.Text =
+                        $"Update available: {info.LatestVersionText} (you have {UpdateService.CurrentVersionText}).";
+                    await UpdateService.ShowUpdatePromptAsync(info);
+                }
+                else if (!string.IsNullOrEmpty(info.LatestVersionText))
+                {
+                    UpdateStatusText.Text =
+                        $"You're up to date. Latest release: {info.LatestVersionText} · This build: {UpdateService.CurrentVersionText}.";
+                }
+                else
+                {
+                    UpdateStatusText.Text = "Couldn't check for updates. Check your connection and try again.";
+                }
+            }
+            catch
+            {
+                UpdateStatusText.Text = "Couldn't check for updates. Check your connection and try again.";
+            }
+            finally
+            {
+                CheckUpdatesButton.IsEnabled = true;
+            }
         }
 
         private void InitSubtitleStyleControls(AppSettings s)

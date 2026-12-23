@@ -137,5 +137,7 @@ namespace NuvioXbox.Models
         public string SubtitleOutlineColor { get; set; } = "#FF000000";
         public int SubtitleOutlineThickness { get; set; } = 1;
         public string SubtitleShadowStrength { get; set; } = "Soft";
+        public DateTimeOffset LastUpdateCheckUtc { get; set; } = DateTimeOffset.MinValue;
+        public string DismissedUpdateVersion { get; set; } = string.Empty;
     }
 }
