@@ -7,6 +7,29 @@
     XYFocusKeyboardNavigation="Enabled"
     PreviewKeyDown="PlayerPage_PreviewKeyDown">
 
+    <Page.Resources>
+        <!-- Android TV-style icon button: transparent, circular, white glyph -->
+        <Style x:Key="PlayerIconButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="28" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Width" Value="56" />
+            <Setter Property="Height" Value="56" />
+            <Setter Property="FontSize" Value="22" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="PlayerIconButtonSmallStyle" TargetType="Button" BasedOn="{StaticResource PlayerIconButtonStyle}">
+            <Setter Property="Width" Value="48" />
+            <Setter Property="Height" Value="48" />
+            <Setter Property="CornerRadius" Value="24" />
+            <Setter Property="FontSize" Value="14" />
+        </Style>
+    </Page.Resources>
+
     <Grid>
         <!-- Native Xbox Hardware Video Surface -->
         <MediaPlayerElement
@@ -44,7 +67,7 @@
             x:Name="NativeSubtitleOverlay"
             HorizontalAlignment="Center"
             VerticalAlignment="Bottom"
-            Margin="56,0,56,46"
+            Margin="56,0,56,170"
             Padding="16,8"
             CornerRadius="8"
             Background="#B3000000"
@@ -95,73 +118,100 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <!-- Top Bar -->
-            <Grid Grid.Row="0" Padding="36,28,36,24">
+            <!-- Top Bar: gradient only, with a subtle exit affordance (Android TV
+                 drives exit via Back; the arrow keeps mouse/PC users covered). -->
+            <Grid Grid.Row="0" Padding="36,24,36,24">
                 <Grid.Background>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Color="#CC000000" Offset="0.0" />
+                        <GradientStop Color="#B3000000" Offset="0.0" />
                         <GradientStop Color="#00000000" Offset="1.0" />
                     </LinearGradientBrush>
                 </Grid.Background>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-
-                <Button x:Name="ExitPlayerButton" Grid.Column="0" Content="← Exit" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="ExitPlayerButton_Click" />
-
-                <StackPanel Grid.Column="1" Margin="20,0" VerticalAlignment="Center">
-                    <TextBlock x:Name="PlayerTitleText" Foreground="White" FontSize="24" FontWeight="Bold" TextTrimming="CharacterEllipsis" />
-                    <TextBlock x:Name="PlayerSubtitleText" Foreground="#FFCCCCCC" FontSize="14" />
-                    <TextBlock x:Name="PlayerTrackBadgeText" Foreground="#FFB8D8FF" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
-                </StackPanel>
-
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10">
-                    <Button x:Name="EngineButton" Content="Player: Native" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="EngineButton_Click" />
-                    <Button x:Name="AudioTracksButton" Content="Audio" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="AudioTracksButton_Click" />
-                    <Button x:Name="SubtitlesButton" Content="Subtitles" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="SubtitlesButton_Click" />
-                    <Button x:Name="AspectButton" Content="Aspect: Fit" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="AspectButton_Click" />
-                    <Button x:Name="FullscreenButton" Content="⛶ Fullscreen" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="FullscreenButton_Click" />
-                    <Button x:Name="NextEpisodeButton" Content="Next Ep ⏭" Style="{StaticResource NuvioPrimaryButtonStyle}" Visibility="Collapsed" Click="NextEpisodeButton_Click" />
-                    <Button x:Name="EpisodesButton" Content="Episodes" Style="{StaticResource NuvioSecondaryButtonStyle}" Visibility="Collapsed" Click="EpisodesButton_Click" />
-                    <Button x:Name="SourcesButton" Content="Sources" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="SourcesButton_Click" />
-                </StackPanel>
+                <Button x:Name="ExitPlayerButton" Style="{StaticResource PlayerIconButtonStyle}" ToolTipService.ToolTip="Exit player" HorizontalAlignment="Left" Click="ExitPlayerButton_Click">
+                    <FontIcon Glyph="&#xE72B;" FontSize="22" />
+                </Button>
             </Grid>
 
-            <!-- Bottom Transport Bar -->
-            <StackPanel Grid.Row="2" Padding="36,24,36,32" Spacing="12">
+            <!-- Bottom Transport Bar (Android TV layout): title block bottom-left,
+                 full-width progress bar, icon buttons bottom-left, time bottom-right. -->
+            <StackPanel Grid.Row="2" Padding="48,24,48,36" Spacing="10">
                 <StackPanel.Background>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                         <GradientStop Color="#00000000" Offset="0.0" />
-                        <GradientStop Color="#CC000000" Offset="1.0" />
+                        <GradientStop Color="#E6000000" Offset="1.0" />
                     </LinearGradientBrush>
                 </StackPanel.Background>
-                <Grid ColumnSpacing="14">
+
+                <StackPanel Spacing="2">
+                    <TextBlock x:Name="PlayerTitleText" Foreground="White" FontSize="30" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                    <TextBlock x:Name="PlayerSubtitleText" Foreground="#E6FFFFFF" FontSize="16" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                    <TextBlock x:Name="PlayerTrackBadgeText" Foreground="#FFB8D8FF" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
+                </StackPanel>
+
+                <Slider
+                    x:Name="SeekSlider"
+                    Margin="0,4,0,0"
+                    Minimum="0"
+                    Maximum="100"
+                    Value="0"
+                    ValueChanged="SeekSlider_ValueChanged" />
+
+                <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <TextBlock x:Name="PositionText" Grid.Column="0" Text="00:00" Foreground="White" FontSize="14" VerticalAlignment="Center" />
-                    <Slider
-                        x:Name="SeekSlider"
-                        Grid.Column="1"
-                        Minimum="0"
-                        Maximum="100"
-                        Value="0"
-                        ValueChanged="SeekSlider_ValueChanged" />
-                    <TextBlock x:Name="DurationText" Grid.Column="2" Text="00:00" Foreground="White" FontSize="14" VerticalAlignment="Center" />
+                    <!-- Primary controls (left cluster, Android TV order) -->
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6">
+                        <Button x:Name="PlayPauseButton" Style="{StaticResource PlayerIconButtonStyle}" ToolTipService.ToolTip="Play / Pause" Click="PlayPauseButton_Click">
+                            <FontIcon x:Name="PlayPauseIcon" Glyph="&#xE769;" FontSize="24" />
+                        </Button>
+                        <Button x:Name="NextEpisodeButton" Style="{StaticResource PlayerIconButtonStyle}" ToolTipService.ToolTip="Next episode" Visibility="Collapsed" Click="NextEpisodeButton_Click">
+                            <FontIcon Glyph="&#xE893;" FontSize="22" />
+                        </Button>
+                        <Button Style="{StaticResource PlayerIconButtonStyle}" Width="80" ToolTipService.ToolTip="Back 30 seconds" Click="SeekBack30_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE892;" FontSize="18" VerticalAlignment="Center" />
+                                <TextBlock Text="30s" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource PlayerIconButtonStyle}" Width="80" ToolTipService.ToolTip="Forward 30 seconds" Click="SeekFwd30_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                                <TextBlock Text="30s" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <FontIcon Glyph="&#xE893;" FontSize="18" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+
+                    <!-- Secondary controls (Android TV "more actions" set) -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Button x:Name="SubtitlesButton" Style="{StaticResource PlayerIconButtonSmallStyle}" ToolTipService.ToolTip="Subtitles" Click="SubtitlesButton_Click">
+                            <FontIcon Glyph="&#xE7F0;" FontSize="20" />
+                        </Button>
+                        <Button x:Name="AudioTracksButton" Style="{StaticResource PlayerIconButtonSmallStyle}" ToolTipService.ToolTip="Audio tracks" Click="AudioTracksButton_Click">
+                            <FontIcon Glyph="&#xE767;" FontSize="20" />
+                        </Button>
+                        <Button x:Name="ChaptersButton" Content="Chapters" Style="{StaticResource PlayerIconButtonSmallStyle}" FontSize="13" ToolTipService.ToolTip="Chapters" Visibility="Collapsed" Click="ChaptersButton_Click" />
+                        <Button x:Name="SourcesButton" Style="{StaticResource PlayerIconButtonSmallStyle}" ToolTipService.ToolTip="Sources" Click="SourcesButton_Click">
+                            <FontIcon Glyph="&#xE8AB;" FontSize="20" />
+                        </Button>
+                        <Button x:Name="EpisodesButton" Content="Episodes" Style="{StaticResource PlayerIconButtonSmallStyle}" FontSize="13" ToolTipService.ToolTip="Episodes" Visibility="Collapsed" Click="EpisodesButton_Click" />
+                        <Button x:Name="AspectButton" Content="Fit" Style="{StaticResource PlayerIconButtonSmallStyle}" ToolTipService.ToolTip="Aspect ratio" Click="AspectButton_Click" />
+                        <Button x:Name="EngineButton" Content="Native" Style="{StaticResource PlayerIconButtonSmallStyle}" FontSize="13" ToolTipService.ToolTip="Switch player engine" Click="EngineButton_Click" />
+                        <Button x:Name="FullscreenButton" Style="{StaticResource PlayerIconButtonSmallStyle}" ToolTipService.ToolTip="Fullscreen" Click="FullscreenButton_Click">
+                            <FontIcon x:Name="FullscreenIcon" Glyph="&#xE740;" FontSize="19" />
+                        </Button>
+                    </StackPanel>
                 </Grid>
 
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="14">
-                    <Button Content="⏪ -30s" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="SeekBack30_Click" />
-                    <Button Content="◀ -10s" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="SeekBack10_Click" />
-                    <Button x:Name="PlayPauseButton" Content="⏸ Pause" Style="{StaticResource NuvioPrimaryButtonStyle}" Click="PlayPauseButton_Click" />
-                    <Button Content="+10s ▶" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="SeekFwd10_Click" />
-                    <Button Content="+30s ⏩" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="SeekFwd30_Click" />
-                    <Button x:Name="ChaptersButton" Content="Chapters" Style="{StaticResource NuvioSecondaryButtonStyle}" Visibility="Collapsed" Click="ChaptersButton_Click" />
+                <!-- Time display (Android TV shows position / duration at right;
+                     kept on its own row end to preserve controller focus order) -->
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
+                    <TextBlock x:Name="PositionText" Text="00:00" Foreground="#E6FFFFFF" FontSize="14" VerticalAlignment="Center" />
+                    <TextBlock Text="/" Foreground="#99FFFFFF" FontSize="14" VerticalAlignment="Center" />
+                    <TextBlock x:Name="DurationText" Text="00:00" Foreground="#E6FFFFFF" FontSize="14" VerticalAlignment="Center" />
                 </StackPanel>
             </StackPanel>
         </Grid>

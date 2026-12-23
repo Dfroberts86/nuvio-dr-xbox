@@ -7,8 +7,8 @@ _Generated 2026-12-18. Upstream: [NuvioMedia/NuvioTV](https://github.com/NuvioMe
 | | Version | Date | Notes |
 |---|---|---|---|
 | NuvioTV stable | **1.1.1** | 2026-11-21 | Current "Latest" release; only 3 fixes over 1.1.0 |
-| NuvioTV beta | **1.2.0-beta.8** | 2026-12-17 | `dev` branch, `versionName = "1.2.0-beta.8"` |
-| Nuvio Xbox | **1.7.0.0** | 2026-12-18 | Based on 1.1.1 + selected 1.2.0-beta.6 features + Tier 1 data & fixes |
+| NuvioTV beta | **1.2.0-beta.9** | 2026-12-20 | `dev` branch, `versionName = "1.2.0-beta.9"` |
+| Nuvio Xbox | **1.9.0.0** | 2026-12-22 | Based on 1.1.1 + selected 1.2.0-beta features through beta.9 focus/badge fixes |
 
 The Xbox port already contains these beta.6 items (per `CHANGELOG.md`):
 
@@ -27,6 +27,10 @@ The Xbox port already contains these beta.6 items (per `CHANGELOG.md`):
 - Debrid fallback chain diagnostics (Real-Debrid → TorBox → Premiumize → P2P)
 
 Everything else below is the remaining delta to **1.2.0-beta.8**.
+
+### Implemented locally in 1.9.0 (not pushed yet)
+
+Local commit pending: beta.9 focus/badge fixes — Continue Watching focus retention by item ID after progress-driven reorder, Home focus restore on back-navigation, Details return-to-episode-row (season + focused episode) via `DetailNavigationArgs.FocusEpisodeId`, live library badge updates across poster actions/profile switches, external ASS switch-once + duplicate-slave/source dedupe + download-failure rollback, Library status-menu current-item focus and End-key jump, and a delayed Details loading ring. Skipped deliberately: MDBList v2 scrobbles (no MDBList integration), localization/RTL (no `.resw` framework), AutoSync fixes (no AutoSync), Compose/perf/plugin items.
 
 ### Implemented locally in 1.8.0 (not pushed yet)
 

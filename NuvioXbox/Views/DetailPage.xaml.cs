@@ -47,11 +47,17 @@ namespace NuvioXbox.Views
 
         private async Task LoadMetaAsync()
         {
-            DetailLoading.IsActive = true;
-            DetailLoading.Visibility = Visibility.Visible;
+            // Delay the loading ring ~300 ms: cached/fast metas open without a flash.
+            var fetchTask = AddonService.Instance.GetMetaAsync(_args.Type, _args.Id, _args.AddonBaseUrl);
             try
             {
-                _meta = await AddonService.Instance.GetMetaAsync(_args.Type, _args.Id, _args.AddonBaseUrl);
+                var completed = await Task.WhenAny(fetchTask, Task.Delay(300));
+                if (completed != fetchTask)
+                {
+                    DetailLoading.IsActive = true;
+                    DetailLoading.Visibility = Visibility.Visible;
+                }
+                _meta = await fetchTask;
                 if (_meta == null && _args.Preview != null)
                 {
                     _meta = new Meta
@@ -103,6 +109,7 @@ namespace NuvioXbox.Views
             UpdateLibraryButton();
             UpdateWatchedButton();
 
+            VideoEpisode focusEpisode = null;
             if (meta.IsSeries && meta.Videos.Count > 0)
             {
                 bool blurUnwatched = SettingsService.Instance.Settings.BlurUnwatchedEpisodes;
@@ -130,21 +137,62 @@ namespace NuvioXbox.Views
                 }
 
                 SeasonsList.ItemsSource = _seasonGroups.Select(g => $"Season {g.Key}").ToList();
+
+                // Returning from the player/streams for an episode: reopen on that
+                // episode's season instead of always resetting to Season 1.
+                int selectedSeasonIdx = 0;
+                focusEpisode = !string.IsNullOrWhiteSpace(_args?.FocusEpisodeId)
+                    ? meta.Videos.FirstOrDefault(v => v.Id == _args.FocusEpisodeId)
+                    : null;
+                if (focusEpisode != null)
+                {
+                    int idx = _seasonGroups.FindIndex(g => g.Key == (focusEpisode.Season ?? 0));
+                    if (idx < 0) idx = _seasonGroups.FindIndex(g => g.Any(v => v.Id == focusEpisode.Id));
+                    if (idx >= 0) selectedSeasonIdx = idx;
+                }
+
                 if (_seasonGroups.Count > 0)
                 {
-                    SeasonsList.SelectedIndex = 0;
-                    EpisodesList.ItemsSource = _seasonGroups[0].ToList();
+                    SeasonsList.SelectedIndex = selectedSeasonIdx;
+                    EpisodesList.ItemsSource = _seasonGroups[selectedSeasonIdx].ToList();
                 }
                 EpisodesSection.Visibility = Visibility.Visible;
-                PlayPrimaryButton.Content = "▶  Play First / Next Episode";
+                PlayPrimaryButton.Content = GetPrimaryPlayLabel();
             }
             else
             {
                 EpisodesSection.Visibility = Visibility.Collapsed;
-                PlayPrimaryButton.Content = "▶  Choose Stream";
+                PlayPrimaryButton.Content = "▶  Play";
             }
 
-            PlayPrimaryButton.Focus(FocusState.Programmatic);
+            if (focusEpisode != null)
+            {
+                _ = FocusEpisodeAfterRender(focusEpisode);
+            }
+            else
+            {
+                PlayPrimaryButton.Focus(FocusState.Programmatic);
+            }
+        }
+
+        private async System.Threading.Tasks.Task FocusEpisodeAfterRender(VideoEpisode episode)
+        {
+            try
+            {
+                await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Low, () =>
+                {
+                    if (EpisodesList.ItemsSource == null) return;
+                    // Don't fight the user if they already moved focus to a hero button.
+                    var focused = Windows.UI.Xaml.Input.FocusManager.GetFocusedElement();
+                    if (focused == PlayPrimaryButton || focused == LibraryToggleButton || focused == WatchedToggleButton)
+                        return;
+                    EpisodesList.ScrollIntoView(episode);
+                    (EpisodesList.ContainerFromItem(episode) as Control)?.Focus(FocusState.Programmatic);
+                });
+            }
+            catch
+            {
+            }
         }
 
         private void UpdateLibraryButton()
@@ -197,6 +245,7 @@ namespace NuvioXbox.Views
                 int idx = SeasonsList.SelectedIndex;
                 if (idx < 0 || idx >= _seasonGroups.Count) idx = 0;
                 EpisodesList.ItemsSource = _seasonGroups[idx].ToList();
+                PlayPrimaryButton.Content = GetPrimaryPlayLabel();
             }
             UpdateWatchedButton();
         }
@@ -257,16 +306,65 @@ namespace NuvioXbox.Views
             }
         }
 
+        /// <summary>
+        /// The episode the primary Play button should launch: the most recently
+        /// partially watched episode if one exists, else the first episode that
+        /// hasn't been completed, else the first episode (rewatch).
+        /// </summary>
+        private VideoEpisode GetPrimaryEpisode()
+        {
+            if (_meta == null || _seasonGroups.Count == 0) return null;
+            var ordered = _seasonGroups.SelectMany(g => g).ToList();
+            if (ordered.Count == 0) return null;
+
+            VideoEpisode bestPartial = null;
+            DateTimeOffset bestPartialTime = DateTimeOffset.MinValue;
+            foreach (var ep in ordered)
+            {
+                var prog = SettingsService.Instance.GetProgressForEpisode(_meta.Id, ep.Id);
+                if (prog != null && !prog.IsCompleted && prog.PositionMs > 5000 &&
+                    prog.LastWatchedUtc > bestPartialTime)
+                {
+                    bestPartial = ep;
+                    bestPartialTime = prog.LastWatchedUtc;
+                }
+            }
+            if (bestPartial != null) return bestPartial;
+
+            foreach (var ep in ordered)
+            {
+                var prog = SettingsService.Instance.GetProgressForEpisode(_meta.Id, ep.Id);
+                if (prog == null || !prog.IsCompleted) return ep;
+            }
+            return ordered[0];
+        }
+
+        private string GetPrimaryPlayLabel()
+        {
+            var primary = GetPrimaryEpisode();
+            if (primary == null) return "▶  Play First / Next Episode";
+            var prog = SettingsService.Instance.GetProgressForEpisode(_meta.Id, primary.Id);
+            string code = primary.Season.HasValue && primary.Episode.HasValue
+                ? $"S{primary.Season.Value:D2}E{primary.Episode.Value:D2}"
+                : null;
+            if (prog != null && !prog.IsCompleted && prog.PositionMs > 5000)
+                return code != null ? $"▶  Resume {code}" : "▶  Resume Episode";
+            var first = _seasonGroups.SelectMany(g => g).FirstOrDefault();
+            bool isFirst = first != null && first.Id == primary.Id;
+            if (!isFirst) return code != null ? $"▶  Play Next ({code})" : "▶  Play Next Episode";
+            return "▶  Play First Episode";
+        }
+
         private void PlayPrimaryButton_Click(object sender, RoutedEventArgs e)
         {
             if (_meta == null) return;
 
             if (_meta.IsSeries && _seasonGroups.Count > 0)
             {
-                var firstEp = _seasonGroups.SelectMany(g => g).FirstOrDefault();
-                if (firstEp != null)
+                var primaryEp = GetPrimaryEpisode();
+                if (primaryEp != null)
                 {
-                    NavigateToStreamsForEpisode(firstEp);
+                    NavigateToStreamsForEpisode(primaryEp);
                     return;
                 }
             }
@@ -290,6 +388,7 @@ namespace NuvioXbox.Views
 
         private void NavigateToStreamsForEpisode(VideoEpisode ep)
         {
+            if (_args != null && ep != null) _args.FocusEpisodeId = ep.Id;
             MainShellPage.Current.NavigateToStreams(new StreamNavigationArgs
             {
                 Meta = _meta,

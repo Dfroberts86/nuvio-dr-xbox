@@ -123,6 +123,19 @@ namespace NuvioXbox.Views
 
         private void LibraryGrid_KeyDown(object sender, KeyRoutedEventArgs e)
         {
+            if (e.Key == VirtualKey.End)
+            {
+                var items = LibraryGrid.ItemsSource as System.Collections.IEnumerable;
+                object last = null;
+                if (items != null) foreach (var it in items) last = it;
+                if (last != null)
+                {
+                    LibraryGrid.ScrollIntoView(last);
+                    (LibraryGrid.ContainerFromItem(last) as Control)?.Focus(FocusState.Programmatic);
+                    e.Handled = true;
+                }
+                return;
+            }
             if (e.Key != VirtualKey.GamepadMenu && e.Key != VirtualKey.Application) return;
             if (FocusManager.GetFocusedElement() is FrameworkElement focused &&
                 focused.DataContext is SavedLibraryItem item)
@@ -146,12 +159,15 @@ namespace NuvioXbox.Views
             var flyout = new MenuFlyout();
             string current = LibraryStatus.Normalize(item.Status);
 
+            MenuFlyoutItem currentStatusItem = null;
+
             void AddStatus(string status)
             {
                 var menuItem = new MenuFlyoutItem
                 {
                     Text = (current == status ? "✓  " : "     ") + LibraryStatus.Label(status)
                 };
+                if (current == status) currentStatusItem = menuItem;
                 menuItem.Click += async (s, ev) =>
                 {
                     await SettingsService.Instance.SetLibraryStatusAsync(item, status);
@@ -175,6 +191,19 @@ namespace NuvioXbox.Views
                 RefreshList();
             };
             flyout.Items.Add(removeItem);
+
+            flyout.Opened += async (s, ev) =>
+            {
+                // Land focus on the current status once the menu is attached.
+                try
+                {
+                    await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Low, () =>
+                    {
+                        currentStatusItem?.Focus(FocusState.Programmatic);
+                    });
+                }
+                catch { }
+            };
 
             flyout.ShowAt(anchor);
         }

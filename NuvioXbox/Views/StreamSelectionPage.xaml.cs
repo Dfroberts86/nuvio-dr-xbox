@@ -157,7 +157,7 @@ namespace NuvioXbox.Views
 
                 if (_allowAutoPlayBest && !_autoPlayTriggered)
                 {
-                    var best = _allStreams.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s.PlayableHttpUrl));
+                    var best = _allStreams.FirstOrDefault(IsAutoPlayable);
                     if (best != null)
                     {
                         _autoPlayTriggered = true;
@@ -211,7 +211,7 @@ namespace NuvioXbox.Views
 
                 if (_allowAutoPlayBest && !_autoPlayTriggered)
                 {
-                    var best = _allStreams.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s.PlayableHttpUrl));
+                    var best = _allStreams.FirstOrDefault(IsAutoPlayable);
                     if (best != null)
                     {
                         _autoPlayTriggered = true;
@@ -389,6 +389,17 @@ namespace NuvioXbox.Views
             if (!string.IsNullOrWhiteSpace(s.PlayableHttpUrl)) return "url|" + s.PlayableHttpUrl;
             if (!string.IsNullOrWhiteSpace(s.EffectiveInfoHash)) return $"hash|{s.EffectiveInfoHash}|{s.EffectiveFileIdx}";
             return "url|" + (s.Url ?? s.ExternalUrl ?? string.Empty);
+        }
+
+        private bool IsAutoPlayable(StreamItem s)
+        {
+            if (s == null) return false;
+            if (!string.IsNullOrWhiteSpace(s.PlayableHttpUrl)) return true;
+            // Torrent/magnet streams have no direct URL but are playable via
+            // a configured debrid provider or built-in P2P.
+            return s.NeedsDebridResolve
+                && (DebridService.Instance.HasAnyProviderConfigured()
+                    || SettingsService.Instance.Settings.EnableP2PTorrentStreaming);
         }
 
         private async Task<bool> TryFallbackAsync(StreamItem failed)

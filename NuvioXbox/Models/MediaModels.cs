@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq;
 
 namespace NuvioXbox.Models
 {
-    public class MetaPreview
+    public class MetaPreview : INotifyPropertyChanged
     {
+        public event PropertyChangedEventHandler PropertyChanged;
         public string Id { get; set; } = string.Empty;
         public string Type { get; set; } = "movie";
         public string Name { get; set; } = string.Empty;
@@ -24,6 +26,12 @@ namespace NuvioXbox.Models
         public string DisplayGenres => Genres != null && Genres.Count > 0 ? string.Join(" • ", Genres.Take(3)) : string.Empty;
         public bool HasRating => !string.IsNullOrWhiteSpace(ImdbRating);
         public bool IsInLibrary => Services.SettingsService.Instance.IsInLibrary(Id, Type);
+
+        /// <summary>Re-raise IsInLibrary after a library/profile change (OneWay bindings).</summary>
+        public void RefreshLibraryBadge()
+        {
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsInLibrary)));
+        }
     }
 
     public class CatalogRow

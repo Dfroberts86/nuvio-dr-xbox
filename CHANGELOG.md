@@ -2,6 +2,30 @@
 
 All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file.
 
+## [1.9.0] - 2026-12-22
+
+Ported from **NuvioTV 1.2.0-beta.9** (focus/badge correctness fixes):
+
+### Improved
+- **Settings matched to Android TV organization**: restructured into upstream groups — YOU (Account, Profiles), LOOK (Appearance), WATCH (Content Discovery, Playback with Player / Stream Selection / Up Next / P2P subsections, Subtitles), SERVICES (Integration/Debrid, Tracking/Trakt), SYSTEM (Advanced, About) — keeping Xbox/UWP-specific settings (HDMI HDR switching, D3D11 hardware decoding, Native/VLC engine choice, fullscreen, who's-watching at launch). Added: preferred subtitle language (System default preserves current system-language behaviour), five upstream accent themes (Gold, Jade, Arctic Blue, Graphite, Rose Gold), Manage Addons shortcut, Clear Continue Watching (with confirmation), and version/licence info in About.
+- **Two-step Back in the player + reliable 5s auto-hide**: with the player menu open, the first B press closes the menu and a second exits playback (with the menu hidden, B still exits in one press). The 5-second OSD auto-hide timer now re-arms while buffering/opening or while a track panel is open instead of expiring once before playback reaches Playing, so the UI reliably closes 5 seconds after playback starts and after 5 seconds without input.
+- **Player UI matches Android TV `PlayerControlsOverlay`**: the OSD top toolbar is gone (gradient + exit arrow only); title, episode line and codec badges now sit bottom-left above a full-width progress bar; controls are icon-only circular buttons (play/pause, next episode, ±30s, subtitles, audio, chapters, sources, episodes, aspect, engine, fullscreen) in a bottom-left/right row with `position / duration` at the far right, mirroring upstream ordering. Native subtitle overlay clearance raised to sit above the transport bar, as upstream does. All existing controls, handlers and focus behaviour are unchanged — layout/visuals only.
+
+### Fixed
+- **Primary Play resumes the right episode**: on a series Details page, the primary button now launches the most recently partially watched episode (resuming its saved position), or the first not-yet-completed episode if none is partial, instead of always playing the first episode. The button label reflects the target (Resume SxxExx / Play Next / Play First).
+- **Auto-Play Best Stream now applies to torrent sources**: autoplay previously only considered direct-HTTP streams, so Torrentio (magnet/torrent) titles always fell through to the stream list even with the setting on. It now launches the best-sorted stream that is directly playable, debrid-resolvable, or P2P-streamable. The Details primary button is also labelled “Play” instead of “Choose Stream” for movies.
+- **Mouse-click focus loss in the player**: clicking the video to hide the OSD left keyboard/gamepad focus on the now-hidden Play/Pause button, stranding controller navigation. The click/move paths now go through `HideOsdKeepFocus()`/`ShowOsdWithFocus()`, and the shell restores frame focus if a directional/A press arrives with nothing in the frame focused (diagnostic log confirmed the stranded element was a `ScrollViewer` after a click).
+- **Profile picker focus at launch**: the target profile button now also takes focus on Loaded (in addition to the deferred dispatch), so controller focus survives the background profile refresh rebuilding the buttons.
+- **Continue Watching shows one card per series**: the most recently watched partial episode per series is kept, instead of one card per watched episode.
+- **Continue Watching focus retention**: Home now tracks the focused Continue Watching card by ID and restores focus (scrolling it into view) when progress refresh moves it — e.g. to the front after autoplay returns from the player — instead of losing focus to the hero button.
+- **Return focus to Home/Details**: returning to Home restores focus to the previously focused catalog or Continue Watching item; returning to a series Details page from the player/streams reopens on the played episode's season with that episode focused, instead of resetting to Season 1 and the Play button.
+- **Library badge freshness**: poster "in library" bookmark badges are now live-updating (`MetaPreview.IsInLibrary` raises change notifications and Home/Discover/Search refresh them on library/profile changes), so badges stay correct after adding/removing from the Library and after profile switches on the cached Home page.
+- **External subtitle handling (VLC/native)**: preferred ASS/SSA auto-switch to VLC now happens at most once per playback; re-selecting an already-applied external subtitle no longer adds duplicate VLC slaves or native timed-text sources; a failed external subtitle download no longer marks the preference applied — the previous subtitle stays active, the track panel stays open (manual picks), and a failure toast is shown.
+- **Library status menu focus**: opening a library card's status menu lands focus on the current status; pressing End in the Library grid jumps to the last card.
+
+### Improved
+- **Details opening**: the loading ring is delayed ~300 ms so fast/cached meta loads open without a spinner flash.
+
 ## [1.8.0] - 2026-12-19
 
 ### Added

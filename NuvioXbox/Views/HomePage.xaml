@@ -139,7 +139,7 @@
                                                 <Grid>
                                                     <Image Source="{x:Bind Poster, Converter={StaticResource SafeImageSource}}" Stretch="UniformToFill" />
                                                     <Border
-                                                        Visibility="{x:Bind IsInLibrary, Converter={StaticResource BoolToVis}}"
+                                                        Visibility="{x:Bind IsInLibrary, Converter={StaticResource BoolToVis}, Mode=OneWay}"
                                                         HorizontalAlignment="Left"
                                                         VerticalAlignment="Top"
                                                         Margin="8"

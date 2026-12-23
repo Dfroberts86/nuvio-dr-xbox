@@ -110,6 +110,76 @@ namespace NuvioXbox.Services
                         Surface = Color.FromArgb(255, 0x1E, 0x1E, 0x1E)
                     };
                     break;
+                case AppThemeName.Gold:
+                    palette = new ThemePalette
+                    {
+                        Accent = Color.FromArgb(255, 0xF9, 0xA8, 0x25),
+                        AccentDark = Color.FromArgb(255, 0xF5, 0x7F, 0x17),
+                        OnAccent = Color.FromArgb(255, 0x11, 0x11, 0x11),
+                        FocusRing = Color.FromArgb(255, 0xFF, 0xCA, 0x28),
+                        FocusBackground = Color.FromArgb(255, 0x3D, 0x2F, 0x1A),
+                        Background = Color.FromArgb(255, 0x0F, 0x0D, 0x0D),
+                        Elevated = Color.FromArgb(255, 0x1E, 0x1A, 0x1A),
+                        Card = Color.FromArgb(255, 0x24, 0x20, 0x1A),
+                        Surface = Color.FromArgb(255, 0x22, 0x1E, 0x1E)
+                    };
+                    break;
+                case AppThemeName.Jade:
+                    palette = new ThemePalette
+                    {
+                        Accent = Color.FromArgb(255, 0x00, 0xBF, 0xA5),
+                        AccentDark = Color.FromArgb(255, 0x00, 0x89, 0x7B),
+                        OnAccent = Colors.White,
+                        FocusRing = Color.FromArgb(255, 0x1D, 0xE9, 0xB6),
+                        FocusBackground = Color.FromArgb(255, 0x1A, 0x3D, 0x38),
+                        Background = Color.FromArgb(255, 0x0D, 0x0F, 0x0E),
+                        Elevated = Color.FromArgb(255, 0x1A, 0x1E, 0x1C),
+                        Card = Color.FromArgb(255, 0x1A, 0x24, 0x21),
+                        Surface = Color.FromArgb(255, 0x1E, 0x22, 0x20)
+                    };
+                    break;
+                case AppThemeName.ArcticBlue:
+                    palette = new ThemePalette
+                    {
+                        Accent = Color.FromArgb(255, 0x4F, 0xC3, 0xF7),
+                        AccentDark = Color.FromArgb(255, 0x03, 0x9B, 0xE5),
+                        OnAccent = Color.FromArgb(255, 0x11, 0x11, 0x11),
+                        FocusRing = Color.FromArgb(255, 0x81, 0xD4, 0xFA),
+                        FocusBackground = Color.FromArgb(255, 0x1A, 0x2D, 0x3D),
+                        Background = Color.FromArgb(255, 0x0D, 0x0F, 0x11),
+                        Elevated = Color.FromArgb(255, 0x1A, 0x1E, 0x22),
+                        Card = Color.FromArgb(255, 0x1A, 0x20, 0x26),
+                        Surface = Color.FromArgb(255, 0x1E, 0x22, 0x26)
+                    };
+                    break;
+                case AppThemeName.Graphite:
+                    palette = new ThemePalette
+                    {
+                        Accent = Color.FromArgb(255, 0x90, 0xA4, 0xAE),
+                        AccentDark = Color.FromArgb(255, 0x60, 0x7D, 0x8B),
+                        OnAccent = Color.FromArgb(255, 0x11, 0x11, 0x11),
+                        FocusRing = Color.FromArgb(255, 0xB0, 0xBE, 0xC5),
+                        FocusBackground = Color.FromArgb(255, 0x2D, 0x2D, 0x2D),
+                        Background = Color.FromArgb(255, 0x0D, 0x0D, 0x0D),
+                        Elevated = Color.FromArgb(255, 0x1A, 0x1A, 0x1A),
+                        Card = Color.FromArgb(255, 0x20, 0x20, 0x20),
+                        Surface = Color.FromArgb(255, 0x1E, 0x1E, 0x1E)
+                    };
+                    break;
+                case AppThemeName.RoseGold:
+                    palette = new ThemePalette
+                    {
+                        Accent = Color.FromArgb(255, 0xF4, 0x8F, 0xB1),
+                        AccentDark = Color.FromArgb(255, 0xAD, 0x14, 0x57),
+                        OnAccent = Color.FromArgb(255, 0x11, 0x11, 0x11),
+                        FocusRing = Color.FromArgb(255, 0xF8, 0xBB, 0xD0),
+                        FocusBackground = Color.FromArgb(255, 0x3D, 0x1A, 0x24),
+                        Background = Color.FromArgb(255, 0x0F, 0x0D, 0x0D),
+                        Elevated = Color.FromArgb(255, 0x1E, 0x1A, 0x1A),
+                        Card = Color.FromArgb(255, 0x24, 0x1A, 0x20),
+                        Surface = Color.FromArgb(255, 0x22, 0x1E, 0x1E)
+                    };
+                    break;
                 case AppThemeName.Crimson:
                 default:
                     palette = new ThemePalette

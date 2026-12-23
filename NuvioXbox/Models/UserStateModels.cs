@@ -11,7 +11,13 @@ namespace NuvioXbox.Models
         Emerald,
         Amber,
         Rose,
-        White
+        White,
+        // Appended after White so existing serialized theme values stay stable.
+        Gold,
+        Jade,
+        ArcticBlue,
+        Graphite,
+        RoseGold
     }
 
     public class WatchProgressItem
@@ -105,7 +111,7 @@ namespace NuvioXbox.Models
         public bool HardwareDecoding { get; set; } = true;
         public bool AutoPlayNextEpisode { get; set; } = true;
         public int SeekStepSeconds { get; set; } = 10;
-        public string PreferredSubtitleLanguage { get; set; } = "eng";
+        public string PreferredSubtitleLanguage { get; set; } = "system";
         public string RealDebridApiKey { get; set; } = string.Empty;
         public string TorboxApiKey { get; set; } = string.Empty;
         public string PremiumizeApiKey { get; set; } = string.Empty;

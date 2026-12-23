@@ -41,6 +41,16 @@ namespace NuvioXbox.Views
             }
         }
 
+        private void TargetProfileButton_Loaded(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (sender is Button b && _profileButtons.Contains(b))
+                    b.Focus(FocusState.Keyboard);
+            }
+            catch { }
+        }
+
         private void ProfilePickerPage_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
         {
             if (_busy || _profileButtons.Count == 0) return;
@@ -105,9 +115,12 @@ namespace NuvioXbox.Views
                 var target = _profileButtons[targetIndex];
                 // Profiles may refresh asynchronously after this method clears the panel.
                 // Defer focus until the new buttons are laid out so controller focus is not lost.
-                _ = Dispatcher.RunAsync(CoreDispatcherPriority.Low, () =>
+                // Loaded-focus covers the case where the deferred dispatch ran before layout.
+                target.Loaded -= TargetProfileButton_Loaded;
+                target.Loaded += TargetProfileButton_Loaded;
+                _ = Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
                 {
-                    try { target.Focus(FocusState.Programmatic); } catch { }
+                    try { target.Focus(FocusState.Keyboard); } catch { }
                 });
             }
         }

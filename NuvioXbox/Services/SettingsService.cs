@@ -386,9 +386,13 @@ namespace NuvioXbox.Services
 
         public List<WatchProgressItem> GetContinueWatching()
         {
+            // One entry per series: keep only the most recently watched
+            // episode per content id instead of one card per episode.
             return WatchProgress
                 .Where(p => !p.IsCompleted && p.PositionMs > 5000)
                 .OrderByDescending(p => p.LastWatchedUtc)
+                .GroupBy(p => p.ContentId, StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.First())
                 .Take(20)
                 .ToList();
         }
@@ -403,6 +407,24 @@ namespace NuvioXbox.Services
                     string.Equals(p.VideoId, videoId, StringComparison.OrdinalIgnoreCase));
                 if (removed > 0)
                 {
+                    await WriteJsonAsync(ProgressFileNameFor(ActiveProfileIndex), WatchProgress);
+                }
+            }
+            finally
+            {
+                _ioLock.Release();
+            }
+            ProgressChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public async Task ClearAllWatchProgressAsync()
+        {
+            await _ioLock.WaitAsync();
+            try
+            {
+                if (WatchProgress.Count > 0)
+                {
+                    WatchProgress.Clear();
                     await WriteJsonAsync(ProgressFileNameFor(ActiveProfileIndex), WatchProgress);
                 }
             }

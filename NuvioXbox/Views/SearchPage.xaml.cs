@@ -14,10 +14,24 @@ namespace NuvioXbox.Views
     public sealed partial class SearchPage : Page
     {
         private string _lastQuery = string.Empty;
+        private List<CatalogRow> _rows;
 
         public SearchPage()
         {
             InitializeComponent();
+            SettingsService.Instance.LibraryChanged += async (s, ev) =>
+            {
+                try { await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, RefreshLibraryBadges); }
+                catch { }
+            };
+        }
+
+        private void RefreshLibraryBadges()
+        {
+            if (_rows == null) return;
+            foreach (var row in _rows)
+                foreach (var item in row.Items)
+                    item.RefreshLibraryBadge();
         }
 
         protected override void OnNavigatedTo(Windows.UI.Xaml.Navigation.NavigationEventArgs e)
@@ -112,6 +126,7 @@ namespace NuvioXbox.Views
                     .ToList();
 
                 SearchRowsControl.ItemsSource = rows;
+                _rows = rows;
                 if (rows.Count > 0)
                 {
                     await SettingsService.Instance.RecordSearchAsync(query);

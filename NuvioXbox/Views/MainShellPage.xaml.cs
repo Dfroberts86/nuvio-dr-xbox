@@ -6,6 +6,7 @@ using Windows.UI;
 using Windows.UI.Core;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
+using Windows.UI.Xaml.Controls.Primitives;
 using Windows.UI.Xaml.Media;
 using Windows.UI.Xaml.Media.Imaging;
 using Windows.UI.Xaml.Navigation;
@@ -18,6 +19,9 @@ namespace NuvioXbox.Views
         public string Type { get; set; }
         public string AddonBaseUrl { get; set; }
         public MetaPreview Preview { get; set; }
+        // Set when leaving Details for an episode's streams so returning
+        // (back stack reuses this args object) can re-focus that episode row.
+        public string FocusEpisodeId { get; set; }
     }
 
     public sealed class StreamNavigationArgs
@@ -72,6 +76,31 @@ namespace NuvioXbox.Views
         private void MainShell_CoreWindowKeyDown(CoreWindow sender, KeyEventArgs e)
         {
             if (e.Handled) return;
+
+            // Focus recovery: a mouse click can leave focus on a non-navigable
+            // element (or nowhere), after which XY gamepad navigation is dead.
+            // If a directional/A press arrives while focus is not on an
+            // interactive control inside the frame, restore focus to the
+            // page's first focusable element.
+            var vk = e.VirtualKey;
+            if (vk == Windows.System.VirtualKey.GamepadDPadLeft || vk == Windows.System.VirtualKey.GamepadDPadRight ||
+                vk == Windows.System.VirtualKey.GamepadDPadUp || vk == Windows.System.VirtualKey.GamepadDPadDown ||
+                vk == Windows.System.VirtualKey.GamepadLeftThumbstickLeft || vk == Windows.System.VirtualKey.GamepadLeftThumbstickRight ||
+                vk == Windows.System.VirtualKey.GamepadLeftThumbstickUp || vk == Windows.System.VirtualKey.GamepadLeftThumbstickDown ||
+                vk == Windows.System.VirtualKey.GamepadRightThumbstickLeft || vk == Windows.System.VirtualKey.GamepadRightThumbstickRight ||
+                vk == Windows.System.VirtualKey.GamepadRightThumbstickUp || vk == Windows.System.VirtualKey.GamepadRightThumbstickDown ||
+                vk == Windows.System.VirtualKey.GamepadA ||
+                vk == Windows.System.VirtualKey.NavigationLeft || vk == Windows.System.VirtualKey.NavigationRight ||
+                vk == Windows.System.VirtualKey.NavigationUp || vk == Windows.System.VirtualKey.NavigationDown ||
+                vk == Windows.System.VirtualKey.NavigationAccept)
+            {
+                var focusedEl = Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() as DependencyObject;
+                if (!IsNavigableFocus(focusedEl))
+                {
+                    Services.P2PDiagnostics.Log($"[input] focus recovery: key={vk} focused={(focusedEl == null ? "<null>" : focusedEl.GetType().Name)}");
+                    FocusContentArea();
+                }
+            }
             if (e.VirtualKey == Windows.System.VirtualKey.F11)
             {
                 try
@@ -225,7 +254,7 @@ namespace NuvioXbox.Views
             // CoreWindow KeyDown and SystemNavigationManager.BackRequested can both fire
             // for a single controller B press; debounce so we navigate only once.
             long now = Environment.TickCount;
-            if (unchecked(now - _lastBackHandledTick) < 250)
+            if (unchecked(now - _lastBackHandledTick) < 100)
             {
                 return true;
             }
@@ -362,6 +391,27 @@ namespace NuvioXbox.Views
             double collapsedWidth = Math.Max(42, Math.Min(64, Math.Round(width * 0.045)));
             double expandedWidth = Math.Max(126, Math.Min(184, Math.Round(width * 0.135)));
             SidebarPanel.Width = _sidebarExpanded ? expandedWidth : collapsedWidth;
+        }
+
+        private bool IsNavigableFocus(DependencyObject focusedEl)
+        {
+            if (focusedEl == null) return false;
+            // Anywhere on the shell page counts — including the sidebar nav
+            // buttons. Requiring ContentFrame here would yank focus back from
+            // the sidebar every time the user navigates onto it.
+            if (!IsChildOf(focusedEl, this)) return false;
+            // Interactive controls that XY navigation can start from. Anything
+            // else (Grid, ScrollViewer, Image, video surface, Page/Frame)
+            // means a mouse click stranded focus where gamepad nav can't start.
+            return focusedEl is ButtonBase
+                || focusedEl is ListViewItem
+                || focusedEl is GridViewItem
+                || focusedEl is TextBox
+                || focusedEl is PasswordBox
+                || focusedEl is ComboBox
+                || focusedEl is Slider
+                || focusedEl is ToggleSwitch
+                || focusedEl is ScrollBar;
         }
 
         private static bool IsChildOf(DependencyObject child, DependencyObject parent)

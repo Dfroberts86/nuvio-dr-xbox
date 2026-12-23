@@ -36,6 +36,16 @@ namespace NuvioXbox.Views
             InitializeComponent();
             DiscoverGrid.ItemsSource = _items;
             SettingsService.Instance.AddonsChanged += (s, ev) => _needsCatalogReload = true;
+            SettingsService.Instance.LibraryChanged += async (s, ev) =>
+            {
+                try { await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, RefreshLibraryBadges); }
+                catch { }
+            };
+        }
+
+        private void RefreshLibraryBadges()
+        {
+            foreach (var item in _items) item.RefreshLibraryBadge();
         }
 
         protected override async void OnNavigatedTo(NavigationEventArgs e)

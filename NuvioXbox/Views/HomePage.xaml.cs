@@ -19,12 +19,39 @@ namespace NuvioXbox.Views
         private bool _isActive;
         private bool _needsReload;
         private int _loadGeneration;
+        private string _focusedCwKey;
+        private string _focusedCatalogId;
+
+        private static string CwKey(WatchProgressItem item)
+            => item == null ? null : $"{item.ContentId}|{item.VideoId}";
+
+        private string CaptureFocusedCwKey()
+        {
+            try
+            {
+                var focused = Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() as FrameworkElement;
+                return CwKey(focused?.DataContext as WatchProgressItem);
+            }
+            catch { return null; }
+        }
+
+        private void CaptureFocusedKeys()
+        {
+            try
+            {
+                var focused = Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() as FrameworkElement;
+                if (focused?.DataContext is WatchProgressItem cw) _focusedCwKey = CwKey(cw);
+                else if (focused?.DataContext is MetaPreview mp) _focusedCatalogId = mp.Id;
+            }
+            catch { }
+        }
 
         public HomePage()
         {
             InitializeComponent();
             SettingsService.Instance.AddonsChanged += OnAddonsChanged;
             SettingsService.Instance.ProgressChanged += OnProgressChanged;
+            SettingsService.Instance.LibraryChanged += OnLibraryChanged;
         }
 
         private async void OnAddonsChanged(object sender, EventArgs e)
@@ -62,6 +89,27 @@ namespace NuvioXbox.Views
             }
         }
 
+        private async void OnLibraryChanged(object sender, EventArgs e)
+        {
+            try
+            {
+                await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, RefreshLibraryBadges);
+            }
+            catch
+            {
+            }
+        }
+
+        private void RefreshLibraryBadges()
+        {
+            if (CatalogRowsControl.ItemsSource is IEnumerable<CatalogRow> rows)
+            {
+                foreach (var row in rows)
+                    foreach (var item in row.Items)
+                        item.RefreshLibraryBadge();
+            }
+        }
+
         protected override async void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
@@ -74,22 +122,117 @@ namespace NuvioXbox.Views
                 _needsReload = false;
                 await LoadHomeAsync(force);
             }
-            HeroPlayButton.Focus(FocusState.Programmatic);
+            // Only restore the previously focused item when returning via Back;
+            // sidebar/section navigation keeps the default hero focus.
+            bool restored = e.NavigationMode == NavigationMode.Back && RestoreHomeFocus();
+            if (!restored)
+            {
+                HeroPlayButton.Focus(FocusState.Programmatic);
+            }
         }
+
+        private bool RestoreHomeFocus()
+        {
+            if (!string.IsNullOrWhiteSpace(_focusedCwKey) && RestoreCwFocus(_focusedCwKey))
+                return true;
+            if (!string.IsNullOrWhiteSpace(_focusedCatalogId) && RestoreCatalogFocus(_focusedCatalogId))
+                return true;
+            return false;
+        }
+
+        private bool RestoreCwFocus(string key)
+        {
+            return FocusListItemByKey(ContinueWatchingList, key, item => CwKey(item as WatchProgressItem) == key);
+        }
+
+        private bool FocusListItemByKey(ListView list, string key, Func<object, bool> matches)
+        {
+            if (list?.ItemsSource == null || string.IsNullOrWhiteSpace(key)) return false;
+            object target = null;
+            foreach (var item in (System.Collections.IEnumerable)list.ItemsSource)
+            {
+                if (matches(item)) { target = item; break; }
+            }
+            if (target == null) return false;
+            list.ScrollIntoView(target);
+            var container = list.ContainerFromItem(target) as Control;
+            if (container != null)
+            {
+                container.Focus(FocusState.Programmatic);
+                return true;
+            }
+            // Virtualized item wasn't realized yet; retry once after scroll/layout,
+            // but only if the user hasn't deliberately moved focus elsewhere meanwhile.
+            _ = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Low, () =>
+            {
+                try
+                {
+                    var focused = Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() as DependencyObject;
+                    bool focusStillInitial = focused == null
+                        || focused == HeroPlayButton
+                        || IsDescendantOf(focused, list);
+                    if (!focusStillInitial) return;
+                    list.ScrollIntoView(target);
+                    (list.ContainerFromItem(target) as Control)?.Focus(FocusState.Programmatic);
+                }
+                catch { }
+            });
+            return true;
+        }
+
+        private static bool IsDescendantOf(DependencyObject child, DependencyObject parent)
+        {
+            while (child != null)
+            {
+                if (child == parent) return true;
+                child = Windows.UI.Xaml.Media.VisualTreeHelper.GetParent(child);
+            }
+            return false;
+        }
+
+        private bool RestoreCatalogFocus(string itemId)
+        {
+            var listViews = new List<ListView>();
+            CollectListViews(CatalogRowsControl, listViews);
+            foreach (var lv in listViews)
+            {
+                if (FocusListItemByKey(lv, itemId, item => (item as MetaPreview)?.Id == itemId))
+                    return true;
+            }
+            return false;
+        }
+
+        private static void CollectListViews(DependencyObject root, List<ListView> results)
+        {
+            if (root == null) return;
+            if (root is ListView lv) results.Add(lv);
+            int count = Windows.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < count; i++)
+                CollectListViews(Windows.UI.Xaml.Media.VisualTreeHelper.GetChild(root, i), results);
+        }
+
 
         protected override void OnNavigatedFrom(NavigationEventArgs e)
         {
+            CaptureFocusedKeys();
             _isActive = false;
             base.OnNavigatedFrom(e);
         }
 
         private void RefreshContinueWatching()
         {
+            // Only restore if focus was actually on a CW card when the list was
+            // replaced; never steal focus from elsewhere on a background refresh.
+            string focusedKey = CaptureFocusedCwKey();
             var items = SettingsService.Instance.GetContinueWatching();
             if (items.Count > 0)
             {
                 ContinueWatchingList.ItemsSource = items;
                 ContinueWatchingSection.Visibility = Visibility.Visible;
+                // Keep focus on the same card even if progress moved it (e.g. to the
+                // front after autoplay) and the row was replaced underneath focus.
+                if (!string.IsNullOrWhiteSpace(focusedKey))
+                    RestoreCwFocus(focusedKey);
             }
             else
             {

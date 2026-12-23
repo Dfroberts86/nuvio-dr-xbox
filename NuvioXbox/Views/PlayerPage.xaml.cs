@@ -91,6 +91,8 @@ namespace NuvioXbox.Views
         private long _introEndMs = -1;
         private int _chapterProbeAttempts;
         private string _pendingVlcExternalSubtitleUrl;
+        private string _vlcAppliedExternalSubUrl;
+        private bool _assVlcSwitchRequested;
         private bool _episodePickerActive;
         private List<PlayerTrackChoice> _episodePickerChoices = new List<PlayerTrackChoice>();
         private bool _upNextShown;
@@ -104,6 +106,7 @@ namespace NuvioXbox.Views
         private string _systemLangVlcArg = "en,eng,english";
         private HashSet<string> _systemLangTokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "en", "eng", "english" };
         private readonly HashSet<TimedMetadataTrack> _attachedNativeSubTracks = new HashSet<TimedMetadataTrack>();
+        private readonly HashSet<string> _nativeAppliedExternalSubUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly List<IMediaCue> _activeNativeCues = new List<IMediaCue>();
         private List<NuvioXbox.Models.SubtitleTrack> _externalSubtitles = new List<NuvioXbox.Models.SubtitleTrack>();
 
@@ -130,6 +133,7 @@ namespace NuvioXbox.Views
             _subtitlePreferenceApplied = false;
             _nativeFallbackTriggered = false;
             _nativeExternalSubRequested = false;
+            _nativeAppliedExternalSubUrls.Clear();
             _lastProgressSaveTickMs = 0;
             _resumeOverrideMs = 0;
             _subtitleDelayMs = 0;
@@ -140,6 +144,8 @@ namespace NuvioXbox.Views
             _introEndMs = -1;
             _chapterProbeAttempts = 0;
             _pendingVlcExternalSubtitleUrl = null;
+            _vlcAppliedExternalSubUrl = null;
+            _assVlcSwitchRequested = false;
             _episodePickerActive = false;
             _episodePickerChoices.Clear();
             EpisodeSearchBox.Visibility = Visibility.Collapsed;
@@ -205,10 +211,28 @@ namespace NuvioXbox.Views
             _osdHideTimer.Tick += (s, ev) =>
             {
                 _osdHideTimer.Stop();
-                if (IsCurrentlyPlaying() && TrackPanel.Visibility == Visibility.Collapsed)
+                if (_disposed) return;
+
+                // Never hide while a track panel is open; re-check in 5s.
+                if (TrackPanel.Visibility == Visibility.Visible)
+                {
+                    _osdHideTimer.Start();
+                    return;
+                }
+
+                if (IsCurrentlyPlaying())
                 {
                     HideOsdKeepFocus();
                 }
+                else if (!_playbackStarted || BufferingPanel.Visibility == Visibility.Visible)
+                {
+                    // Still starting/buffering: re-arm so auto-hide is measured
+                    // from actual playback start (Playing handlers also reset
+                    // the timer), instead of expiring once before Playing.
+                    _osdHideTimer.Start();
+                }
+                // Paused: keep controls visible (standard player behaviour);
+                // TogglePlayPause / Playing handlers re-arm on resume.
             };
 
             _seekToastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1800) };
@@ -389,7 +413,7 @@ namespace NuvioXbox.Views
                 }
 
                 BufferingPanel.Visibility = Visibility.Collapsed;
-                PlayPauseButton.Content = "⏸ Pause";
+                SetPlayPauseGlyph(true);
                 ResetOsdTimer();
 
                 long seekTarget = _resumeOverrideMs > 0 ? _resumeOverrideMs : _args.StartPositionMs;
@@ -500,7 +524,7 @@ namespace NuvioXbox.Views
             {
                 SetKeepScreenAwake(true);
                 BufferingPanel.Visibility = Visibility.Collapsed;
-                PlayPauseButton.Content = "⏸ Pause";
+                SetPlayPauseGlyph(true);
                 if (OsdOverlay.Visibility == Visibility.Visible && TrackPanel.Visibility == Visibility.Collapsed)
                 {
                     ResetOsdTimer();
@@ -509,7 +533,7 @@ namespace NuvioXbox.Views
             else if (state == MediaPlaybackState.Paused)
             {
                 SetKeepScreenAwake(false);
-                PlayPauseButton.Content = "▶ Play";
+                SetPlayPauseGlyph(false);
             }
             else if (state == MediaPlaybackState.Buffering || state == MediaPlaybackState.Opening)
             {
@@ -543,6 +567,7 @@ namespace NuvioXbox.Views
             _appliedInitialSeek = false;
             _appliedDefaultTracks = false;
             _subtitlePreferenceApplied = false;
+            _vlcAppliedExternalSubUrl = null;
 
             UpdateEngineButtonLabel();
             UpdateFullscreenButtonLabel();
@@ -555,6 +580,7 @@ namespace NuvioXbox.Views
 
         private void StartVlcPlayback(Uri streamUri)
         {
+            _vlcAppliedExternalSubUrl = null;
             try
             {
                 CleanupNativeOnly();
@@ -631,7 +657,7 @@ namespace NuvioXbox.Views
                 _mediaPlayer.Paused += (s, ev) => RunOnUiSafe(() =>
                 {
                     SetKeepScreenAwake(false);
-                    PlayPauseButton.Content = "▶ Play";
+                    SetPlayPauseGlyph(false);
                 });
                 _mediaPlayer.Buffering += (s, ev) =>
                 {
@@ -723,7 +749,7 @@ namespace NuvioXbox.Views
                 ApplyVlcSubtitleDelay();
                 ApplyVlcAudioDelay();
                 BufferingPanel.Visibility = Visibility.Collapsed;
-                PlayPauseButton.Content = "⏸ Pause";
+                SetPlayPauseGlyph(true);
                 ResetOsdTimer();
 
                 long seekTarget = _resumeOverrideMs > 0 ? _resumeOverrideMs : (_args?.StartPositionMs ?? 0);
@@ -903,6 +929,8 @@ namespace NuvioXbox.Views
                             !string.IsNullOrWhiteSpace(s.Url) && IsPreferredLanguageTrack(s.Lang));
                         if (prefExt != null && IsAssOrSsaUrl(prefExt.Url))
                         {
+                            if (_assVlcSwitchRequested) return;
+                            _assVlcSwitchRequested = true;
                             _pendingVlcExternalSubtitleUrl = prefExt.Url;
                             _subtitlePreferenceApplied = false;
                             SwitchToVlcFallback("ASS/SSA subtitles render in VLC — switching player...");
@@ -978,6 +1006,23 @@ namespace NuvioXbox.Views
             }
         }
 
+        private async Task<bool> ApplyVlcExternalSubtitleAsync(string url, string languageKey)
+        {
+            if (_disposed || _mediaPlayer == null || string.IsNullOrWhiteSpace(url)) return false;
+            if (string.Equals(_vlcAppliedExternalSubUrl, url, StringComparison.OrdinalIgnoreCase))
+            {
+                ApplyVlcSubtitleDelay();
+                return true;
+            }
+            string subUri = await DownloadAndSanitizeExternalSubtitleAsync(url);
+            if (_disposed || _mediaPlayer == null || string.IsNullOrWhiteSpace(subUri)) return false;
+            _mediaPlayer.AddSlave(MediaSlaveType.Subtitle, subUri, true);
+            _vlcAppliedExternalSubUrl = url;
+            if (!string.IsNullOrWhiteSpace(languageKey)) LoadSubtitleOffsetFor(languageKey);
+            ApplyVlcSubtitleDelay();
+            return true;
+        }
+
         private async void TryApplyVlcExternalEnglishSubtitle()
         {
             if (_disposed || _mediaPlayer == null || _subtitlePreferenceApplied) return;
@@ -998,14 +1043,18 @@ namespace NuvioXbox.Views
                     var match = _externalSubtitles.FirstOrDefault(s => string.Equals(s.Url, preferredUrl, StringComparison.OrdinalIgnoreCase));
                     if (match != null) languageKey = match.Lang;
                 }
-                _pendingVlcExternalSubtitleUrl = null;
-                _subtitlePreferenceApplied = true;
-                LoadSubtitleOffsetFor(languageKey);
-                string subUri = await DownloadAndSanitizeExternalSubtitleAsync(preferredUrl);
-                if (!_disposed && _mediaPlayer != null && !string.IsNullOrWhiteSpace(subUri))
+                bool applied = await ApplyVlcExternalSubtitleAsync(preferredUrl, languageKey);
+                if (applied)
                 {
-                    _mediaPlayer.AddSlave(MediaSlaveType.Subtitle, subUri, true);
-                    ApplyVlcSubtitleDelay();
+                    _pendingVlcExternalSubtitleUrl = null;
+                    _subtitlePreferenceApplied = true;
+                }
+                else
+                {
+                    // Roll back cleanly: don't mark preference applied, clear the
+                    // pending request so auto-apply doesn't loop, and tell the user.
+                    _pendingVlcExternalSubtitleUrl = null;
+                    RunOnUiSafe(() => ShowSeekToast("Subtitle download failed"));
                 }
             }
             catch
@@ -1030,7 +1079,14 @@ namespace NuvioXbox.Views
 
             try
             {
-                string tag = GlobalizationPreferences.Languages?.FirstOrDefault();
+                // Explicit preferred language (Settings) wins; legacy "eng"
+                // default and "system" both follow the Xbox/PC system language.
+                string prefLang = SettingsService.Instance.Settings.PreferredSubtitleLanguage;
+                string tag = (!string.IsNullOrWhiteSpace(prefLang)
+                              && !string.Equals(prefLang, "system", StringComparison.OrdinalIgnoreCase)
+                              && !string.Equals(prefLang, "eng", StringComparison.OrdinalIgnoreCase))
+                    ? prefLang
+                    : GlobalizationPreferences.Languages?.FirstOrDefault();
                 if (!string.IsNullOrWhiteSpace(tag))
                 {
                     var ci = new CultureInfo(tag);
@@ -1395,6 +1451,8 @@ namespace NuvioXbox.Views
                 DismissUpNext();
                 return true;
             }
+            // B closes the open player menu first, then a second press exits
+            // playback. With the menu already hidden, B exits in one press.
             if (OsdOverlay.Visibility == Visibility.Visible)
             {
                 HideOsdKeepFocus();
@@ -1605,7 +1663,10 @@ namespace NuvioXbox.Views
             }
             if (OsdOverlay.Visibility == Visibility.Visible)
             {
-                OsdOverlay.Visibility = Visibility.Collapsed;
+                // Use HideOsdKeepFocus (not direct collapse) so focus moves to the
+                // focus sink instead of staying on the now-hidden Play/Pause button,
+                // which would strand controller XY navigation after a mouse click.
+                HideOsdKeepFocus();
             }
             else
             {
@@ -1624,7 +1685,10 @@ namespace NuvioXbox.Views
 
             if (OsdOverlay.Visibility != Visibility.Visible)
             {
-                OsdOverlay.Visibility = Visibility.Visible;
+                // ShowOsdWithFocus (rather than bare visibility) so controller
+                // navigation has a focused button to start from after mouse wake.
+                ShowOsdWithFocus();
+                return;
             }
             ResetOsdTimer();
         }
@@ -1717,9 +1781,14 @@ namespace NuvioXbox.Views
             ResetOsdTimer();
         }
 
+        private void SetPlayPauseGlyph(bool playing)
+        {
+            if (PlayPauseIcon != null) PlayPauseIcon.Glyph = playing ? "\uE769" : "\uE768";
+        }
+
         private void UpdateEngineButtonLabel()
         {
-            EngineButton.Content = _useNativeEngine ? "Player: Native" : "Player: VLC";
+            EngineButton.Content = _useNativeEngine ? "Native" : "VLC";
         }
 
         private void SetKeepScreenAwake(bool active)
@@ -1755,6 +1824,7 @@ namespace NuvioXbox.Views
             _subtitlePreferenceApplied = false;
             _nativeFallbackTriggered = false;
             _nativeExternalSubRequested = false;
+            _nativeAppliedExternalSubUrls.Clear();
 
             CleanupNativeOnly();
             CleanupVlcOnly();
@@ -1935,12 +2005,21 @@ namespace NuvioXbox.Views
                     {
                         _pendingVlcExternalSubtitleUrl = choice.ExternalSubUrl;
                         _subtitlePreferenceApplied = false;
+                        _assVlcSwitchRequested = true;
                         CloseTrackPanel();
                         SwitchToVlcFallback("ASS/SSA subtitles render in VLC — switching player...");
                         return;
                     }
                     _subtitlePreferenceApplied = true;
                     LoadSubtitleOffsetFor(choice.LanguageKey);
+                    if (_nativeAppliedExternalSubUrls.Contains(choice.ExternalSubUrl))
+                    {
+                        int existingIdx = _nativeItem.TimedMetadataTracks.Count - 1;
+                        if (existingIdx >= 0) SelectNativeSubtitleTrack(existingIdx);
+                    }
+                    else
+                    {
+                    _nativeAppliedExternalSubUrls.Add(choice.ExternalSubUrl);
                     var tts = TimedTextSource.CreateFromUri(subUri);
                     tts.Resolved += (s, ev) =>
                     {
@@ -1956,6 +2035,7 @@ namespace NuvioXbox.Views
                         }
                     };
                     _nativeSource.ExternalTimedTextSources.Add(tts);
+                    }
                 }
             }
             else if (_mediaPlayer != null)
@@ -1977,14 +2057,14 @@ namespace NuvioXbox.Views
                 }
                 else if (!string.IsNullOrWhiteSpace(choice.ExternalSubUrl))
                 {
-                    _subtitlePreferenceApplied = true;
-                    LoadSubtitleOffsetFor(choice.LanguageKey);
-                    string subUri = await DownloadAndSanitizeExternalSubtitleAsync(choice.ExternalSubUrl);
-                    if (!_disposed && _mediaPlayer != null && !string.IsNullOrWhiteSpace(subUri))
+                    bool applied = await ApplyVlcExternalSubtitleAsync(choice.ExternalSubUrl, choice.LanguageKey);
+                    if (!applied)
                     {
-                        _mediaPlayer.AddSlave(MediaSlaveType.Subtitle, subUri, true);
-                        ApplyVlcSubtitleDelay();
+                        // Keep the previous subtitle active and the panel open on failure.
+                        ShowSeekToast("Subtitle download failed");
+                        return;
                     }
+                    _subtitlePreferenceApplied = true;
                 }
             }
 
@@ -1999,7 +2079,7 @@ namespace NuvioXbox.Views
         private void AspectButton_Click(object sender, RoutedEventArgs e)
         {
             string[] ratios = { null, "16:9", "21:9", "4:3" };
-            string[] labels = { "Aspect: Fit", "Aspect: 16:9", "Aspect: 21:9", "Aspect: 4:3" };
+            string[] labels = { "Fit", "16:9", "21:9", "4:3" };
             Stretch[] stretches = { Stretch.Uniform, Stretch.UniformToFill, Stretch.Fill, Stretch.Uniform };
             _aspectModeIndex = (_aspectModeIndex + 1) % ratios.Length;
             if (_useNativeEngine)
@@ -2040,7 +2120,7 @@ namespace NuvioXbox.Views
             try
             {
                 bool isFull = Windows.UI.ViewManagement.ApplicationView.GetForCurrentView().IsFullScreenMode;
-                FullscreenButton.Content = isFull ? "🗗 Windowed" : "⛶ Fullscreen";
+                if (FullscreenIcon != null) FullscreenIcon.Glyph = isFull ? "\uE73F" : "\uE740";
             }
             catch
             {

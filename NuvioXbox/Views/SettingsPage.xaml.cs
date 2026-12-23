@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using NuvioXbox.Models;
 using NuvioXbox.Services;
+using Windows.ApplicationModel;
 using Windows.UI;
 using Windows.UI.Popups;
 using Windows.UI.Xaml;
@@ -57,6 +58,13 @@ namespace NuvioXbox.Views
                 BlurUnwatchedToggle.IsOn = s.BlurUnwatchedEpisodes;
                 EnableP2PToggle.IsOn = s.EnableP2PTorrentStreaming;
                 SeekSecondsBox.Text = s.SeekStepSeconds.ToString();
+                InitPreferredSubtitleCombo(s);
+                try
+                {
+                    var v = Package.Current.Id.Version;
+                    VersionText.Text = $"Version {v.Major}.{v.Minor}.{v.Build}.{v.Revision}";
+                }
+                catch { }
                 InitSubtitleStyleControls(s);
 
                 RealDebridBox.Password = s.RealDebridApiKey ?? string.Empty;
@@ -136,6 +144,70 @@ namespace NuvioXbox.Views
             SettingsService.Instance.Settings.EnableP2PTorrentStreaming = EnableP2PToggle.IsOn;
             SettingsService.Instance.Settings.TraktScrobblingEnabled = TraktScrobbleToggle.IsOn;
             await SettingsService.Instance.SaveSettingsAsync();
+        }
+
+        private void InitPreferredSubtitleCombo(AppSettings s)
+        {
+            // Two-letter codes are written on selection. The legacy stored
+            // default "eng" (from before this setting had UI) intentionally
+            // does not match "en", so existing users keep following their
+            // system language until they explicitly pick a language.
+            var options = new List<SubtitleOption>
+            {
+                new SubtitleOption { Label = "System Device Language", Value = "system" },
+                new SubtitleOption { Label = "English", Value = "en" },
+                new SubtitleOption { Label = "Spanish", Value = "es" },
+                new SubtitleOption { Label = "French", Value = "fr" },
+                new SubtitleOption { Label = "German", Value = "de" },
+                new SubtitleOption { Label = "Italian", Value = "it" },
+                new SubtitleOption { Label = "Portuguese", Value = "pt" },
+                new SubtitleOption { Label = "Dutch", Value = "nl" },
+                new SubtitleOption { Label = "Polish", Value = "pl" },
+                new SubtitleOption { Label = "Russian", Value = "ru" },
+                new SubtitleOption { Label = "Turkish", Value = "tr" },
+                new SubtitleOption { Label = "Swedish", Value = "sv" },
+                new SubtitleOption { Label = "Danish", Value = "da" },
+                new SubtitleOption { Label = "Norwegian", Value = "nb" },
+                new SubtitleOption { Label = "Finnish", Value = "fi" },
+                new SubtitleOption { Label = "Japanese", Value = "ja" },
+                new SubtitleOption { Label = "Korean", Value = "ko" },
+                new SubtitleOption { Label = "Chinese", Value = "zh" },
+                new SubtitleOption { Label = "Arabic", Value = "ar" },
+                new SubtitleOption { Label = "Hindi", Value = "hi" }
+            };
+            PreferredSubtitleCombo.ItemsSource = options;
+            PreferredSubtitleCombo.SelectedItem =
+                options.FirstOrDefault(o => string.Equals(o.Value, s.PreferredSubtitleLanguage, StringComparison.OrdinalIgnoreCase))
+                ?? options[0];
+        }
+
+        private async void PreferredSubtitleCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_loading) return;
+            if (PreferredSubtitleCombo.SelectedItem is SubtitleOption opt)
+            {
+                SettingsService.Instance.Settings.PreferredSubtitleLanguage = opt.Value;
+                await SettingsService.Instance.SaveSettingsAsync();
+            }
+        }
+
+        private void ManageAddons_Click(object sender, RoutedEventArgs e)
+        {
+            MainShellPage.Current.NavigateSection("Addons");
+        }
+
+        private async void ClearContinueWatching_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new ContentDialog
+            {
+                Title = "Clear Continue Watching?",
+                Content = "This removes all in-progress items for the active profile. Your library is not affected.",
+                PrimaryButtonText = "Clear",
+                CloseButtonText = "Cancel"
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            await SettingsService.Instance.ClearAllWatchProgressAsync();
+            await new MessageDialog("Continue Watching cleared.", "Settings").ShowAsync();
         }
 
         private void InitSubtitleStyleControls(AppSettings s)
