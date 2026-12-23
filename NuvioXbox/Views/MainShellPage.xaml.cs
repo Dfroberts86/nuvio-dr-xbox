@@ -101,6 +101,15 @@ namespace NuvioXbox.Views
                     FocusContentArea();
                 }
             }
+            // Xbox accelerators (Y = Search, View = nav pane, LB/RB = page
+            // left/right). Strictly scoped: never on the player or profile
+            // picker (they own Y/LB/RB themselves) and never over popups.
+            if (TryHandleXboxAccelerator(vk))
+            {
+                e.Handled = true;
+                return;
+            }
+
             if (e.VirtualKey == Windows.System.VirtualKey.F11)
             {
                 try
@@ -129,6 +138,120 @@ namespace NuvioXbox.Views
                     e.Handled = true;
                 }
             }
+        }
+
+        private bool TryHandleXboxAccelerator(Windows.System.VirtualKey vk)
+        {
+            bool isY = vk == Windows.System.VirtualKey.GamepadY;
+            bool isView = vk == Windows.System.VirtualKey.GamepadView;
+            bool isLB = vk == Windows.System.VirtualKey.GamepadLeftShoulder;
+            bool isRB = vk == Windows.System.VirtualKey.GamepadRightShoulder;
+            if (!isY && !isView && !isLB && !isRB) return false;
+            if (HasOpenPopups()) return false;
+
+            var pageType = ContentFrame.CurrentSourcePageType;
+            if (pageType == typeof(PlayerPage) || pageType == typeof(ProfilePickerPage))
+                return false;
+
+            if (isY)
+            {
+                Services.P2PDiagnostics.Log("[input] accelerator: Y -> Search");
+                NavigateSection("Search");
+                FocusContentArea();
+                return true;
+            }
+
+            if (isView)
+            {
+                Button[] buttons = { NavHome, NavSearch, NavDiscover, NavLibrary, NavAddons, NavSettings };
+                foreach (var btn in buttons)
+                {
+                    if (string.Equals(btn.Tag as string, _activeSection, StringComparison.OrdinalIgnoreCase))
+                    {
+                        Services.P2PDiagnostics.Log("[input] accelerator: View -> sidebar");
+                        btn.Focus(FocusState.Keyboard);
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            // LB/RB: page the innermost horizontal ScrollViewer that contains
+            // focus. Text-entry and combo/slider controls keep native behaviour.
+            var focused = Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() as DependencyObject;
+            if (focused == null) return false;
+            if (focused is TextBox || focused is PasswordBox || focused is ComboBox || focused is Slider)
+                return false;
+
+            var scrollViewer = FindAncestorScrollViewer(focused);
+            if (scrollViewer == null) return false;
+            if (scrollViewer.HorizontalScrollMode == ScrollMode.Disabled) return false;
+            if (scrollViewer.ScrollableWidth <= 0) return false;
+
+            double delta = scrollViewer.ViewportWidth * 0.85 * (isRB ? 1 : -1);
+            double target = Math.Max(0, Math.Min(scrollViewer.ScrollableWidth, scrollViewer.HorizontalOffset + delta));
+            if (Math.Abs(target - scrollViewer.HorizontalOffset) < 1) return false;
+
+            Services.P2PDiagnostics.Log($"[input] accelerator: {(isRB ? "RB" : "LB")} page -> offset={target:F0}");
+            scrollViewer.ChangeView(target, null, null, false);
+            FocusVisibleInScrollViewer(scrollViewer, target, isRB);
+            return true;
+        }
+
+        private static ScrollViewer FindAncestorScrollViewer(DependencyObject el)
+        {
+            var current = VisualTreeHelper.GetParent(el);
+            while (current != null)
+            {
+                if (current is ScrollViewer sv) return sv;
+                current = VisualTreeHelper.GetParent(current);
+            }
+            return null;
+        }
+
+        private static void FocusVisibleInScrollViewer(ScrollViewer scrollViewer, double targetOffset, bool pagingRight)
+        {
+            Control best = null;
+            double bestPrimary = pagingRight ? double.MaxValue : double.MinValue;
+            double rightEdge = targetOffset + scrollViewer.ViewportWidth;
+
+            var stack = new System.Collections.Generic.Stack<DependencyObject>();
+            stack.Push(scrollViewer);
+            while (stack.Count > 0)
+            {
+                var node = stack.Pop();
+                if (node is Control fe && fe.IsTabStop &&
+                    fe.Visibility == Visibility.Visible && fe.IsEnabled &&
+                    !(node is ScrollViewer) && !(node is ScrollBar))
+                {
+                    try
+                    {
+                        var origin = fe.TransformToVisual(scrollViewer).TransformPoint(new Windows.Foundation.Point(0, 0));
+                        double x = origin.X;
+                        if (pagingRight)
+                        {
+                            if (x >= targetOffset - 1 && x < bestPrimary)
+                            {
+                                best = fe;
+                                bestPrimary = x;
+                            }
+                        }
+                        else if (x < rightEdge && x > bestPrimary)
+                        {
+                            best = fe;
+                            bestPrimary = x;
+                        }
+                    }
+                    catch
+                    {
+                    }
+                }
+                int count = VisualTreeHelper.GetChildrenCount(node);
+                for (int i = 0; i < count; i++)
+                    stack.Push(VisualTreeHelper.GetChild(node, i));
+            }
+
+            try { if (best != null) best.Focus(FocusState.Keyboard); } catch { }
         }
 
         private static bool HasOpenPopups()
