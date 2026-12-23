@@ -17,7 +17,7 @@
             Grid.Column="0"
             Width="44"
             VerticalAlignment="Center"
-            Margin="10,0,0,0"
+            Margin="24,0,0,0"
             CornerRadius="14"
             Background="{StaticResource NuvioElevatedBrush}"
             BorderBrush="#22FFFFFF"
@@ -29,7 +29,7 @@
                     <StackPanel Orientation="Horizontal" Spacing="9">
                         <Grid Width="22" Height="22" Margin="-4,0,0,0">
                             <Ellipse x:Name="ProfileAvatarBg" Width="22" Height="22" Fill="{StaticResource NuvioAccentBrush}" />
-                            <TextBlock x:Name="ProfileAvatarInitial" Text="?" Foreground="White" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <TextBlock x:Name="ProfileAvatarInitial" Text="?" Foreground="White" FontSize="12" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             <Ellipse x:Name="ProfileAvatarImageEllipse" Width="22" Height="22" Visibility="Collapsed">
                                 <Ellipse.Fill>
                                     <ImageBrush x:Name="ProfileAvatarBrush" Stretch="UniformToFill" />

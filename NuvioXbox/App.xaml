@@ -36,6 +36,12 @@
                 <Setter Property="Padding" Value="22,12" />
                 <Setter Property="FontSize" Value="16" />
                 <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="MinHeight" Value="40" />
+                <Setter Property="FocusVisualPrimaryBrush" Value="{StaticResource NuvioFocusRingBrush}" />
+                <Setter Property="FocusVisualSecondaryBrush" Value="White" />
+                <Setter Property="FocusVisualPrimaryThickness" Value="3" />
+                <Setter Property="FocusVisualSecondaryThickness" Value="1" />
+                <Setter Property="FocusVisualMargin" Value="0" />
             </Style>
 
             <Style x:Key="NuvioSecondaryButtonStyle" TargetType="Button">
@@ -47,6 +53,12 @@
                 <Setter Property="Padding" Value="20,12" />
                 <Setter Property="FontSize" Value="16" />
                 <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="MinHeight" Value="40" />
+                <Setter Property="FocusVisualPrimaryBrush" Value="{StaticResource NuvioFocusRingBrush}" />
+                <Setter Property="FocusVisualSecondaryBrush" Value="White" />
+                <Setter Property="FocusVisualPrimaryThickness" Value="3" />
+                <Setter Property="FocusVisualSecondaryThickness" Value="1" />
+                <Setter Property="FocusVisualMargin" Value="0" />
             </Style>
 
             <Style x:Key="NuvioSidebarItemStyle" TargetType="Button">
@@ -60,6 +72,11 @@
                 <Setter Property="MinWidth" Value="0" />
                 <Setter Property="MinHeight" Value="0" />
                 <Setter Property="Height" Value="36" />
+                <Setter Property="FocusVisualPrimaryBrush" Value="{StaticResource NuvioFocusRingBrush}" />
+                <Setter Property="FocusVisualSecondaryBrush" Value="White" />
+                <Setter Property="FocusVisualPrimaryThickness" Value="2" />
+                <Setter Property="FocusVisualSecondaryThickness" Value="1" />
+                <Setter Property="FocusVisualMargin" Value="0" />
             </Style>
 
             <Style x:Key="NuvioCardButtonStyle" TargetType="Button">
@@ -71,6 +88,11 @@
                 <Setter Property="Padding" Value="0" />
                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                 <Setter Property="VerticalContentAlignment" Value="Stretch" />
+                <Setter Property="FocusVisualPrimaryBrush" Value="{StaticResource NuvioFocusRingBrush}" />
+                <Setter Property="FocusVisualSecondaryBrush" Value="White" />
+                <Setter Property="FocusVisualPrimaryThickness" Value="3" />
+                <Setter Property="FocusVisualSecondaryThickness" Value="1" />
+                <Setter Property="FocusVisualMargin" Value="0" />
             </Style>
         </ResourceDictionary>
     </Application.Resources>
