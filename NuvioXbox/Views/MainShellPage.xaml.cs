@@ -62,6 +62,7 @@ namespace NuvioXbox.Views
         private bool _updatePromptShown;
         private long _lastBackHandledTick;
         private long _lastSuccessfulBackTick;
+        private long _lastNavigationTick;
 
         public MainShellPage()
         {
@@ -137,6 +138,8 @@ namespace NuvioXbox.Views
             if (e.VirtualKey == Windows.System.VirtualKey.GamepadB ||
                 e.VirtualKey == Windows.System.VirtualKey.GoBack)
             {
+                Services.P2PDiagnostics.Log(
+                    $"[input] back keydown page={ContentFrame.CurrentSourcePageType?.Name} canGo={ContentFrame.CanGoBack} popups={HasOpenPopups()}");
                 // Let the system close flyouts / dialogs first.
                 if (!HasOpenPopups() && HandleBackNavigation())
                 {
@@ -382,6 +385,8 @@ namespace NuvioXbox.Views
 
         private void OnBackRequested(object sender, BackRequestedEventArgs e)
         {
+            Services.P2PDiagnostics.Log(
+                $"[input] back requested page={ContentFrame.CurrentSourcePageType?.Name} canGo={ContentFrame.CanGoBack} popups={HasOpenPopups()}");
             if (HasOpenPopups()) return;
             if (HandleBackNavigation())
             {
@@ -408,9 +413,22 @@ namespace NuvioXbox.Views
         // for a short window after a successful back navigation.
         private bool IsStragglerBack()
         {
+            // Only while the frame still reports a non-top-level page: that
+            // is the in-flight-navigation window where CanGoBack is already
+            // false but the page type has not updated yet. Once the top-level
+            // page is current, B must reach the dialog/go-Home logic.
+            var t = ContentFrame.CurrentSourcePageType;
+            if (t == typeof(HomePage) || t == typeof(SearchPage) ||
+                t == typeof(DiscoverPage) || t == typeof(LibraryPage) ||
+                t == typeof(AddonManagerPage) || t == typeof(SettingsPage))
+                return false;
+
             long now = Environment.TickCount;
-            return _lastSuccessfulBackTick != 0 &&
-                   unchecked(now - _lastSuccessfulBackTick) < 1000;
+            bool afterBack = _lastSuccessfulBackTick != 0 &&
+                             unchecked(now - _lastSuccessfulBackTick) < 3000;
+            bool afterNav = _lastNavigationTick != 0 &&
+                            unchecked(now - _lastNavigationTick) < 3000;
+            return afterBack || afterNav;
         }
 
         // At a top-level section with nowhere to go back to: Home asks for
@@ -420,14 +438,16 @@ namespace NuvioXbox.Views
             var t = ContentFrame.CurrentSourcePageType;
             if (t == typeof(HomePage))
             {
-                ShowCloseConfirmationAsync();
+                _ = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal,
+                    () => ShowCloseConfirmationAsync());
                 return true;
             }
             if (t == typeof(SearchPage) || t == typeof(DiscoverPage) ||
                 t == typeof(LibraryPage) || t == typeof(AddonManagerPage) ||
                 t == typeof(SettingsPage))
             {
-                NavigateSection("Home");
+                _ = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal,
+                    () => { try { NavigateSection("Home"); } catch { } });
                 return true;
             }
             return false;
@@ -481,8 +501,41 @@ namespace NuvioXbox.Views
 
             if (ContentFrame.CanGoBack)
             {
-                ContentFrame.GoBack();
+                // Workaround: Frame.GoBack() returning to a cached Detail/
+                // Streams predecessor intermittently kills the app 2-3s after
+                // landing (no exception, no dump). Fresh-navigating to the
+                // previous section (like the sidebar does) is reliable.
+                var currentType = ContentFrame.CurrentSourcePageType;
+                if (currentType == typeof(DetailPage) || currentType == typeof(StreamSelectionPage))
+                {
+                    Services.P2PDiagnostics.Log(
+                        $"[input] back fresh-nav to section={_activeSection} from={currentType?.Name}");
+                    string section = _activeSection;
+                    _ = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () =>
+                    {
+                        try { NavigateSection(section); } catch { }
+                    });
+                    _lastSuccessfulBackTick = now;
+                    return true;
+                }
+
+                Services.P2PDiagnostics.Log(
+                    $"[input] back gonack exec from={ContentFrame.CurrentSourcePageType?.Name}");
+                // Defer the actual navigation until this KeyDown has finished
+                // routing: navigating synchronously mid-tunnel (CoreWindow
+                // handler runs first) corrupts the in-flight input/focus
+                // routing on Xbox and kills the process seconds later.
+                _ = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () =>
+                {
+                    try
+                    {
+                        if (ContentFrame.CanGoBack) ContentFrame.GoBack();
+                        Services.P2PDiagnostics.Log("[input] back gonack executed");
+                    }
+                    catch { }
+                });
                 _lastSuccessfulBackTick = now;
+                Services.P2PDiagnostics.Log("[input] back gonack posted");
                 return true;
             }
 
@@ -542,10 +595,16 @@ namespace NuvioXbox.Views
 
         public void GoBack()
         {
-            if (ContentFrame.CanGoBack)
+            // Deferred: callers include KeyDown handlers (mid-routing) and
+            // player-exit paths; navigating during input dispatch is unsafe.
+            _ = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () =>
             {
-                ContentFrame.GoBack();
-            }
+                try
+                {
+                    if (ContentFrame.CanGoBack) ContentFrame.GoBack();
+                }
+                catch { }
+            });
         }
 
         private void NavProfile_Click(object sender, RoutedEventArgs e)
@@ -641,6 +700,10 @@ namespace NuvioXbox.Views
 
         private void ContentFrame_Navigated(object sender, NavigationEventArgs e)
         {
+            _lastNavigationTick = Environment.TickCount;
+            Services.P2PDiagnostics.Log(
+                $"[input] navigated to={e.SourcePageType?.Name} mode={e.NavigationMode} canGo={ContentFrame.CanGoBack}");
+
             bool isPlayer = e.SourcePageType == typeof(PlayerPage)
                             || e.SourcePageType == typeof(ProfilePickerPage);
             SidebarPanel.Visibility = isPlayer ? Visibility.Collapsed : Visibility.Visible;

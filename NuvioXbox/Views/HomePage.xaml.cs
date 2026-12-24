@@ -114,17 +114,23 @@ namespace NuvioXbox.Views
         {
             base.OnNavigatedTo(e);
             _isActive = true;
+            Services.P2PDiagnostics.Log(
+                $"[home] navigatedTo mode={e.NavigationMode} hasLoaded={_hasLoadedOnce} needsReload={_needsReload}");
             RefreshContinueWatching();
+            Services.P2PDiagnostics.Log("[home] cw refreshed");
             if (!_hasLoadedOnce || _needsReload)
             {
                 bool force = _needsReload;
                 _hasLoadedOnce = true;
                 _needsReload = false;
+                Services.P2PDiagnostics.Log($"[home] LoadHomeAsync start force={force}");
                 await LoadHomeAsync(force);
+                Services.P2PDiagnostics.Log("[home] LoadHomeAsync done");
             }
             // Only restore the previously focused item when returning via Back;
             // sidebar/section navigation keeps the default hero focus.
             bool restored = e.NavigationMode == NavigationMode.Back && RestoreHomeFocus();
+            Services.P2PDiagnostics.Log($"[home] restoreFocus restored={restored}");
             if (!restored)
             {
                 HeroPlayButton.Focus(FocusState.Programmatic);
@@ -167,6 +173,7 @@ namespace NuvioXbox.Views
             {
                 try
                 {
+                    Services.P2PDiagnostics.Log("[home] deferred focus retry start");
                     var focused = Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() as DependencyObject;
                     bool focusStillInitial = focused == null
                         || focused == HeroPlayButton
