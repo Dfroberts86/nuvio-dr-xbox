@@ -41,8 +41,8 @@ namespace NuvioXbox.Views
         {
             TitleText.Text = preview.Name;
             DescriptionText.Text = preview.Description ?? string.Empty;
-            SetImage(PosterImage, preview.Poster);
-            SetImage(BackdropImage, preview.DisplayBackdrop);
+            SetImage(PosterImage, preview.Poster, false);
+            SetImage(BackdropImage, preview.DisplayBackdrop, true);
         }
 
         private async Task LoadMetaAsync()
@@ -91,8 +91,8 @@ namespace NuvioXbox.Views
         {
             TitleText.Text = meta.Name;
             DescriptionText.Text = meta.Description ?? string.Empty;
-            SetImage(PosterImage, meta.Poster);
-            SetImage(BackdropImage, meta.DisplayBackdrop);
+            SetImage(PosterImage, meta.Poster, false);
+            SetImage(BackdropImage, meta.DisplayBackdrop, true);
 
             var info = new List<string>();
             if (!string.IsNullOrWhiteSpace(meta.ReleaseInfo)) info.Add(meta.ReleaseInfo);
@@ -407,12 +407,28 @@ namespace NuvioXbox.Views
             MainShellPage.Current.GoBack();
         }
 
-        private static void SetImage(Image img, string url)
+        protected override void OnNavigatedFrom(NavigationEventArgs e)
+        {
+            base.OnNavigatedFrom(e);
+
+            // Release decoded artwork before the incoming page decodes its
+            // own images, avoiding peak-memory overlap during the page swap
+            // on Xbox (the OS kills apps that exceed their memory budget).
+            if (PosterImage != null) PosterImage.Source = null;
+            if (BackdropImage != null) BackdropImage.Source = null;
+        }
+
+        private static void SetImage(Image img, string url, bool backdrop)
         {
             string safe = ImageUrlHelper.SanitizeHttpUrl(url);
             if (safe != null && Uri.TryCreate(safe, UriKind.Absolute, out var uri))
             {
-                img.Source = new BitmapImage(uri);
+                img.Source = new BitmapImage
+                {
+                    DecodePixelType = backdrop ? DecodePixelType.Physical : DecodePixelType.Logical,
+                    DecodePixelWidth = backdrop ? 1920 : 360,
+                    UriSource = uri
+                };
             }
             else
             {
