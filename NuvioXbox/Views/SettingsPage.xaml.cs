@@ -58,6 +58,9 @@ namespace NuvioXbox.Views
                 BlurUnwatchedToggle.IsOn = s.BlurUnwatchedEpisodes;
                 EnableP2PToggle.IsOn = s.EnableP2PTorrentStreaming;
                 SeekSecondsBox.Text = s.SeekStepSeconds.ToString();
+                NetworkBufferBox.Text = s.NetworkBufferSeconds.ToString();
+                AutoSkipIntroToggle.IsOn = s.AutoSkipIntro;
+                AutoSkipOutroToggle.IsOn = s.AutoSkipOutro;
                 InitPreferredSubtitleCombo(s);
                 try
                 {
@@ -144,6 +147,8 @@ namespace NuvioXbox.Views
             SettingsService.Instance.Settings.AutoFallbackNextStream = AutoFallbackToggle.IsOn;
             SettingsService.Instance.Settings.BlurUnwatchedEpisodes = BlurUnwatchedToggle.IsOn;
             SettingsService.Instance.Settings.EnableP2PTorrentStreaming = EnableP2PToggle.IsOn;
+            SettingsService.Instance.Settings.AutoSkipIntro = AutoSkipIntroToggle.IsOn;
+            SettingsService.Instance.Settings.AutoSkipOutro = AutoSkipOutroToggle.IsOn;
             SettingsService.Instance.Settings.TraktScrobblingEnabled = TraktScrobbleToggle.IsOn;
             await SettingsService.Instance.SaveSettingsAsync();
         }
@@ -340,6 +345,20 @@ namespace NuvioXbox.Views
             else
             {
                 SeekSecondsBox.Text = SettingsService.Instance.Settings.SeekStepSeconds.ToString();
+            }
+        }
+
+        private async void NetworkBufferBox_LostFocus(object sender, RoutedEventArgs e)
+        {
+            if (_loading) return;
+            if (int.TryParse(NetworkBufferBox.Text, out int sec) && sec >= 1 && sec <= 30)
+            {
+                SettingsService.Instance.Settings.NetworkBufferSeconds = sec;
+                await SettingsService.Instance.SaveSettingsAsync();
+            }
+            else
+            {
+                NetworkBufferBox.Text = SettingsService.Instance.Settings.NetworkBufferSeconds.ToString();
             }
         }
 

@@ -111,6 +111,9 @@ namespace NuvioXbox.Models
         public bool HardwareDecoding { get; set; } = true;
         public bool AutoPlayNextEpisode { get; set; } = true;
         public int SeekStepSeconds { get; set; } = 10;
+        public int NetworkBufferSeconds { get; set; } = 5;
+        public bool AutoSkipIntro { get; set; } = false;
+        public bool AutoSkipOutro { get; set; } = false;
         public string PreferredSubtitleLanguage { get; set; } = "system";
         public string RealDebridApiKey { get; set; } = string.Empty;
         public string TorboxApiKey { get; set; } = string.Empty;

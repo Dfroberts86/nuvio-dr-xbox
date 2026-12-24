@@ -79,7 +79,7 @@ namespace NuvioXbox.Views
         private bool _scrobbledStart;
         private long _lastProgressSaveTickMs;
         private long _lastPointerWakeTickMs;
-        private long _lastSkipTickMs;
+
         private long _resumeOverrideMs;
         private static readonly HttpClient _subHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
 
@@ -89,6 +89,10 @@ namespace NuvioXbox.Views
         private string _currentSubtitleLanguageKey = string.Empty;
         private List<ChapterDescription> _vlcChapters = new List<ChapterDescription>();
         private long _introStartMs = -1;
+        private long _creditsStartMs = -1;
+        private long _creditsEndMs = -1;
+        private bool _autoSkippedIntro;
+        private bool _autoSkippedOutro;
         private long _introEndMs = -1;
         private int _chapterProbeAttempts;
         private string _pendingVlcExternalSubtitleUrl;
@@ -144,6 +148,10 @@ namespace NuvioXbox.Views
             _vlcChapters.Clear();
             _introStartMs = -1;
             _introEndMs = -1;
+            _creditsStartMs = -1;
+            _creditsEndMs = -1;
+            _autoSkippedIntro = false;
+            _autoSkippedOutro = false;
             _chapterProbeAttempts = 0;
             _pendingVlcExternalSubtitleUrl = null;
             _vlcAppliedExternalSubUrl = null;
@@ -617,7 +625,9 @@ namespace NuvioXbox.Views
 
                 bool useHwDecode = SettingsService.Instance.Settings.HardwareDecoding;
                 bool isLocalP2PStream = TorrentStreamingService.IsLocalTorrentUrl(streamUri.AbsoluteUri);
-                int netCacheMs = isLocalP2PStream ? 2500 : 4500;
+                int bufferSettingMs = Math.Max(1000, Math.Min(30000,
+                    SettingsService.Instance.Settings.NetworkBufferSeconds * 1000));
+                int netCacheMs = isLocalP2PStream ? 2500 : bufferSettingMs;
                 if (isLocalP2PStream)
                 {
                     TorrentStreamingService.Instance.LogPlaybackEvent($"player: VLC start requested (network-caching={netCacheMs} ms)");
@@ -707,7 +717,7 @@ namespace NuvioXbox.Views
 
                 _currentMedia = new Media(_libVLC, streamUri);
                 bool isLocalP2P = TorrentStreamingService.IsLocalTorrentUrl(streamUri.AbsoluteUri);
-                _currentMedia.AddOption(isLocalP2P ? ":network-caching=2500" : ":network-caching=4500");
+                _currentMedia.AddOption($":network-caching={netCacheMs}");
                 _currentMedia.AddOption(":http-reconnect");
                 var headers = _args.Stream?.BehaviorHints?.ProxyHeaders?.Request;
                 if (headers != null)
@@ -1596,60 +1606,15 @@ namespace NuvioXbox.Views
             var orig = e.OriginalKey;
             var key = e.Key;
 
-            // Only D-Pad Left/Right (and keyboard Arrow Left/Right) trigger 30s skip — not the left thumbstick.
-            bool isDpadLeft = orig == VirtualKey.GamepadDPadLeft || (key == VirtualKey.Left && orig != VirtualKey.GamepadLeftThumbstickLeft);
-            bool isDpadRight = orig == VirtualKey.GamepadDPadRight || (key == VirtualKey.Right && orig != VirtualKey.GamepadLeftThumbstickRight);
-
-            // Skip handling must come before the OSD check and mark PreviewKeyDown
-            // handled, otherwise XY focus navigation moves the highlighted OSD
-            // button (and can reveal the OSD) on the same D-pad press.
-            if (isDpadLeft || isDpadRight)
-            {
-                if (TryMarkSkipHandled())
-                {
-                    SeekBy(isDpadLeft ? -30000 : 30000);
-                    ShowSeekToast(isDpadLeft ? "⏪ -30s" : "+30s ⏩");
-                }
-                e.Handled = true;
-                return;
-            }
-
             if (OsdOverlay.Visibility != Visibility.Collapsed) return;
 
-            if (isDpadLeft)
-            {
-                if (TryMarkSkipHandled())
-                {
-                    SeekBy(-30000);
-                    ShowSeekToast("⏪ -30s");
-                }
-                e.Handled = true;
-            }
-            else if (isDpadRight)
-            {
-                if (TryMarkSkipHandled())
-                {
-                    SeekBy(30000);
-                    ShowSeekToast("+30s ⏩");
-                }
-                e.Handled = true;
-            }
-            else if (orig == VirtualKey.GamepadDPadUp || orig == VirtualKey.GamepadDPadDown ||
-                     orig == VirtualKey.GamepadA || key == VirtualKey.Up ||
-                     key == VirtualKey.Down || key == VirtualKey.Enter)
+            if (orig == VirtualKey.GamepadDPadUp || orig == VirtualKey.GamepadDPadDown ||
+                orig == VirtualKey.GamepadA || key == VirtualKey.Up ||
+                key == VirtualKey.Down || key == VirtualKey.Enter)
             {
                 ShowOsdWithFocus();
                 e.Handled = true;
             }
-        }
-
-        private bool TryMarkSkipHandled()
-        {
-            long now = Environment.TickCount;
-            if (Math.Abs(now - _lastSkipTickMs) < 120)
-                return false;
-            _lastSkipTickMs = now;
-            return true;
         }
 
         private void CoreWindow_KeyDown(CoreWindow sender, KeyEventArgs e)
@@ -1657,23 +1622,6 @@ namespace NuvioXbox.Views
             if (_disposed) return;
 
             var key = e.VirtualKey;
-            // D-pad Left/Right must always skip 30 seconds while watching, even when
-            // the OSD is visible or focus has moved to a visible button (for example
-            // the Skip Intro button). Handle it at the window level before XY focus
-            // navigation can steal the press and just move OSD focus.
-            if (TrackPanel.Visibility != Visibility.Visible &&
-                (key == VirtualKey.GamepadDPadLeft || key == VirtualKey.GamepadDPadRight ||
-                 key == VirtualKey.Left || key == VirtualKey.Right))
-            {
-                bool left = key == VirtualKey.GamepadDPadLeft || key == VirtualKey.Left;
-                if (TryMarkSkipHandled())
-                {
-                    SeekBy(left ? -30000 : 30000);
-                    ShowSeekToast(left ? "⏪ -30s" : "+30s ⏩");
-                }
-                e.Handled = true;
-                return;
-            }
 
             if (OsdOverlay.Visibility == Visibility.Visible)
             {
@@ -1738,28 +1686,10 @@ namespace NuvioXbox.Views
             }
             else if (OsdOverlay.Visibility == Visibility.Collapsed)
             {
-                if (key == VirtualKey.GamepadDPadLeft || key == VirtualKey.Left)
-                {
-                    if (TryMarkSkipHandled())
-                    {
-                        SeekBy(-30000);
-                        ShowSeekToast("⏪ -30s");
-                    }
-                    e.Handled = true;
-                }
-                else if (key == VirtualKey.GamepadDPadRight || key == VirtualKey.Right)
-                {
-                    if (TryMarkSkipHandled())
-                    {
-                        SeekBy(30000);
-                        ShowSeekToast("+30s ⏩");
-                    }
-                    e.Handled = true;
-                }
-                else if (key == VirtualKey.GamepadDPadUp || key == VirtualKey.GamepadDPadDown ||
-                         key == VirtualKey.NavigationUp || key == VirtualKey.NavigationDown ||
-                         key == VirtualKey.GamepadA || key == VirtualKey.NavigationAccept ||
-                         key == VirtualKey.Up || key == VirtualKey.Down || key == VirtualKey.Enter)
+                if (key == VirtualKey.GamepadDPadUp || key == VirtualKey.GamepadDPadDown ||
+                    key == VirtualKey.NavigationUp || key == VirtualKey.NavigationDown ||
+                    key == VirtualKey.GamepadA || key == VirtualKey.NavigationAccept ||
+                    key == VirtualKey.Up || key == VirtualKey.Down || key == VirtualKey.Enter)
                 {
                     ShowOsdWithFocus();
                     e.Handled = true;
@@ -2414,16 +2344,37 @@ namespace NuvioXbox.Views
                 ChaptersButton.Visibility = Visibility.Visible;
                 _introStartMs = -1;
                 _introEndMs = -1;
+                _creditsStartMs = -1;
+                _creditsEndMs = -1;
+                int introIndex = -1;
                 for (int i = 0; i < ordered.Count; i++)
                 {
                     string name = ordered[i].Name ?? string.Empty;
-                    if (!Regex.IsMatch(name, @"(^|\W)(intro|opening|opening credits|opening theme|intro credits)(\W|$)", RegexOptions.IgnoreCase))
-                        continue;
-                    _introStartMs = Math.Max(0, ordered[i].TimeOffset);
+                    long start = Math.Max(0, ordered[i].TimeOffset);
                     long candidateEnd = ordered[i].TimeOffset + Math.Max(0, ordered[i].Duration);
-                    if (candidateEnd <= _introStartMs && i + 1 < ordered.Count) candidateEnd = ordered[i + 1].TimeOffset;
-                    _introEndMs = candidateEnd > _introStartMs ? candidateEnd : _introStartMs + 90000;
-                    break;
+                    if (candidateEnd <= start && i + 1 < ordered.Count) candidateEnd = ordered[i + 1].TimeOffset;
+
+                    if (_introStartMs < 0 &&
+                        Regex.IsMatch(name, @"(^|\W)(intro|opening|opening credits|opening theme|intro credits)(\W|$)", RegexOptions.IgnoreCase))
+                    {
+                        _introStartMs = start;
+                        _introEndMs = candidateEnd > start ? candidateEnd : start + 90000;
+                        introIndex = i;
+                        continue;
+                    }
+
+                    if (i != introIndex &&
+                        Regex.IsMatch(name, @"(^|\W)(ending|end credits|credits|outro)(\W|$)", RegexOptions.IgnoreCase))
+                    {
+                        // Keep the last credits-like chapter.
+                        _creditsStartMs = start;
+                        _creditsEndMs = candidateEnd > start ? candidateEnd : -1;
+                    }
+                }
+                if (_creditsStartMs >= 0 && _introStartMs >= 0 && _creditsStartMs <= _introEndMs)
+                {
+                    _creditsStartMs = -1;
+                    _creditsEndMs = -1;
                 }
                 _chapterProbeAttempts = 99;
             }
@@ -2476,6 +2427,43 @@ namespace NuvioXbox.Views
 
         private void UpdateSkipIntro(long timeMs)
         {
+            if (!_useNativeEngine && _mediaPlayer != null)
+            {
+                var settings = SettingsService.Instance.Settings;
+
+                if (settings.AutoSkipIntro && !_autoSkippedIntro && _introStartMs >= 0 && _introEndMs > _introStartMs &&
+                    timeMs >= _introStartMs - 500 && timeMs < _introEndMs - 1200)
+                {
+                    _autoSkippedIntro = true;
+                    try { _mediaPlayer.Time = _introEndMs; } catch { }
+                    TorrentStreamingService.Instance.LogPlaybackEvent("player: auto-skip intro");
+                    ShowSeekToast("Skipped intro");
+                    SkipIntroButton.Visibility = Visibility.Collapsed;
+                    return;
+                }
+
+                if (settings.AutoSkipOutro && !_autoSkippedOutro && _creditsStartMs >= 0 && timeMs >= _creditsStartMs - 500)
+                {
+                    long target = _creditsEndMs;
+                    try
+                    {
+                        long len = _mediaPlayer.Length;
+                        if (len > _creditsStartMs) target = Math.Max(_creditsStartMs, len - 1500);
+                    }
+                    catch { }
+
+                    if (target > _creditsStartMs)
+                    {
+                        _autoSkippedOutro = true;
+                        try { _mediaPlayer.Time = target; } catch { }
+                        TorrentStreamingService.Instance.LogPlaybackEvent("player: auto-skip outro/credits");
+                        ShowSeekToast("Skipped credits");
+                        SkipIntroButton.Visibility = Visibility.Collapsed;
+                        return;
+                    }
+                }
+            }
+
             bool show = !_useNativeEngine && _introStartMs >= 0 && _introEndMs > _introStartMs &&
                         timeMs >= _introStartMs - 500 && timeMs < _introEndMs - 1200;
             if (show)
