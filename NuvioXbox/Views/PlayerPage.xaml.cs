@@ -74,6 +74,7 @@ namespace NuvioXbox.Views
         private bool _updatingSlider;
         private bool _appliedInitialSeek;
         private bool _appliedDefaultTracks;
+        private int _userSelectedNativeAudioIndex = -1;
         private bool _subtitlePreferenceApplied;
         private bool _scrobbledStart;
         private long _lastProgressSaveTickMs;
@@ -130,6 +131,7 @@ namespace NuvioXbox.Views
             _playbackStarted = false;
             _appliedInitialSeek = false;
             _appliedDefaultTracks = false;
+            _userSelectedNativeAudioIndex = -1;
             _subtitlePreferenceApplied = false;
             _nativeFallbackTriggered = false;
             _nativeExternalSubRequested = false;
@@ -354,7 +356,11 @@ namespace NuvioXbox.Views
 
                 _nativePlayer = new WinMediaPlayer
                 {
-                    AutoPlay = true,
+                    // Start paused: the preferred audio track is selected in
+                    // MediaOpened (while Paused) before the first Play.
+                    // SelectedIndex changes made before/during Opening are
+                    // ignored by MediaPlayer (track 0 renders regardless).
+                    AutoPlay = false,
                     RealTimePlayback = false
                 };
 
@@ -380,7 +386,6 @@ namespace NuvioXbox.Views
 
                 NativeVideoView.SetMediaPlayer(_nativePlayer);
                 _nativePlayer.Source = _nativeItem;
-                _nativePlayer.Play();
                 ResetOsdTimer();
             }
             catch
@@ -395,15 +400,30 @@ namespace NuvioXbox.Views
             try
             {
                 _nativeMediaOpened = true;
-                if (TorrentStreamingService.IsLocalTorrentUrl(_args?.StreamUrl))
-                {
-                    TorrentStreamingService.Instance.LogPlaybackEvent("player: native player MediaOpened");
-                }
+                TorrentStreamingService.Instance.LogPlaybackEvent("player: native player MediaOpened");
                 ApplyNativeDefaultTracks();
                 ValidateNativeTracks();
                 UpdateTrackBadges();
                 if (_nativeFallbackTriggered || !_useNativeEngine || _nativePlayer == null)
                     return;
+
+                // ApplyNativeDefaultTracks above made the single audio
+                // assignment while Paused (pre-play). Give the pipeline a
+                // beat to commit it before the first Play.
+                if (_nativeItem?.AudioTracks != null && _nativeItem.AudioTracks.Count > 1)
+                {
+                    int pref = FindPreferredNativeAudioIndex(out bool hasPref);
+                    if (hasPref && pref > 0)
+                    {
+                        TorrentStreamingService.Instance.LogPlaybackEvent(
+                            $"player: native audio pre-play settled index={pref} readback={_nativeItem.AudioTracks.SelectedIndex} state={_nativePlayer.PlaybackSession.PlaybackState}");
+                        await Task.Delay(500);
+                        if (_disposed || _nativePlayer == null) return;
+                    }
+                }
+
+                // First Play only now, after the pre-play selection above.
+                _nativePlayer.Play();
 
                 var session = _nativePlayer.PlaybackSession;
                 if (session.NaturalVideoWidth == 0 || session.NaturalVideoHeight == 0)
@@ -763,10 +783,17 @@ namespace NuvioXbox.Views
                 {
                     _appliedDefaultTracks = true;
                     ApplyVlcDefaultEnglishTracks();
-                    await Task.Delay(750);
+                    // The full track list may not be populated yet at first
+                    // Playing (especially over the network); retry the audio
+                    // preference only until the preferred track is active.
+                    for (int attempt = 0; attempt < 10 && !_disposed && _mediaPlayer != null; attempt++)
+                    {
+                        await Task.Delay(1000);
+                        if (_disposed || _mediaPlayer == null) break;
+                        if (ApplyVlcPreferredAudioTrack()) break;
+                    }
                     if (!_disposed && _mediaPlayer != null)
                     {
-                        ApplyVlcDefaultEnglishTracks();
                         ApplyVlcAudioDelay();
                     }
                 }
@@ -859,43 +886,120 @@ namespace NuvioXbox.Views
             }
         }
 
+        // Preference order: preferred+supported, then preferred (any
+        // support), then first supported, then first track. Returns -1 when
+        // there are no audio tracks.
+        private int FindPreferredNativeAudioIndex(out bool hasPreferred)
+        {
+            hasPreferred = false;
+            if (_nativeItem?.AudioTracks == null || _nativeItem.AudioTracks.Count == 0) return -1;
+
+            int firstSupported = -1;
+            int prefSupported = -1;
+            int prefAny = -1;
+            int firstAny = -1;
+            for (int i = 0; i < _nativeItem.AudioTracks.Count; i++)
+            {
+                var t = _nativeItem.AudioTracks[i];
+                var info = t?.SupportInfo;
+                bool supported = info == null ||
+                                 info.DecoderStatus == MediaDecoderStatus.FullySupported ||
+                                 info.DecoderStatus == MediaDecoderStatus.Degraded;
+                bool preferred = IsPreferredLanguageTrack(t.Language) || IsPreferredLanguageTrack(t.Label);
+                if (firstAny < 0) firstAny = i;
+                if (supported && firstSupported < 0) firstSupported = i;
+                if (preferred && prefAny < 0) prefAny = i;
+                if (supported && preferred && prefSupported < 0) prefSupported = i;
+            }
+
+            hasPreferred = prefAny >= 0;
+            return prefSupported >= 0 ? prefSupported
+                : (prefAny >= 0 ? prefAny
+                : (firstSupported >= 0 ? firstSupported : firstAny));
+        }
+
+        // MediaPlayer ignores AudioTracks.SelectedIndex changes made while
+        // Opening/Playing (renders track 0 regardless of the property value).
+        // Setting it while the session is Paused is the documented workaround
+        // (microsoft/WindowsAppSDK#4450): pause, set, resume.
+        private async Task SetNativeAudioTrackAsync(int index)
+        {
+            if (_disposed || !_useNativeEngine || _nativeItem?.AudioTracks == null) return;
+            if (index < 0 || index >= _nativeItem.AudioTracks.Count) return;
+            var player = _nativePlayer;
+            if (player == null) return;
+
+            bool wasPlaying = player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing;
+            try
+            {
+                if (wasPlaying) player.Pause();
+                for (int i = 0; i < 10 && wasPlaying; i++)
+                {
+                    if (player.PlaybackSession.PlaybackState == MediaPlaybackState.Paused) break;
+                    await Task.Delay(100);
+                    if (_disposed || _nativePlayer != player) return;
+                }
+
+                _nativeItem.AudioTracks.SelectedIndex = index;
+                TorrentStreamingService.Instance.LogPlaybackEvent(
+                    $"player: native audio set index={index} readback={_nativeItem.AudioTracks.SelectedIndex} state={player.PlaybackSession.PlaybackState}");
+
+                if (wasPlaying)
+                {
+                    // Stay paused briefly so the selection can commit before
+                    // the pipeline resumes.
+                    await Task.Delay(500);
+                    if (_disposed || _nativePlayer != player) return;
+                    player.Play();
+                }
+            }
+            catch
+            {
+                try { if (wasPlaying) player.Play(); } catch { }
+            }
+        }
+
         private void ApplyNativeDefaultTracks()
         {
             if (_disposed || !_useNativeEngine || _nativeItem == null) return;
             try
             {
-                if (_nativeItem.AudioTracks != null && _nativeItem.AudioTracks.Count > 1)
+                // Audio selection is intentionally not applied during Opening:
+                // MediaPlayer ignores SelectedIndex set before the session
+                // leaves Opening. It is applied once in MediaOpened while
+                // Paused, before the first Play.
+                if (_nativeMediaOpened && _nativeItem.AudioTracks != null && _nativeItem.AudioTracks.Count > 1)
                 {
-                    bool IsAudioSupported(Windows.Media.Core.AudioTrack t)
-                    {
-                        var info = t?.SupportInfo;
-                        return info == null ||
-                               info.DecoderStatus == MediaDecoderStatus.FullySupported ||
-                               info.DecoderStatus == MediaDecoderStatus.Degraded;
-                    }
-
                     int cur = _nativeItem.AudioTracks.SelectedIndex;
-                    bool curOk = cur >= 0 && cur < _nativeItem.AudioTracks.Count &&
-                        IsAudioSupported(_nativeItem.AudioTracks[cur]) &&
+                    // A manual Audio-panel choice must stick; never override it.
+                    bool userPickedCurrent = _userSelectedNativeAudioIndex >= 0 &&
+                        cur == _userSelectedNativeAudioIndex;
+                    bool curIsPreferred = cur >= 0 && cur < _nativeItem.AudioTracks.Count &&
                         (IsPreferredLanguageTrack(_nativeItem.AudioTracks[cur].Language) || IsPreferredLanguageTrack(_nativeItem.AudioTracks[cur].Label));
-                    if (!curOk)
+                    if (!userPickedCurrent && !curIsPreferred)
                     {
-                        int firstSupported = -1;
-                        int prefSupported = -1;
-                        for (int i = 0; i < _nativeItem.AudioTracks.Count; i++)
+                        int targetAudio = FindPreferredNativeAudioIndex(out bool hasPref);
+                        if (!hasPref)
                         {
-                            var t = _nativeItem.AudioTracks[i];
-                            if (!IsAudioSupported(t)) continue;
-                            if (firstSupported < 0) firstSupported = i;
-                            if (IsPreferredLanguageTrack(t.Language) || IsPreferredLanguageTrack(t.Label))
+                            var trackInfo = new StringBuilder();
+                            for (int i = 0; i < _nativeItem.AudioTracks.Count; i++)
                             {
-                                prefSupported = i;
-                                break;
+                                var t = _nativeItem.AudioTracks[i];
+                                trackInfo.Append($"[{i}] lang={t.Language} label={t.Label} status={t.SupportInfo?.DecoderStatus}; ");
                             }
+                            TorrentStreamingService.Instance.LogPlaybackEvent(
+                                $"player: native audio NO preferred match cur={cur} tracks={trackInfo}");
                         }
-                        int targetAudio = prefSupported >= 0 ? prefSupported : firstSupported;
                         if (targetAudio >= 0 && targetAudio != cur)
                         {
+                            var trackInfo = new StringBuilder();
+                            for (int i = 0; i < _nativeItem.AudioTracks.Count; i++)
+                            {
+                                var t = _nativeItem.AudioTracks[i];
+                                trackInfo.Append($"[{i}] lang={t.Language} label={t.Label} status={t.SupportInfo?.DecoderStatus}; ");
+                            }
+                            TorrentStreamingService.Instance.LogPlaybackEvent(
+                                $"player: native audio cur={cur} -> target={targetAudio} tracks={trackInfo}");
                             _nativeItem.AudioTracks.SelectedIndex = targetAudio;
                         }
                     }
@@ -959,24 +1063,40 @@ namespace NuvioXbox.Views
             }
         }
 
+        // Returns true when settled: preferred track already active, or no
+        // preferred-language track exists. False means "retry later" (track
+        // list not populated yet, or the switch has not taken effect yet).
+        private bool ApplyVlcPreferredAudioTrack()
+        {
+            if (_disposed || _mediaPlayer == null) return true;
+            try
+            {
+                var audioTracks = _mediaPlayer.AudioTrackDescription;
+                if (audioTracks == null || audioTracks.Length == 0) return false;
+
+                var prefAudio = audioTracks.FirstOrDefault(t => t.Id != -1 && IsPreferredLanguageTrack(t.Name));
+                if (prefAudio.Name == null) return true;
+
+                var currentAudio = audioTracks.FirstOrDefault(t => t.Id == _mediaPlayer.AudioTrack);
+                if (currentAudio.Name != null && currentAudio.Id == prefAudio.Id) return true;
+
+                TorrentStreamingService.Instance.LogPlaybackEvent(
+                    $"player: VLC preferred audio id={prefAudio.Id} name={prefAudio.Name}");
+                _mediaPlayer.SetAudioTrack(prefAudio.Id);
+                return false;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
         private void ApplyVlcDefaultEnglishTracks()
         {
             if (_disposed || _mediaPlayer == null) return;
             try
             {
-                var audioTracks = _mediaPlayer.AudioTrackDescription;
-                if (audioTracks != null && audioTracks.Length > 0)
-                {
-                    var currentAudio = audioTracks.FirstOrDefault(t => t.Id == _mediaPlayer.AudioTrack);
-                    if (currentAudio.Id <= 0 || !IsPreferredLanguageTrack(currentAudio.Name))
-                    {
-                        var prefAudio = audioTracks.FirstOrDefault(t => t.Id != -1 && IsPreferredLanguageTrack(t.Name));
-                        if (prefAudio.Id > 0)
-                        {
-                            _mediaPlayer.SetAudioTrack(prefAudio.Id);
-                        }
-                    }
-                }
+                ApplyVlcPreferredAudioTrack();
 
                 if (!_subtitlePreferenceApplied)
                 {
@@ -989,7 +1109,7 @@ namespace NuvioXbox.Views
                     if (spuTracks != null && spuTracks.Length > 0)
                     {
                         var prefSub = spuTracks.FirstOrDefault(t => t.Id != -1 && IsPreferredLanguageTrack(t.Name));
-                        if (prefSub.Id > 0)
+                        if (prefSub.Name != null)
                         {
                             _mediaPlayer.SetSpu(prefSub.Id);
                             LoadSubtitleOffsetFor(prefSub.Name);
@@ -1081,11 +1201,17 @@ namespace NuvioXbox.Views
             {
                 // Explicit preferred language (Settings) wins; legacy "eng"
                 // default and "system" both follow the Xbox/PC system language.
+                // Only an exact two-letter code counts as explicit: the
+                // settings combo writes two-letter codes, and it displays
+                // "System" for any unmatched legacy value (e.g. "it-IT") —
+                // the player must agree with that display instead of
+                // treating such a value as an explicit preference.
                 string prefLang = SettingsService.Instance.Settings.PreferredSubtitleLanguage;
-                string tag = (!string.IsNullOrWhiteSpace(prefLang)
-                              && !string.Equals(prefLang, "system", StringComparison.OrdinalIgnoreCase)
-                              && !string.Equals(prefLang, "eng", StringComparison.OrdinalIgnoreCase))
-                    ? prefLang
+                string normalized = prefLang?.Trim().ToLowerInvariant() ?? string.Empty;
+                bool isExplicitCode = normalized.Length == 2 &&
+                    normalized.All(ch => ch >= 'a' && ch <= 'z');
+                string tag = isExplicitCode
+                    ? normalized
                     : GlobalizationPreferences.Languages?.FirstOrDefault();
                 if (!string.IsNullOrWhiteSpace(tag))
                 {
@@ -1131,6 +1257,8 @@ namespace NuvioXbox.Views
 
             _systemLangTokens = tokens;
             _systemLangVlcArg = string.Join(",", ordered);
+            TorrentStreamingService.Instance.LogPlaybackEvent(
+                $"player: language pref stored={SettingsService.Instance.Settings.PreferredSubtitleLanguage} tokens={_systemLangVlcArg}");
         }
 
         private bool IsPreferredLanguageTrack(string value)
@@ -1821,6 +1949,7 @@ namespace NuvioXbox.Views
             _playbackStarted = false;
             _appliedInitialSeek = false;
             _appliedDefaultTracks = false;
+            _userSelectedNativeAudioIndex = -1;
             _subtitlePreferenceApplied = false;
             _nativeFallbackTriggered = false;
             _nativeExternalSubRequested = false;
@@ -1989,7 +2118,8 @@ namespace NuvioXbox.Views
                 }
                 else if (choice.IsAudio && choice.TrackId.HasValue && choice.TrackId.Value >= 0 && choice.TrackId.Value < _nativeItem.AudioTracks.Count)
                 {
-                    _nativeItem.AudioTracks.SelectedIndex = choice.TrackId.Value;
+                    _userSelectedNativeAudioIndex = choice.TrackId.Value;
+                    _ = SetNativeAudioTrackAsync(choice.TrackId.Value);
                 }
                 else if (choice.TrackId.HasValue && choice.TrackId.Value >= 0 && choice.TrackId.Value < _nativeItem.TimedMetadataTracks.Count)
                 {

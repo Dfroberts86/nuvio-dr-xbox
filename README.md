@@ -24,6 +24,21 @@ Native C# / XAML Universal Windows Platform (UWP) port of [NuvioMedia/NuvioTV](h
 5. **Option B — Package `.msix` for Xbox Device Portal / `WinAppDeployCmd`**:
    - Right-click `Nuvio DR` → **Publish → Create App Packages → Sideloading** (`x64`).
    - Upload the generated `.msix` and `Dependencies\x64` packages via Xbox Device Portal (`https://<xbox-ip>:11443`) or deploy with `WinAppDeployCmd`.
+   - Note: the MSBuild `_Test` MSIX is unsigned (`AppxPackageSigningEnabled=false`); sign it with the `CN=NuvioXboxDev` cert (`signtool sign /fd SHA256 /sha1 <thumbprint>`) before portal install.
+
+6. **Option C — Loose deploy via WinAppDeployCmd (recommended for updates; preserves login/data)**:
+   - Build Release, then copy + register the loose layout with the VS deployment tool (no PIN needed once the device is paired/discovery-enabled):
+     - `WinAppDeployCmd deployfiles -file NuvioXbox\bin\x64\Release\ilc\AppxManifest.xml -remotedeploydir NuvioXbox -ip <xbox-ip>`
+     - `WinAppDeployCmd registerfiles -remotedeploydir NuvioXbox -ip <xbox-ip>`
+   - Verified to preserve sign-in and app data across updates (same mechanism as VS F5 Remote Machine deploy).
+   - ⚠️ Do **not** substitute the Device Portal REST loose flow (`POST /api/app/packagemanager/upload` + `POST /api/app/packagemanager/register`) for updates: that register endpoint **wipes package data** (observed: addons reset to defaults, progress deleted, signed out). It remains fine for a first install on a clean console.
+
+### Preserving login & data across updates
+
+- Login tokens/profiles live in `LocalSettings`; settings, addons, library and progress are JSON files in `LocalFolder` (`LocalState`: `nuvio_settings.json`, `nuvio_addons.json`, `nuvio_progress_*.json`). All of it sits in the per-user package data folder keyed by package family (`NuvioMedia.NuvioXbox_3qjdmx82m2dbr`), which stays stable as long as the manifest `Identity Name`/`Publisher` never change.
+- **In-place updates preserve data:** VS/WinAppDeployCmd loose deploy over an existing loose install (Options A/C), local `Add-AppxPackage -Register` on PC, and packaged-over-packaged updates. The Device Portal REST `register` endpoint does **not** preserve data (see Option C warning).
+- **Uninstall deletes package data** (login included). The OS also blocks packaged↔loose conversion while the other kind is registered, so converting requires an uninstall — treat that as a one-time, data-losing migration.
+- Before any uninstall/conversion, back up via Device Portal file API (`GET /api/filesystem/apps/files?knownfolderid=LocalAppData&packagefullname=<full name>` to list, `GET /api/filesystem/apps/file?...&filename=<name>&path=\LocalState\` to download) — copy `LocalState\*.json` and the `Settings` folder (LocalSettings/login).
 
 ## Release Notes
 See [CHANGELOG.md](CHANGELOG.md).

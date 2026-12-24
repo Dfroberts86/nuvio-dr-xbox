@@ -83,20 +83,5 @@
 
         <!-- Main Content Host -->
         <Frame x:Name="ContentFrame" Grid.Column="1" Navigated="ContentFrame_Navigated" />
-
-        <!-- Xbox button prompts (visual only; hidden on player/profile picker) -->
-        <Border x:Name="PromptHints"
-                Grid.Column="1"
-                VerticalAlignment="Bottom"
-                HorizontalAlignment="Left"
-                Margin="48,0,0,27"
-                Background="#99000000"
-                CornerRadius="8"
-                Padding="10,4"
-                IsHitTestVisible="False">
-            <TextBlock Text="A Select    B Back    Y Search    View Sidebar"
-                       FontSize="12"
-                       Foreground="{StaticResource NuvioTextSecondaryBrush}" />
-        </Border>
     </Grid>
 </Page>
