@@ -43,8 +43,6 @@
                 x:Name="LibraryGrid"
                 SelectionMode="None"
                 IsItemClickEnabled="True"
-                ScrollViewer.VerticalScrollBarVisibility="Disabled"
-                ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                 ItemClick="LibraryGrid_ItemClick"
                 KeyDown="LibraryGrid_KeyDown">
                 <GridView.ItemContainerStyle>

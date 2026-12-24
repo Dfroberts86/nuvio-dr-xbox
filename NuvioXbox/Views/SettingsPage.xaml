@@ -9,7 +9,7 @@
          WATCH (Content Discovery, Playback, Subtitles) /
          SERVICES (Integration, Tracking) / SYSTEM (Advanced, About).
          Xbox/UWP-specific settings are kept and noted where they differ. -->
-    <ScrollViewer VerticalScrollBarVisibility="Disabled">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Padding="48,28,48,48" Spacing="26" MaxWidth="920" HorizontalAlignment="Left">
 
             <TextBlock Text="Settings" Foreground="White" FontSize="32" FontWeight="Bold" />

@@ -26,8 +26,6 @@
                 x:Name="DiscoverGrid"
                 SelectionMode="None"
                 IsItemClickEnabled="True"
-                ScrollViewer.VerticalScrollBarVisibility="Disabled"
-                ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                 ItemClick="DiscoverGrid_ItemClick">
                 <GridView.ItemContainerStyle>
                     <Style TargetType="GridViewItem">

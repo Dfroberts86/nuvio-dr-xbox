@@ -6,7 +6,7 @@
     Background="{StaticResource NuvioBackgroundBrush}"
     NavigationCacheMode="Required">
 
-    <ScrollViewer x:Name="HomeScrollViewer" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled">
+    <ScrollViewer x:Name="HomeScrollViewer" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Padding="48,27,48,48" Spacing="28">
 
             <!-- Hero Spotlight -->
@@ -63,13 +63,11 @@
                 </StackPanel>
                 <ListView
                     x:Name="ContinueWatchingList"
-                    IsTabStop="False"
                     SelectionMode="None"
                     IsItemClickEnabled="True"
                     ItemClick="ContinueWatchingList_ItemClick"
                     KeyDown="ContinueWatchingList_KeyDown"
-                    ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                    ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                    ScrollViewer.HorizontalScrollBarVisibility="Auto">
                     <ListView.ItemsPanel>
                         <ItemsPanelTemplate>
                             <ItemsStackPanel Orientation="Horizontal" />
@@ -116,12 +114,10 @@
                             <TextBlock Text="{x:Bind Title}" Foreground="White" FontSize="22" FontWeight="SemiBold" />
                             <ListView
                                 ItemsSource="{x:Bind Items}"
-                                IsTabStop="False"
                                 SelectionMode="None"
                                 IsItemClickEnabled="True"
                                 ItemClick="CatalogItem_Click"
-                                ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                                ScrollViewer.HorizontalScrollBarVisibility="Auto">
                                 <ListView.ItemsPanel>
                                     <ItemsPanelTemplate>
                                         <ItemsStackPanel Orientation="Horizontal" />

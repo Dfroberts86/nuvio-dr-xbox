@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using NuvioXbox.Models;
 using NuvioXbox.Services;
@@ -165,7 +165,7 @@ namespace NuvioXbox.Views
             {
                 var menuItem = new MenuFlyoutItem
                 {
-                    Text = (current == status ? "✓  " : "     ") + LibraryStatus.Label(status)
+                    Text = (current == status ? "âœ“  " : "     ") + LibraryStatus.Label(status)
                 };
                 if (current == status) currentStatusItem = menuItem;
                 menuItem.Click += async (s, ev) =>
@@ -184,7 +184,7 @@ namespace NuvioXbox.Views
 
             flyout.Items.Add(new MenuFlyoutSeparator());
 
-            var removeItem = new MenuFlyoutItem { Text = "✕  Remove from Library" };
+            var removeItem = new MenuFlyoutItem { Text = "âœ•  Remove from Library" };
             removeItem.Click += async (s, ev) =>
             {
                 await SettingsService.Instance.ToggleLibraryAsync(item);

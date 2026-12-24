@@ -39,7 +39,7 @@
                 Click="SearchButton_Click" />
         </Grid>
 
-        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Disabled">
+        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
             <StackPanel Spacing="18">
                 <StackPanel x:Name="SearchLoadingPanel" Orientation="Horizontal" Spacing="10" Visibility="Collapsed">
                     <ProgressRing IsActive="True" Width="22" Height="22" Foreground="{StaticResource NuvioAccentBrush}" />
@@ -80,8 +80,7 @@
                                     SelectionMode="None"
                                     IsItemClickEnabled="True"
                                     ItemClick="ResultItem_Click"
-                                    ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                    ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                                    ScrollViewer.HorizontalScrollBarVisibility="Auto">
                                     <ListView.ItemsPanel>
                                         <ItemsPanelTemplate>
                                             <ItemsStackPanel Orientation="Horizontal" />

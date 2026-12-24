@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
@@ -15,7 +15,7 @@ namespace NuvioXbox.Views
     {
         public Addon Addon { get; set; }
         public AddonCatalogDescriptor Catalog { get; set; }
-        public string Display => $"{Catalog.Name} ({Catalog.Type}) — {Addon.Name}";
+        public string Display => $"{Catalog.Name} ({Catalog.Type}) â€” {Addon.Name}";
         public override string ToString() => Display;
     }
 

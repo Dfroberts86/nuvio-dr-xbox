@@ -45,7 +45,7 @@
                 x:Name="AddonsScrollViewer"
                 Grid.Row="2"
                 IsTabStop="False"
-                VerticalScrollBarVisibility="Disabled"
+                VerticalScrollBarVisibility="Auto"
                 HorizontalScrollBarVisibility="Disabled"
                 XYFocusKeyboardNavigation="Enabled"
                 XYFocusDownNavigationStrategy="Projection"
