@@ -17,7 +17,7 @@
             </Border.Background>
         </Border>
 
-        <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <ScrollViewer VerticalScrollBarVisibility="Disabled">
             <StackPanel Padding="48,28,48,48" Spacing="24">
 
                 <Button Content="← Back" Style="{StaticResource NuvioSecondaryButtonStyle}" HorizontalAlignment="Left" Click="BackButton_Click" />
@@ -57,7 +57,7 @@
                         x:Name="SeasonsList"
                         SelectionMode="Single"
                         SelectionChanged="SeasonsList_SelectionChanged"
-                        ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                        ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                         ScrollViewer.VerticalScrollBarVisibility="Disabled">
                         <ListView.ItemsPanel>
                             <ItemsPanelTemplate>
