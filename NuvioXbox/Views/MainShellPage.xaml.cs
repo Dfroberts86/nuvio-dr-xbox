@@ -61,6 +61,7 @@ namespace NuvioXbox.Views
         private bool _sidebarExpanded;
         private bool _updatePromptShown;
         private long _lastBackHandledTick;
+        private long _lastSuccessfulBackTick;
 
         public MainShellPage()
         {
@@ -82,9 +83,12 @@ namespace NuvioXbox.Views
             // element (or nowhere), after which XY gamepad navigation is dead.
             // If a directional/A press arrives while focus is not on an
             // interactive control inside the frame, restore focus to the
-            // page's first focusable element.
+            // page's first focusable element. Never while a popup/dialog is
+            // open: dialog buttons live in the popup root (not a shell-page
+            // subtree), so recovery would yank focus behind the dialog.
             var vk = e.VirtualKey;
-            if (vk == Windows.System.VirtualKey.GamepadDPadLeft || vk == Windows.System.VirtualKey.GamepadDPadRight ||
+            if (!HasOpenPopups() &&
+                (vk == Windows.System.VirtualKey.GamepadDPadLeft || vk == Windows.System.VirtualKey.GamepadDPadRight ||
                 vk == Windows.System.VirtualKey.GamepadDPadUp || vk == Windows.System.VirtualKey.GamepadDPadDown ||
                 vk == Windows.System.VirtualKey.GamepadLeftThumbstickLeft || vk == Windows.System.VirtualKey.GamepadLeftThumbstickRight ||
                 vk == Windows.System.VirtualKey.GamepadLeftThumbstickUp || vk == Windows.System.VirtualKey.GamepadLeftThumbstickDown ||
@@ -93,7 +97,7 @@ namespace NuvioXbox.Views
                 vk == Windows.System.VirtualKey.GamepadA ||
                 vk == Windows.System.VirtualKey.NavigationLeft || vk == Windows.System.VirtualKey.NavigationRight ||
                 vk == Windows.System.VirtualKey.NavigationUp || vk == Windows.System.VirtualKey.NavigationDown ||
-                vk == Windows.System.VirtualKey.NavigationAccept)
+                vk == Windows.System.VirtualKey.NavigationAccept))
             {
                 var focusedEl = Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() as DependencyObject;
                 if (!IsNavigableFocus(focusedEl))
@@ -135,6 +139,15 @@ namespace NuvioXbox.Views
             {
                 // Let the system close flyouts / dialogs first.
                 if (!HasOpenPopups() && HandleBackNavigation())
+                {
+                    e.Handled = true;
+                }
+                else if (!HasOpenPopups() && IsStragglerBack())
+                {
+                    Services.P2PDiagnostics.Log("[input] back straggler swallowed (corewindow)");
+                    e.Handled = true;
+                }
+                else if (!HasOpenPopups() && HandleTopLevelBack())
                 {
                     e.Handled = true;
                 }
@@ -370,7 +383,83 @@ namespace NuvioXbox.Views
         private void OnBackRequested(object sender, BackRequestedEventArgs e)
         {
             if (HasOpenPopups()) return;
-            e.Handled = HandleBackNavigation();
+            if (HandleBackNavigation())
+            {
+                e.Handled = true;
+                return;
+            }
+            if (IsStragglerBack())
+            {
+                Services.P2PDiagnostics.Log("[input] back straggler swallowed (backrequested)");
+                e.Handled = true;
+                return;
+            }
+            if (HandleTopLevelBack())
+            {
+                e.Handled = true;
+            }
+        }
+
+        // The second firing of the same B press (CoreWindow KeyDown and
+        // BackRequested both fire) can arrive >100ms later, while the
+        // navigation it triggered is still in flight: page type and
+        // CanGoBack no longer describe the pre-press screen, and leaving the
+        // event unhandled lets the system close the app. Swallow stragglers
+        // for a short window after a successful back navigation.
+        private bool IsStragglerBack()
+        {
+            long now = Environment.TickCount;
+            return _lastSuccessfulBackTick != 0 &&
+                   unchecked(now - _lastSuccessfulBackTick) < 1000;
+        }
+
+        // At a top-level section with nowhere to go back to: Home asks for
+        // exit confirmation; any other top-level section goes to Home.
+        private bool HandleTopLevelBack()
+        {
+            var t = ContentFrame.CurrentSourcePageType;
+            if (t == typeof(HomePage))
+            {
+                ShowCloseConfirmationAsync();
+                return true;
+            }
+            if (t == typeof(SearchPage) || t == typeof(DiscoverPage) ||
+                t == typeof(LibraryPage) || t == typeof(AddonManagerPage) ||
+                t == typeof(SettingsPage))
+            {
+                NavigateSection("Home");
+                return true;
+            }
+            return false;
+        }
+
+        private bool _closeDialogShown;
+
+        private async void ShowCloseConfirmationAsync()
+        {
+            if (_closeDialogShown) return;
+            _closeDialogShown = true;
+            try
+            {
+                var dialog = new ContentDialog
+                {
+                    Title = "Close Nuvio?",
+                    Content = "Are you sure you want to close the app?",
+                    PrimaryButtonText = "Close",
+                    SecondaryButtonText = "Cancel"
+                };
+                if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+                {
+                    Application.Current.Exit();
+                }
+            }
+            catch
+            {
+            }
+            finally
+            {
+                _closeDialogShown = false;
+            }
         }
 
         private bool HandleBackNavigation()
@@ -386,12 +475,14 @@ namespace NuvioXbox.Views
 
             if (ContentFrame.Content is PlayerPage player && player.HandleBackPressed())
             {
+                _lastSuccessfulBackTick = now;
                 return true;
             }
 
             if (ContentFrame.CanGoBack)
             {
                 ContentFrame.GoBack();
+                _lastSuccessfulBackTick = now;
                 return true;
             }
 
