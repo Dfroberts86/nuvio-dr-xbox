@@ -41,7 +41,7 @@ namespace NuvioXbox.Views
                 ThemeCombo.SelectedItem = s.Theme;
                 AmoledToggle.IsOn = s.AmoledMode;
 
-                var engines = new[] { "Auto (Native + VLC Fallback)", "VLC", "Native" };
+                var engines = new[] { "Auto (VLC + Native Fallback)", "VLC", "Native" };
                 PlayerEngineCombo.ItemsSource = engines;
                 if (string.Equals(s.PlayerEnginePreference, "VLC", StringComparison.OrdinalIgnoreCase))
                     PlayerEngineCombo.SelectedIndex = 1;

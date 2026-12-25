@@ -2,6 +2,24 @@
 
 All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file.
 
+## [1.9.1] - 2026-12-25
+
+### Improved
+- **VLC is now the default player** (Settings → Playback → “Auto (VLC + Native Fallback)”): Auto starts in VLC and falls back to the Native player once if VLC fails to start; the OSD engine button still switches manually.
+- **B button behavior**: on top-level screens other than Home, B now goes to Home; on Home it asks for exit confirmation (“Close Nuvio?”). Navigation from a title via B no longer risks closing the app, and dialog focus stays inside dialogs.
+
+### Fixed
+- **Default audio language**: VLC now retries the preferred-audio selection until the track list is populated, and track Id 0 is no longer excluded; the language preference only counts exact two-letter codes as explicit (matching what the settings combo displays). Native selects the preferred track while Paused before first playback, which MediaPlayer honors.
+- **Dialog navigation**: D-pad/joystick moves between dialog buttons instead of yanking focus to the page behind.
+
+### Added
+- **Settings Pass 2**: Auto-Skip Intro and Auto-Skip Outro/Credits toggles (VLC chapter-based), and a Network Buffer (seconds) setting for VLC streaming cache.
+- **Check for Updates** (Settings → About) with a Home prompt when a newer GitHub release is available.
+- Developer credit: Dfroberts86 (About page and package publisher).
+
+### Removed
+- D-pad/arrow Left/Right seeking in the player (OSD buttons navigate when the OSD is open; ±30s buttons and LB/RB seek remain).
+
 ## [1.9.0] - 2026-12-22
 
 Ported from **NuvioTV 1.2.0-beta.9** (focus/badge correctness fixes):

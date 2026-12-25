@@ -54,6 +54,8 @@ namespace NuvioXbox.Views
         private MediaPlaybackItem _nativeItem;
         private DispatcherTimer _nativeVideoWatchdogTimer;
         private bool _useNativeEngine = true;
+        private bool _engineFallbackUsed;
+        private bool _vlcHasPlayed;
         private bool _nativeFallbackTriggered;
         private bool _nativeExternalSubRequested;
         private bool _nativeMediaOpened;
@@ -135,6 +137,8 @@ namespace NuvioXbox.Views
             _playbackStarted = false;
             _appliedInitialSeek = false;
             _appliedDefaultTracks = false;
+            _engineFallbackUsed = false;
+            _vlcHasPlayed = false;
             _userSelectedNativeAudioIndex = -1;
             _subtitlePreferenceApplied = false;
             _nativeFallbackTriggered = false;
@@ -192,9 +196,10 @@ namespace NuvioXbox.Views
             }
             else
             {
-                // Prefer VLC for local P2P streams because VLC honors a 12-second read-ahead cache,
-                // whereas Windows Media Foundation treats 127.0.0.1 as zero-latency and barely buffers.
-                _useNativeEngine = !hasProxyHeaders && !isLocalP2P;
+                // Auto: VLC is the default player (better track switching,
+                // subtitle sync, and format handling on Xbox); Native is the
+                // automatic backup if VLC fails to start.
+                _useNativeEngine = false;
             }
             UpdateEngineButtonLabel();
             UpdateFullscreenButtonLabel();
@@ -586,6 +591,14 @@ namespace NuvioXbox.Views
         private void SwitchToVlcFallback(string message)
         {
             if (_disposed) return;
+            if (_engineFallbackUsed)
+            {
+                BufferingPanel.Visibility = Visibility.Visible;
+                BufferingText.Text = "Playback error. Try another stream source.";
+                return;
+            }
+            _engineFallbackUsed = true;
+            _vlcHasPlayed = false;
             long currentMs = GetCurrentPositionMs();
             if (currentMs > 5000) _resumeOverrideMs = currentMs;
 
@@ -604,6 +617,33 @@ namespace NuvioXbox.Views
             NativeVideoView.Visibility = Visibility.Collapsed;
             VideoView.Visibility = Visibility.Visible;
             TryStartPlayback();
+        }
+
+        private bool SwitchToNativeFallback(string message)
+        {
+            if (_disposed || _engineFallbackUsed) return false;
+            _engineFallbackUsed = true;
+
+            long currentMs = GetCurrentPositionMs();
+            if (currentMs > 5000) _resumeOverrideMs = currentMs;
+
+            CleanupVlcOnly();
+            _useNativeEngine = true;
+            _playbackStarted = false;
+            _appliedInitialSeek = false;
+            _appliedDefaultTracks = false;
+            _subtitlePreferenceApplied = false;
+            _vlcAppliedExternalSubUrl = null;
+            _vlcHasPlayed = false;
+
+            UpdateEngineButtonLabel();
+            UpdateFullscreenButtonLabel();
+            BufferingPanel.Visibility = Visibility.Visible;
+            BufferingText.Text = message;
+            VideoView.Visibility = Visibility.Collapsed;
+            NativeVideoView.Visibility = Visibility.Visible;
+            TryStartPlayback();
+            return true;
         }
 
         private void StartVlcPlayback(Uri streamUri)
@@ -710,6 +750,9 @@ namespace NuvioXbox.Views
                 };
                 _mediaPlayer.EncounteredError += (s, ev) => RunOnUiSafe(() =>
                 {
+                    if (!_vlcHasPlayed &&
+                        SwitchToNativeFallback("VLC playback failed to start, switching to Native..."))
+                        return;
                     BufferingPanel.Visibility = Visibility.Visible;
                     BufferingText.Text = "Playback error. Try another stream source.";
                 });
@@ -739,8 +782,11 @@ namespace NuvioXbox.Views
             }
             catch (Exception ex)
             {
-                BufferingPanel.Visibility = Visibility.Visible;
-                BufferingText.Text = $"Player failed to start: {ex.Message}";
+                if (!SwitchToNativeFallback("VLC player failed to start, switching to Native..."))
+                {
+                    BufferingPanel.Visibility = Visibility.Visible;
+                    BufferingText.Text = $"Player failed to start: {ex.Message}";
+                }
             }
         }
 
@@ -771,6 +817,7 @@ namespace NuvioXbox.Views
             try
             {
                 if (_disposed || _mediaPlayer == null) return;
+                _vlcHasPlayed = true;
                 if (TorrentStreamingService.IsLocalTorrentUrl(_args?.StreamUrl))
                 {
                     TorrentStreamingService.Instance.LogPlaybackEvent("player: VLC reported Playing");
@@ -1880,6 +1927,8 @@ namespace NuvioXbox.Views
             _appliedInitialSeek = false;
             _appliedDefaultTracks = false;
             _userSelectedNativeAudioIndex = -1;
+            _engineFallbackUsed = false;
+            _vlcHasPlayed = false;
             _subtitlePreferenceApplied = false;
             _nativeFallbackTriggered = false;
             _nativeExternalSubRequested = false;
