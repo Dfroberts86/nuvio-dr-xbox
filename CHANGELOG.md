@@ -2,6 +2,11 @@
 
 All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file.
 
+## [1.9.4] - 2026-12-25
+
+### Added
+- **Update notification with What's New**: the update dialog (and Settings → About status) now shows the release notes. On PC the dialog offers **Update Now**, which downloads the release MSIX inside the app and opens the installer (sign-in and data preserved on in-place upgrade); on Xbox it opens the release page for sideloading.
+
 ## [1.9.3] - 2026-12-25
 
 ### Added
