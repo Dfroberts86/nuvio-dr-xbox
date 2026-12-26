@@ -27,6 +27,8 @@ namespace NuvioXbox.Views
         {
             base.OnNavigatedTo(e);
             _args = e.Parameter as DetailNavigationArgs;
+            Services.P2PDiagnostics.Log(
+                $"[detail] navigatedTo id={_args?.Id} type={_args?.Type} focusEp={_args?.FocusEpisodeId} preview={_args?.Preview != null}");
             if (_args == null) return;
 
             if (_args.Preview != null)
@@ -35,14 +37,17 @@ namespace NuvioXbox.Views
             }
 
             await LoadMetaAsync();
+            Services.P2PDiagnostics.Log("[detail] LoadMetaAsync returned");
         }
 
         private void ApplyPreview(MetaPreview preview)
         {
+            Services.P2PDiagnostics.Log("[detail] ApplyPreview start");
             TitleText.Text = preview.Name;
             DescriptionText.Text = preview.Description ?? string.Empty;
             SetImage(PosterImage, preview.Poster, false);
             SetImage(BackdropImage, preview.DisplayBackdrop, true);
+            Services.P2PDiagnostics.Log("[detail] ApplyPreview done");
         }
 
         private async Task LoadMetaAsync()
@@ -58,6 +63,8 @@ namespace NuvioXbox.Views
                     DetailLoading.Visibility = Visibility.Visible;
                 }
                 _meta = await fetchTask;
+                Services.P2PDiagnostics.Log(
+                    $"[detail] meta fetch done null={_meta == null} videos={_meta?.Videos?.Count}");
                 if (_meta == null && _args.Preview != null)
                 {
                     _meta = new Meta
@@ -89,6 +96,7 @@ namespace NuvioXbox.Views
 
         private void RenderMeta(Meta meta)
         {
+            Services.P2PDiagnostics.Log("[detail] RenderMeta start");
             TitleText.Text = meta.Name;
             DescriptionText.Text = meta.Description ?? string.Empty;
             SetImage(PosterImage, meta.Poster, false);
@@ -123,6 +131,7 @@ namespace NuvioXbox.Views
                     }
                     ep.HideThumbnailAsSpoiler = blurUnwatched && !ep.IsWatched && ep.ProgressRatio < 0.05;
                 }
+                Services.P2PDiagnostics.Log("[detail] episode progress applied");
 
                 _seasonGroups = meta.Videos
                     .Where(v => (v.Season ?? 0) > 0)
@@ -156,6 +165,8 @@ namespace NuvioXbox.Views
                     SeasonsList.SelectedIndex = selectedSeasonIdx;
                     EpisodesList.ItemsSource = _seasonGroups[selectedSeasonIdx].ToList();
                 }
+                Services.P2PDiagnostics.Log(
+                    $"[detail] seasons/episodes set groups={_seasonGroups.Count} selected={selectedSeasonIdx}");
                 EpisodesSection.Visibility = Visibility.Visible;
                 PlayPrimaryButton.Content = GetPrimaryPlayLabel();
             }
@@ -177,6 +188,7 @@ namespace NuvioXbox.Views
 
         private async System.Threading.Tasks.Task FocusEpisodeAfterRender(VideoEpisode episode)
         {
+            Services.P2PDiagnostics.Log("[detail] FocusEpisodeAfterRender start");
             try
             {
                 await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Low, () =>

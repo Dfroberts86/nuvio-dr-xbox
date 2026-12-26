@@ -2,6 +2,11 @@
 
 All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file.
 
+## [1.9.6] - 2026-12-25
+
+### Added
+- Diagnostic tracing for a title-specific Detail-page crash investigation (no user-facing changes).
+
 ## [1.9.5] - 2026-12-25
 
 ### Changed
