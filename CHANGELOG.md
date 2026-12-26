@@ -2,6 +2,11 @@
 
 All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file.
 
+## [1.9.5] - 2026-12-25
+
+### Changed
+- Branding updated to “Nuvio for Xbox (Dev Mode) and PC” (About page, package description, README/GitHub). Release MSIX assets are now signed for the in-app PC updater.
+
 ## [1.9.4] - 2026-12-25
 
 ### Added
