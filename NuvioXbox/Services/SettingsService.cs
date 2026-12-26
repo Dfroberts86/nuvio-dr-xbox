@@ -324,6 +324,117 @@ namespace NuvioXbox.Services
             await SaveAddonsAsync();
         }
 
+        // Canonical remote key mirroring upstream WatchProgressSyncService:
+        // series episodes are keyed per-episode, everything else by content id.
+        internal static string ProgressKeyFor(WatchProgressItem p)
+        {
+            if (p == null || string.IsNullOrWhiteSpace(p.ContentId)) return null;
+            bool series = string.Equals(p.ContentType, "series", StringComparison.OrdinalIgnoreCase) ||
+                          string.Equals(p.ContentType, "tv", StringComparison.OrdinalIgnoreCase);
+            if (series && p.Season.HasValue && p.Episode.HasValue)
+                return $"{p.ContentId}_s{p.Season.Value}e{p.Episode.Value}";
+            return p.ContentId;
+        }
+
+        private void QueuePushProgress(WatchProgressItem item)
+        {
+            try { _ = NuvioAccountService.Instance.PushWatchProgressAsync(new[] { item }, ActiveProfileIndex); }
+            catch { }
+        }
+
+        private void QueueDeleteProgress(List<string> keys)
+        {
+            if (keys == null || keys.Count == 0) return;
+            try { _ = NuvioAccountService.Instance.DeleteWatchProgressAsync(keys, ActiveProfileIndex); }
+            catch { }
+        }
+
+        // Merges remote progress (no metadata) into the local list for the
+        // active profile, keeping the newer entry per episode and preserving
+        // locally cached title/artwork. Returns entries lacking a title so
+        // the caller can enrich them from addon metadata.
+        public async Task<List<WatchProgressItem>> MergeRemoteWatchProgressAsync(
+            List<WatchProgressItem> remote, int profileId)
+        {
+            var needsEnrichment = new List<WatchProgressItem>();
+            if (remote == null || remote.Count == 0 || profileId != ActiveProfileIndex)
+                return needsEnrichment;
+
+            var changedEntries = new List<WatchProgressItem>();
+            bool libraryChanged = false;
+            await _ioLock.WaitAsync();
+            try
+            {
+                foreach (var entry in remote)
+                {
+                    if (entry == null || string.IsNullOrWhiteSpace(entry.ContentId)) continue;
+
+                    var local = WatchProgress.FirstOrDefault(p =>
+                        string.Equals(p.ContentId, entry.ContentId, StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(p.VideoId ?? string.Empty, entry.VideoId ?? string.Empty, StringComparison.OrdinalIgnoreCase));
+
+                    if (local == null)
+                    {
+                        WatchProgress.Insert(0, entry);
+                        changedEntries.Add(entry);
+                        if (string.IsNullOrWhiteSpace(entry.Title)) needsEnrichment.Add(entry);
+                    }
+                    else if (entry.LastWatchedUtc > local.LastWatchedUtc)
+                    {
+                        entry.Title = string.IsNullOrWhiteSpace(entry.Title) ? local.Title : entry.Title;
+                        entry.Poster = entry.Poster ?? local.Poster;
+                        entry.Backdrop = entry.Backdrop ?? local.Backdrop;
+                        entry.EpisodeTitle = entry.EpisodeTitle ?? local.EpisodeTitle;
+                        WatchProgress.Remove(local);
+                        WatchProgress.Insert(0, entry);
+                        changedEntries.Add(entry);
+                        if (string.IsNullOrWhiteSpace(entry.Title)) needsEnrichment.Add(entry);
+                    }
+                }
+
+                if (changedEntries.Count > 0)
+                {
+                    WatchProgress = WatchProgress
+                        .OrderByDescending(p => p.LastWatchedUtc)
+                        .Take(MaxWatchProgressItems)
+                        .ToList();
+                    await WriteJsonAsync(ProgressFileNameFor(ActiveProfileIndex), WatchProgress);
+                    foreach (var e in changedEntries)
+                    {
+                        if (ApplyPlaybackToLibrary(e)) libraryChanged = true;
+                    }
+                    if (libraryChanged)
+                    {
+                        await WriteJsonAsync(LibraryFileNameFor(ActiveProfileIndex), Library);
+                    }
+                }
+            }
+            finally
+            {
+                _ioLock.Release();
+            }
+
+            if (changedEntries.Count > 0)
+            {
+                ProgressChanged?.Invoke(this, EventArgs.Empty);
+                if (libraryChanged) LibraryChanged?.Invoke(this, EventArgs.Empty);
+            }
+            return needsEnrichment;
+        }
+
+        public async Task SaveWatchProgressAsync()
+        {
+            await _ioLock.WaitAsync();
+            try
+            {
+                await WriteJsonAsync(ProgressFileNameFor(ActiveProfileIndex), WatchProgress);
+            }
+            finally
+            {
+                _ioLock.Release();
+            }
+        }
+
         public async Task UpsertWatchProgressAsync(WatchProgressItem progress)
         {
             if (progress == null || string.IsNullOrWhiteSpace(progress.ContentId)) return;
@@ -355,6 +466,7 @@ namespace NuvioXbox.Services
             {
                 _ioLock.Release();
             }
+            QueuePushProgress(progress);
             ProgressChanged?.Invoke(this, EventArgs.Empty);
             if (libraryChanged) LibraryChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -384,6 +496,13 @@ namespace NuvioXbox.Services
                 string.Equals(p.VideoId, videoId, StringComparison.OrdinalIgnoreCase));
         }
 
+        public WatchProgressItem GetProgressForEpisodeByNumber(string contentId, int season, int episode)
+        {
+            return WatchProgress.FirstOrDefault(p =>
+                string.Equals(p.ContentId, contentId, StringComparison.OrdinalIgnoreCase) &&
+                p.Season == season && p.Episode == episode);
+        }
+
         public List<WatchProgressItem> GetContinueWatching()
         {
             // One entry per series: keep only the most recently watched
@@ -399,9 +518,17 @@ namespace NuvioXbox.Services
 
         public async Task RemoveWatchProgressAsync(string contentId, string videoId)
         {
+            var removedKeys = new List<string>();
             await _ioLock.WaitAsync();
             try
             {
+                removedKeys = WatchProgress
+                    .Where(p =>
+                        string.Equals(p.ContentId, contentId, StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(p.VideoId, videoId, StringComparison.OrdinalIgnoreCase))
+                    .Select(ProgressKeyFor)
+                    .Where(k => k != null)
+                    .ToList();
                 int removed = WatchProgress.RemoveAll(p =>
                     string.Equals(p.ContentId, contentId, StringComparison.OrdinalIgnoreCase) &&
                     string.Equals(p.VideoId, videoId, StringComparison.OrdinalIgnoreCase));
@@ -414,16 +541,19 @@ namespace NuvioXbox.Services
             {
                 _ioLock.Release();
             }
+            QueueDeleteProgress(removedKeys);
             ProgressChanged?.Invoke(this, EventArgs.Empty);
         }
 
         public async Task ClearAllWatchProgressAsync()
         {
+            var clearKeys = new List<string>();
             await _ioLock.WaitAsync();
             try
             {
                 if (WatchProgress.Count > 0)
                 {
+                    clearKeys = WatchProgress.Select(ProgressKeyFor).Where(k => k != null).ToList();
                     WatchProgress.Clear();
                     await WriteJsonAsync(ProgressFileNameFor(ActiveProfileIndex), WatchProgress);
                 }
@@ -432,11 +562,13 @@ namespace NuvioXbox.Services
             {
                 _ioLock.Release();
             }
+            QueueDeleteProgress(clearKeys);
             ProgressChanged?.Invoke(this, EventArgs.Empty);
         }
 
         public async Task ResetWatchProgressAsync(string contentId, string videoId)
         {
+            string resetKey = null;
             await _ioLock.WaitAsync();
             try
             {
@@ -445,6 +577,7 @@ namespace NuvioXbox.Services
                     string.Equals(p.VideoId, videoId, StringComparison.OrdinalIgnoreCase));
                 if (item != null)
                 {
+                    resetKey = ProgressKeyFor(item);
                     item.PositionMs = 0;
                     item.LastWatchedUtc = DateTimeOffset.UtcNow;
                     await WriteJsonAsync(ProgressFileNameFor(ActiveProfileIndex), WatchProgress);
@@ -454,12 +587,14 @@ namespace NuvioXbox.Services
             {
                 _ioLock.Release();
             }
+            if (resetKey != null) QueueDeleteProgress(new List<string> { resetKey });
             ProgressChanged?.Invoke(this, EventArgs.Empty);
         }
 
         public async Task MarkWatchProgressCompletedAsync(string contentId, string videoId)
         {
             bool libraryChanged = false;
+            WatchProgressItem completedItem = null;
             await _ioLock.WaitAsync();
             try
             {
@@ -468,6 +603,7 @@ namespace NuvioXbox.Services
                     string.Equals(p.VideoId, videoId, StringComparison.OrdinalIgnoreCase));
                 if (item != null)
                 {
+                    completedItem = item;
                     if (item.DurationMs <= 0) item.DurationMs = 1000;
                     item.PositionMs = item.DurationMs;
                     item.LastWatchedUtc = DateTimeOffset.UtcNow;
@@ -486,6 +622,7 @@ namespace NuvioXbox.Services
             {
                 _ioLock.Release();
             }
+            if (completedItem != null) QueuePushProgress(completedItem);
             ProgressChanged?.Invoke(this, EventArgs.Empty);
             if (libraryChanged) LibraryChanged?.Invoke(this, EventArgs.Empty);
         }

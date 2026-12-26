@@ -115,7 +115,7 @@ namespace NuvioXbox.Views
                 bool blurUnwatched = SettingsService.Instance.Settings.BlurUnwatchedEpisodes;
                 foreach (var ep in meta.Videos)
                 {
-                    var prog = SettingsService.Instance.GetProgressForEpisode(meta.Id, ep.Id);
+                    var prog = GetEpisodeProgress(ep);
                     if (prog != null)
                     {
                         ep.ProgressRatio = prog.ProgressRatio;
@@ -234,7 +234,7 @@ namespace NuvioXbox.Views
             bool blurUnwatched = SettingsService.Instance.Settings.BlurUnwatchedEpisodes;
             foreach (var ep in _meta.Videos)
             {
-                var prog = SettingsService.Instance.GetProgressForEpisode(_meta.Id, ep.Id);
+                var prog = GetEpisodeProgress(ep);
                 ep.ProgressRatio = prog?.ProgressRatio ?? 0;
                 ep.IsWatched = prog?.IsCompleted == true;
                 ep.HideThumbnailAsSpoiler = blurUnwatched && !ep.IsWatched && ep.ProgressRatio < 0.05;
@@ -288,7 +288,7 @@ namespace NuvioXbox.Views
             bool allCompleted = true;
             foreach (var ep in episodes)
             {
-                var prog = SettingsService.Instance.GetProgressForEpisode(_meta.Id, ep.Id);
+                var prog = GetEpisodeProgress(ep);
                 if (prog == null) { allCompleted = false; continue; }
                 if (prog.PositionMs > 0 || prog.IsCompleted) anyProgress = true;
                 if (!prog.IsCompleted) allCompleted = false;
@@ -306,10 +306,25 @@ namespace NuvioXbox.Views
             }
         }
 
+        private WatchProgressItem GetEpisodeProgress(VideoEpisode ep)
+        {
+            if (ep == null || _meta == null) return null;
+            var byId = GetEpisodeProgress(ep);
+            if (byId != null) return byId;
+            // Synced progress from another device/addon may key episodes by
+            // season/episode numbers rather than this addon's episode ids.
+            if (ep.Season.HasValue && ep.Episode.HasValue)
+                return SettingsService.Instance.GetProgressForEpisodeByNumber(
+                    _meta.Id, ep.Season.Value, ep.Episode.Value);
+            return null;
+        }
+
         /// <summary>
         /// The episode the primary Play button should launch: the most recently
-        /// partially watched episode if one exists, else the first episode that
-        /// hasn't been completed, else the first episode (rewatch).
+        /// partially watched episode if one exists, else the episode after the
+        /// most recently completed one (continue where the viewer left off,
+        /// even if earlier episodes are unwatched), else the first episode
+        /// that hasn't been completed, else the first episode (rewatch).
         /// </summary>
         private VideoEpisode GetPrimaryEpisode()
         {
@@ -319,21 +334,35 @@ namespace NuvioXbox.Views
 
             VideoEpisode bestPartial = null;
             DateTimeOffset bestPartialTime = DateTimeOffset.MinValue;
+            VideoEpisode mostRecentCompleted = null;
+            DateTimeOffset mostRecentCompletedTime = DateTimeOffset.MinValue;
             foreach (var ep in ordered)
             {
-                var prog = SettingsService.Instance.GetProgressForEpisode(_meta.Id, ep.Id);
-                if (prog != null && !prog.IsCompleted && prog.PositionMs > 5000 &&
+                var prog = GetEpisodeProgress(ep);
+                if (prog == null) continue;
+                if (!prog.IsCompleted && prog.PositionMs > 5000 &&
                     prog.LastWatchedUtc > bestPartialTime)
                 {
                     bestPartial = ep;
                     bestPartialTime = prog.LastWatchedUtc;
                 }
+                else if (prog.IsCompleted && prog.LastWatchedUtc > mostRecentCompletedTime)
+                {
+                    mostRecentCompleted = ep;
+                    mostRecentCompletedTime = prog.LastWatchedUtc;
+                }
             }
             if (bestPartial != null) return bestPartial;
 
+            if (mostRecentCompleted != null)
+            {
+                int idx = ordered.IndexOf(mostRecentCompleted);
+                if (idx >= 0 && idx + 1 < ordered.Count) return ordered[idx + 1];
+            }
+
             foreach (var ep in ordered)
             {
-                var prog = SettingsService.Instance.GetProgressForEpisode(_meta.Id, ep.Id);
+                var prog = GetEpisodeProgress(ep);
                 if (prog == null || !prog.IsCompleted) return ep;
             }
             return ordered[0];

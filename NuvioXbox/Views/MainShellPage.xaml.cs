@@ -373,6 +373,7 @@ namespace NuvioXbox.Views
                         {
                             await account.PullProfilesAsync();
                             await account.PullProfileAddonsAsync();
+                            await account.PullAndMergeWatchProgressAsync();
                         }
                         catch
                         {

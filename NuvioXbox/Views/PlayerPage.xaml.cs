@@ -888,7 +888,7 @@ namespace NuvioXbox.Views
             {
                 SetKeepScreenAwake(false);
                 if (_disposed) return;
-                await SaveProgressAsync(isStopping: true);
+                await SaveProgressAsync(isStopping: true, ended: true);
                 if (SettingsService.Instance.Settings.AutoPlayNextEpisode && TryGetNextEpisode(out var nextEp))
                 {
                     MainShellPage.Current.NavigateToStreams(new StreamNavigationArgs
@@ -1587,12 +1587,34 @@ namespace NuvioXbox.Views
             }
         }
 
-        private async Task SaveProgressAsync(bool isStopping)
+        private async Task SaveProgressAsync(bool isStopping, bool ended = false)
         {
             if (_args == null) return;
             long pos = GetCurrentPositionMs();
             long dur = GetCurrentDurationMs();
             if (pos <= 0 || dur <= 0) return;
+
+            if (ended)
+            {
+                // At natural end the player's clock has already reset
+                // (VLC Time returns ~0); saving that would overwrite the
+                // correct near-end position with a near-zero one.
+                pos = dur;
+            }
+            else if (isStopping)
+            {
+                // Safety net: a stopping save must never regress a completed
+                // entry back to near-zero (e.g. exiting after the player
+                // already reset its clock at end-of-stream).
+                string contentKey = _args.Meta?.Id ?? _args.VideoId;
+                var existing = SettingsService.Instance.GetProgressForEpisode(contentKey, _args.VideoId);
+                if (existing != null && existing.DurationMs > 0 &&
+                    existing.PositionMs >= (long)(existing.DurationMs * 0.9) &&
+                    pos < existing.DurationMs / 2)
+                {
+                    pos = existing.PositionMs;
+                }
+            }
 
             await SettingsService.Instance.UpsertWatchProgressAsync(new WatchProgressItem
             {

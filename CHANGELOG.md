@@ -2,6 +2,15 @@
 
 All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file.
 
+## [1.9.3] - 2026-12-25
+
+### Added
+- **Continue Watching syncs across devices** via your Nuvio account (same account and profile): progress pulls on sign-in/launch/profile switch and pushes on every save; removals and resets sync too. (1.9.2.0 was an internal test build for this and is not a public release.)
+
+### Fixed
+- **Primary Play continues from the last watched episode**: after finishing an episode, Play now offers the next episode even if earlier episodes are unwatched (previously it fell back to Play First Episode). Progress matching also falls back to season/episode numbers for synced entries.
+- **Episode completion at natural end**: the saved position no longer regresses to ~0 when the player resets its clock at end-of-stream, so finished episodes stay marked completed.
+
 ## [1.9.1] - 2026-12-25
 
 ### Improved

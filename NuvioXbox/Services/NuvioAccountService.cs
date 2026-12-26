@@ -228,6 +228,7 @@ namespace NuvioXbox.Services
             }
             await SettingsService.Instance.SwitchProfileAsync(ActiveProfileIndex);
             try { await PullProfileAddonsAsync(); } catch { }
+            try { await PullAndMergeWatchProgressAsync(); } catch { }
             AccountChanged?.Invoke(this, EventArgs.Empty);
         }
 
@@ -402,6 +403,7 @@ namespace NuvioXbox.Services
             await SettingsService.Instance.SwitchProfileAsync(profileIndex);
             AccountChanged?.Invoke(this, EventArgs.Empty);
             await PullProfileAddonsAsync();
+            await PullAndMergeWatchProgressAsync();
         }
 
         private int AddonsProfileIndex()
@@ -447,6 +449,144 @@ namespace NuvioXbox.Services
             finally
             {
                 _applyingRemote = false;
+            }
+        }
+
+        // ---------- Watch progress cloud sync (mirrors upstream
+        // WatchProgressSyncService snapshot pull/push) ----------
+
+        public async Task PullAndMergeWatchProgressAsync()
+        {
+            if (!IsSignedIn) return;
+            try
+            {
+                int profileId = ActiveProfileIndex;
+                var rows = await RpcAsync("sync_pull_watch_progress", new JObject
+                {
+                    ["p_profile_id"] = profileId
+                }) as JArray;
+                if (rows == null || rows.Count == 0) return;
+
+                var remote = new List<WatchProgressItem>();
+                foreach (var row in rows.OfType<JObject>())
+                {
+                    string contentId = row.Value<string>("content_id");
+                    if (string.IsNullOrWhiteSpace(contentId)) continue;
+                    long lastWatchedMs = row.Value<long?>("last_watched") ?? 0;
+                    remote.Add(new WatchProgressItem
+                    {
+                        ContentId = contentId,
+                        ContentType = row.Value<string>("content_type") ?? "movie",
+                        VideoId = row.Value<string>("video_id") ?? string.Empty,
+                        Season = row.Value<int?>("season"),
+                        Episode = row.Value<int?>("episode"),
+                        PositionMs = row.Value<long?>("position") ?? 0,
+                        DurationMs = row.Value<long?>("duration") ?? 0,
+                        LastWatchedUtc = lastWatchedMs > 0
+                            ? DateTimeOffset.FromUnixTimeMilliseconds(lastWatchedMs)
+                            : DateTimeOffset.UtcNow,
+                        Title = string.Empty
+                    });
+                }
+
+                var needsMeta = await SettingsService.Instance
+                    .MergeRemoteWatchProgressAsync(remote, profileId);
+                try { P2PDiagnostics.Log($"[sync] watch progress pulled={remote.Count} new={needsMeta.Count}"); } catch { }
+
+                if (needsMeta.Count > 0)
+                {
+                    int enriched = 0;
+                    foreach (var item in needsMeta.Take(20))
+                    {
+                        try
+                        {
+                            var meta = await AddonService.Instance.GetMetaAsync(item.ContentType, item.ContentId);
+                            if (meta != null)
+                            {
+                                item.Title = meta.Name ?? item.Title;
+                                item.Poster = meta.Poster ?? item.Poster;
+                                item.Backdrop = meta.DisplayBackdrop ?? item.Backdrop;
+                                enriched++;
+                            }
+                        }
+                        catch { }
+                    }
+                    if (enriched > 0)
+                    {
+                        await SettingsService.Instance.SaveWatchProgressAsync();
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                try { P2PDiagnostics.Log($"[sync] watch progress pull failed {ex.Message}"); } catch { }
+            }
+        }
+
+        public async Task PushWatchProgressAsync(IEnumerable<WatchProgressItem> entries, int profileId)
+        {
+            try
+            {
+                if (!IsSignedIn || entries == null) return;
+
+                var payload = new JArray();
+                foreach (var p in entries)
+                {
+                    if (p == null || string.IsNullOrWhiteSpace(p.ContentId)) continue;
+                    if (p.PositionMs <= 1 && p.DurationMs > 0 && p.DurationMs <= 1) continue;
+
+                    var obj = new JObject
+                    {
+                        ["content_id"] = p.ContentId,
+                        ["content_type"] = p.ContentType,
+                        ["video_id"] = p.VideoId ?? string.Empty,
+                        ["position"] = p.PositionMs,
+                        ["duration"] = p.DurationMs,
+                        ["last_watched"] = p.LastWatchedUtc.ToUnixTimeMilliseconds(),
+                        ["progress_key"] = SettingsService.ProgressKeyFor(p)
+                    };
+                    if (p.Season.HasValue) obj["season"] = p.Season.Value;
+                    if (p.Episode.HasValue) obj["episode"] = p.Episode.Value;
+                    payload.Add(obj);
+                }
+                if (payload.Count == 0) return;
+
+                await RpcAsync("sync_push_watch_progress", new JObject
+                {
+                    ["p_entries"] = payload,
+                    ["p_profile_id"] = profileId,
+                    ["p_origin_client_id"] = ClientId()
+                });
+            }
+            catch (Exception ex)
+            {
+                try { P2PDiagnostics.Log($"[sync] watch progress push failed {ex.Message}"); } catch { }
+            }
+        }
+
+        public async Task DeleteWatchProgressAsync(IEnumerable<string> keys, int profileId)
+        {
+            try
+            {
+                if (!IsSignedIn || keys == null) return;
+
+                var payload = new JArray();
+                foreach (var key in keys.Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    if (!string.IsNullOrWhiteSpace(key)) payload.Add(key);
+                }
+                if (payload.Count == 0) return;
+
+                await RpcAsync("sync_delete_watch_progress", new JObject
+                {
+                    ["p_keys"] = payload,
+                    ["p_profile_id"] = profileId,
+                    ["p_origin_client_id"] = ClientId()
+                });
+            }
+            catch (Exception ex)
+            {
+                try { P2PDiagnostics.Log($"[sync] watch progress delete failed {ex.Message}"); } catch { }
             }
         }
 
