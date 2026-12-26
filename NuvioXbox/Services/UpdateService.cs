@@ -1,8 +1,12 @@
 using System;
+using System.Linq;
 using System.Net.Http;
+using System.Text;
 using System.Threading.Tasks;
 using Windows.ApplicationModel;
+using Windows.Storage;
 using Windows.System;
+using Windows.System.Profile;
 using Windows.UI.Xaml.Controls;
 using Newtonsoft.Json.Linq;
 
@@ -14,6 +18,9 @@ namespace NuvioXbox.Services
         public string LatestVersionText { get; set; } = string.Empty;
         public string ReleaseName { get; set; } = string.Empty;
         public string ReleaseUrl { get; set; } = string.Empty;
+        public string ReleaseBody { get; set; } = string.Empty;
+        public string AssetName { get; set; } = string.Empty;
+        public string AssetDownloadUrl { get; set; } = string.Empty;
     }
 
     public static class UpdateService
@@ -69,6 +76,22 @@ namespace NuvioXbox.Services
                         string tag = (string)json["tag_name"] ?? string.Empty;
                         info.ReleaseName = (string)json["name"] ?? tag;
                         info.ReleaseUrl = (string)json["html_url"] ?? string.Empty;
+                        info.ReleaseBody = (string)json["body"] ?? string.Empty;
+
+                        var assets = json["assets"] as JArray;
+                        if (assets != null)
+                        {
+                            foreach (var asset in assets.OfType<JObject>())
+                            {
+                                string assetName = asset.Value<string>("name") ?? string.Empty;
+                                if (assetName.EndsWith(".msix", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    info.AssetName = assetName;
+                                    info.AssetDownloadUrl = asset.Value<string>("browser_download_url") ?? string.Empty;
+                                    break;
+                                }
+                            }
+                        }
 
                         var latest = ParseVersion(tag);
                         info.LatestVersionText = latest != null
@@ -88,23 +111,50 @@ namespace NuvioXbox.Services
             return info;
         }
 
-        // Returns true if the user chose to open the release page.
+        public static bool IsPcDevice()
+        {
+            try
+            {
+                string family = AnalyticsInfo.VersionInfo.DeviceFamily ?? string.Empty;
+                return string.Equals(family, "Windows.Desktop", StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
+
+        // Returns true if the user chose to act on the update (download/install
+        // on PC, or opened the release page).
         public static async Task<bool> ShowUpdatePromptAsync(UpdateInfo info)
         {
             if (info == null || string.IsNullOrEmpty(info.ReleaseUrl)) return false;
 
+            bool pc = IsPcDevice();
+            string notes = SanitizeReleaseNotes(info.ReleaseBody);
+            var content = new StringBuilder();
+            content.Append($"{info.ReleaseName} ({info.LatestVersionText}) is available.\n");
+            content.Append($"You have {CurrentVersionText}.");
+            if (!string.IsNullOrWhiteSpace(notes))
+            {
+                content.Append($"\n\nWhat's new:\n{notes}");
+            }
+            content.Append(pc
+                ? "\n\nUpdate Now downloads the release and opens the installer. Your sign-in and data are preserved."
+                : "\n\nOpen Release Page downloads the MSIX to sideload in Device Portal / WinAppDeployCmd.");
+
             var dialog = new ContentDialog
             {
                 Title = "Update available",
-                Content = $"{info.ReleaseName} ({info.LatestVersionText}) is available.\n" +
-                          $"You have {CurrentVersionText}.\n\n" +
-                          "Open the release page to download the new MSIX and sideload it (Xbox Dev Mode).",
-                PrimaryButtonText = "Open Release Page",
+                Content = content.ToString(),
+                PrimaryButtonText = pc ? "Update Now" : "Open Release Page",
                 SecondaryButtonText = "Later"
             };
 
             var result = await dialog.ShowAsync();
             if (result != ContentDialogResult.Primary) return false;
+
+            if (pc && await DownloadAndInstallAsync(info))
+            {
+                return true;
+            }
 
             try
             {
@@ -115,6 +165,93 @@ namespace NuvioXbox.Services
                 P2PDiagnostics.Log($"[update] launch release page failed {ex.Message}");
                 return false;
             }
+        }
+
+        // PC only: download the release MSIX into LocalFolder\Updates and
+        // open it with the OS installer (App Installer handles in-place
+        // upgrade, preserving sign-in/data). Returns true if the installer
+        // was launched.
+        public static async Task<bool> DownloadAndInstallAsync(UpdateInfo info)
+        {
+            if (info == null || string.IsNullOrWhiteSpace(info.AssetDownloadUrl)) return false;
+            try
+            {
+                P2PDiagnostics.Log($"[update] downloading asset {info.AssetName}");
+                byte[] bytes;
+                using (var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) })
+                using (var response = await http.GetAsync(new Uri(info.AssetDownloadUrl)))
+                {
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        P2PDiagnostics.Log($"[update] asset download HTTP {(int)response.StatusCode}");
+                        return false;
+                    }
+                    bytes = await response.Content.ReadAsByteArrayAsync();
+                }
+
+                var folder = await ApplicationData.Current.LocalFolder
+                    .CreateFolderAsync("Updates", CreationCollisionOption.OpenIfExists);
+                string fileName = string.IsNullOrWhiteSpace(info.AssetName) ? "NuvioXbox.msix" : info.AssetName;
+                var file = await folder.CreateFileAsync(fileName, CreationCollisionOption.ReplaceExisting);
+                await FileIO.WriteBytesAsync(file, bytes);
+
+                P2PDiagnostics.Log($"[update] downloaded {bytes.Length} bytes, launching installer");
+                return await Launcher.LaunchFileAsync(file);
+            }
+            catch (Exception ex)
+            {
+                P2PDiagnostics.Log($"[update] download/install failed {ex.Message}");
+                return false;
+            }
+        }
+
+        private static string SanitizeReleaseNotes(string body)
+        {
+            if (string.IsNullOrWhiteSpace(body)) return string.Empty;
+            try
+            {
+                string text = body.Replace("\r\n", "\n").Replace("\r", "\n");
+                var sb = new StringBuilder();
+                int blankRun = 0;
+                foreach (string rawLine in text.Split('\n'))
+                {
+                    string line = rawLine.Trim();
+                    // Strip markdown link/image syntax, keep link text.
+                    while (true)
+                    {
+                        int open = line.IndexOf("](");
+                        if (open < 0) break;
+                        int close = line.IndexOf(')', open);
+                        if (close < 0) break;
+                        int start = line.LastIndexOf('[', open);
+                        if (start < 0) break;
+                        line = line.Substring(0, start) + line.Substring(start + 1, open - start - 1) +
+                               line.Substring(close + 1);
+                    }
+                    bool bullet = line.StartsWith("- ", StringComparison.Ordinal) ||
+                                  line.StartsWith("* ", StringComparison.Ordinal);
+                    line = line.Replace("**", string.Empty)
+                               .Replace("__", string.Empty)
+                               .Replace("`", string.Empty)
+                               .TrimStart('#', ' ', '*', '+')
+                               .Trim();
+                    if (bullet)
+                        line = "* " + line.TrimStart('-', ' ').Trim();
+                    if (line.Length == 0)
+                    {
+                        blankRun++;
+                        if (blankRun > 1) continue;
+                        sb.Append("\n");
+                        continue;
+                    }
+                    blankRun = 0;
+                    sb.Append(line).Append("\n");
+                    if (sb.Length > 1200) break;
+                }
+                string result = sb.ToString().Trim();
+                return result.Length > 1200 ? result.Substring(0, 1200).TrimEnd() + "..." : result;
+            }
+            catch { return string.Empty; }
         }
 
         private static Version ParseVersion(string tag)
