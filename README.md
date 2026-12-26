@@ -1,6 +1,6 @@
-# Nuvio DR — Xbox Dev Mode (UWP)
+# Nuvio DR — Xbox Dev Mode and PC (UWP)
 
-Native C# / XAML Universal Windows Platform (UWP) port of [NuvioMedia/NuvioTV](https://github.com/NuvioMedia/NuvioTV) designed for **Xbox One / Xbox Series X|S Developer Mode**.
+Native C# / XAML Universal Windows Platform (UWP) port of [NuvioMedia/NuvioTV](https://github.com/NuvioMedia/NuvioTV) designed for **Xbox One / Xbox Series X|S Developer Mode and Windows PC**.
 
 ## Features
 - **Stremio Addon Protocol**: Install, toggle, reorder, and query Stremio addons (`manifest.json`, `catalog`, `meta`, `stream`, `subtitles`), with progressive stream loading and inline `/meta/` stream fallback.
@@ -24,7 +24,7 @@ Native C# / XAML Universal Windows Platform (UWP) port of [NuvioMedia/NuvioTV](h
 5. **Option B — Package `.msix` for Xbox Device Portal / `WinAppDeployCmd`**:
    - Right-click `Nuvio DR` → **Publish → Create App Packages → Sideloading** (`x64`).
    - Upload the generated `.msix` and `Dependencies\x64` packages via Xbox Device Portal (`https://<xbox-ip>:11443`) or deploy with `WinAppDeployCmd`.
-   - Note: the MSBuild `_Test` MSIX is unsigned (`AppxPackageSigningEnabled=false`); sign it with the `CN=NuvioXboxDev` cert (`signtool sign /fd SHA256 /sha1 <thumbprint>`) before portal install.
+   - Note: the MSBuild `_Test` MSIX is unsigned (`AppxPackageSigningEnabled=false`); sign it with the `CN=NuvioXboxDev` cert (`signtool sign /fd SHA256 /sha1 <thumbprint>`) before portal install **and before publishing it as a GitHub release asset** — the in-app PC updater downloads the asset and opens it with the OS installer, which rejects unsigned packages. PC users also need that cert trusted once in `LocalMachine\TrustedPeople` (in-app updates then upgrade in place, preserving sign-in/data). Xbox updates do not use the packaged installer (loose deploy via WinAppDeployCmd, Option C).
 
 6. **Option C — Loose deploy via WinAppDeployCmd (recommended for updates; preserves login/data)**:
    - Build Release, then copy + register the loose layout with the VS deployment tool (no PIN needed once the device is paired/discovery-enabled):

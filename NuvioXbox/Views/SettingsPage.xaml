@@ -197,7 +197,7 @@
                     <Button x:Name="CheckUpdatesButton" Content="Check for Updates" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="CheckUpdates_Click" HorizontalAlignment="Left" Margin="0,6,0,0" />
                     <TextBlock x:Name="UpdateStatusText" Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" Text="" />
                     <TextBlock Text="Developed by Dfroberts86" Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
-                    <TextBlock Text="Nuvio for Xbox (Dev Mode) — ported from NuvioMedia/NuvioTV to native UWP C# / XAML with LibVLCSharp." Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
+                    <TextBlock Text="Nuvio for Xbox (Dev Mode) and PC — ported from NuvioMedia/NuvioTV to native UWP C# / XAML with LibVLCSharp." Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
                     <TextBlock Text="Upstream NuvioTV is GPL-3.0. This port is based on NuvioTV v1.1.1 and selected 1.2.0 beta features. Third-party components include LibVLCSharp, MonoTorrent and Newtonsoft.Json." Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
                 </StackPanel>
             </Border>
