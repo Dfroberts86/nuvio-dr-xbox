@@ -7,6 +7,11 @@ All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file
 ### Added
 - Diagnostic tracing for a title-specific Detail-page crash investigation (no user-facing changes).
 
+## [1.9.9] - 2026-12-25
+
+### Fixed
+- **Crash when opening series title screens**: a self-recursive progress lookup introduced with the Play Next matching change overflowed the stack on the first episode (e.g. Harry Potter). Fixed; title screens open normally. (1.9.6.0–1.9.8.0 were internal diagnostic builds for this investigation.)
+
 ## [1.9.5] - 2026-12-25
 
 ### Changed

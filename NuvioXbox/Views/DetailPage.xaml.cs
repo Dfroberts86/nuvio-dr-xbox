@@ -99,8 +99,11 @@ namespace NuvioXbox.Views
             Services.P2PDiagnostics.Log("[detail] RenderMeta start");
             TitleText.Text = meta.Name;
             DescriptionText.Text = meta.Description ?? string.Empty;
+            Services.P2PDiagnostics.Log("[detail] RenderMeta text set");
             SetImage(PosterImage, meta.Poster, false);
+            Services.P2PDiagnostics.Log("[detail] RenderMeta poster set");
             SetImage(BackdropImage, meta.DisplayBackdrop, true);
+            Services.P2PDiagnostics.Log("[detail] RenderMeta backdrop set");
 
             var info = new List<string>();
             if (!string.IsNullOrWhiteSpace(meta.ReleaseInfo)) info.Add(meta.ReleaseInfo);
@@ -114,8 +117,11 @@ namespace NuvioXbox.Views
             if (meta.Cast.Count > 0) credits.Add("Cast: " + string.Join(", ", meta.Cast.Take(5).Select(c => c.Name)));
             CreditsText.Text = string.Join("\n", credits);
 
+            Services.P2PDiagnostics.Log("[detail] RenderMeta info/credits built");
             UpdateLibraryButton();
+            Services.P2PDiagnostics.Log("[detail] RenderMeta library button updated");
             UpdateWatchedButton();
+            Services.P2PDiagnostics.Log("[detail] RenderMeta watched button updated");
 
             VideoEpisode focusEpisode = null;
             if (meta.IsSeries && meta.Videos.Count > 0)
@@ -123,13 +129,19 @@ namespace NuvioXbox.Views
                 bool blurUnwatched = SettingsService.Instance.Settings.BlurUnwatchedEpisodes;
                 foreach (var ep in meta.Videos)
                 {
+                    Services.P2PDiagnostics.Log($"[detail] RenderMeta ep start id={ep.Id}");
                     var prog = GetEpisodeProgress(ep);
+                    Services.P2PDiagnostics.Log(
+                        $"[detail] RenderMeta ep prog id={ep.Id} found={prog != null} pos={prog?.PositionMs} dur={prog?.DurationMs} s={prog?.Season} e={prog?.Episode}");
                     if (prog != null)
                     {
                         ep.ProgressRatio = prog.ProgressRatio;
+                        Services.P2PDiagnostics.Log("[detail] RenderMeta ep ratio set");
                         ep.IsWatched = prog.IsCompleted;
+                        Services.P2PDiagnostics.Log("[detail] RenderMeta ep watched set");
                     }
                     ep.HideThumbnailAsSpoiler = blurUnwatched && !ep.IsWatched && ep.ProgressRatio < 0.05;
+                    Services.P2PDiagnostics.Log("[detail] RenderMeta ep spoiler set");
                 }
                 Services.P2PDiagnostics.Log("[detail] episode progress applied");
 
@@ -321,7 +333,7 @@ namespace NuvioXbox.Views
         private WatchProgressItem GetEpisodeProgress(VideoEpisode ep)
         {
             if (ep == null || _meta == null) return null;
-            var byId = GetEpisodeProgress(ep);
+            var byId = SettingsService.Instance.GetProgressForEpisode(_meta.Id, ep.Id);
             if (byId != null) return byId;
             // Synced progress from another device/addon may key episodes by
             // season/episode numbers rather than this addon's episode ids.
