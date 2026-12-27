@@ -60,6 +60,8 @@ namespace NuvioXbox.Views
         private string _activeSection = "Home";
         private bool _sidebarExpanded;
         private bool _updatePromptShown;
+        private bool _updateCheckInFlight;
+        private Type _lastNavigatedPageType;
         private long _lastBackHandledTick;
         private long _lastSuccessfulBackTick;
         private long _lastNavigationTick;
@@ -103,8 +105,22 @@ namespace NuvioXbox.Views
                 var focusedEl = Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() as DependencyObject;
                 if (!IsNavigableFocus(focusedEl))
                 {
-                    Services.P2PDiagnostics.Log($"[input] focus recovery: key={vk} focused={(focusedEl == null ? "<null>" : focusedEl.GetType().Name)}");
-                    FocusContentArea();
+                    Control recovered = null;
+                    if (focusedEl is ItemsControl itemsControl && IsChildOf(itemsControl, ContentFrame))
+                    {
+                        recovered = FindFirstFocusableControl(itemsControl);
+                        if (recovered != null)
+                        {
+                            recovered.Focus(FocusState.Programmatic);
+                            Services.P2PDiagnostics.Log(
+                                $"[input] focus recovery: key={vk} focused=ItemsControl -> child={recovered.GetType().Name} name={recovered.Name}");
+                        }
+                    }
+                    if (recovered == null)
+                    {
+                        Services.P2PDiagnostics.Log($"[input] focus recovery: key={vk} focused={(focusedEl == null ? "<null>" : focusedEl.GetType().Name)}");
+                        FocusContentArea();
+                    }
                 }
             }
             // Xbox accelerators (Y = Search, View = nav pane, LB/RB = page
@@ -671,22 +687,43 @@ namespace NuvioXbox.Views
         private bool IsNavigableFocus(DependencyObject focusedEl)
         {
             if (focusedEl == null) return false;
-            // Anywhere on the shell page counts — including the sidebar nav
+            // Anywhere on the shell page counts - including the sidebar nav
             // buttons. Requiring ContentFrame here would yank focus back from
             // the sidebar every time the user navigates onto it.
             if (!IsChildOf(focusedEl, this)) return false;
             // Interactive controls that XY navigation can start from. Anything
             // else (Grid, ScrollViewer, Image, video surface, Page/Frame)
             // means a mouse click stranded focus where gamepad nav can't start.
-            return focusedEl is ButtonBase
-                || focusedEl is ListViewItem
-                || focusedEl is GridViewItem
-                || focusedEl is TextBox
-                || focusedEl is PasswordBox
-                || focusedEl is ComboBox
-                || focusedEl is Slider
-                || focusedEl is ToggleSwitch
-                || focusedEl is ScrollBar;
+            return IsNavigableElement(focusedEl) || focusedEl is ScrollBar;
+        }
+
+        private static bool IsNavigableElement(DependencyObject el)
+        {
+            return el is ButtonBase
+                || el is ListViewItem
+                || el is GridViewItem
+                || el is TextBox
+                || el is PasswordBox
+                || el is ComboBox
+                || el is Slider
+                || el is ToggleSwitch;
+        }
+
+        private static Control FindFirstFocusableControl(DependencyObject root)
+        {
+            if (root == null) return null;
+            if (root is Control c && !(root is ScrollBar) && IsNavigableElement(root)
+                && c.IsEnabled && c.Visibility == Visibility.Visible)
+            {
+                return c;
+            }
+            int count = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < count; i++)
+            {
+                var found = FindFirstFocusableControl(VisualTreeHelper.GetChild(root, i));
+                if (found != null) return found;
+            }
+            return null;
         }
 
         private static bool IsChildOf(DependencyObject child, DependencyObject parent)
@@ -701,9 +738,20 @@ namespace NuvioXbox.Views
 
         private void ContentFrame_Navigated(object sender, NavigationEventArgs e)
         {
+            var previousPageType = _lastNavigatedPageType;
+            _lastNavigatedPageType = e.SourcePageType;
             _lastNavigationTick = Environment.TickCount;
             Services.P2PDiagnostics.Log(
                 $"[input] navigated to={e.SourcePageType?.Name} mode={e.NavigationMode} canGo={ContentFrame.CanGoBack}");
+            Services.P2PDiagnostics.LogMemory($"[nav] navigated {e.SourcePageType?.Name} from={previousPageType?.Name ?? "none"}");
+
+            // Detail -> Home is the reported Knightfall exit: run dual heartbeats so
+            // the log shows whether the process dies, the UI thread hangs, or memory
+            // crosses the Xbox app budget in the 2-3 s after landing.
+            if (e.SourcePageType == typeof(HomePage) && previousPageType == typeof(DetailPage))
+            {
+                Services.P2PDiagnostics.StartHeartbeat("[nav] detail-home", 8000);
+            }
 
             bool isPlayer = e.SourcePageType == typeof(PlayerPage)
                             || e.SourcePageType == typeof(ProfilePickerPage);
@@ -728,30 +776,63 @@ namespace NuvioXbox.Views
 
         private async System.Threading.Tasks.Task MaybePromptForUpdateAsync()
         {
-            if (_updatePromptShown) return;
+            if (_updatePromptShown || _updateCheckInFlight) return;
+            if (DiagFlags.SkipUpdateCheck)
+            {
+                Services.P2PDiagnostics.Log("[update] skipped by SkipUpdateCheck flag");
+                return;
+            }
 
             var settings = Services.SettingsService.Instance.Settings;
             if (settings.LastUpdateCheckUtc != DateTimeOffset.MinValue &&
                 DateTimeOffset.UtcNow - settings.LastUpdateCheckUtc < TimeSpan.FromHours(24))
                 return;
 
-            var info = await Services.UpdateService.CheckAsync();
-
-            settings.LastUpdateCheckUtc = DateTimeOffset.UtcNow;
-            await Services.SettingsService.Instance.SaveSettingsAsync();
-
-            if (!info.IsUpdateAvailable) return;
-            if (string.Equals(settings.DismissedUpdateVersion, info.LatestVersionText, StringComparison.OrdinalIgnoreCase))
-                return;
-            if (ContentFrame.CurrentSourcePageType != typeof(HomePage)) return;
-            if (HasOpenPopups()) return;
-
-            _updatePromptShown = true;
-            bool opened = await Services.UpdateService.ShowUpdatePromptAsync(info);
-            if (!opened)
+            _updateCheckInFlight = true;
+            Services.P2PDiagnostics.Log("[update] check start");
+            try
             {
-                settings.DismissedUpdateVersion = info.LatestVersionText;
+                var info = await Services.UpdateService.CheckAsync();
+                Services.P2PDiagnostics.Log(
+                    $"[update] check done available={info?.IsUpdateAvailable} latest={info?.LatestVersionText} current={Services.UpdateService.CurrentVersionText}");
+
+                settings.LastUpdateCheckUtc = DateTimeOffset.UtcNow;
                 await Services.SettingsService.Instance.SaveSettingsAsync();
+
+                if (info == null || !info.IsUpdateAvailable) return;
+                if (string.Equals(settings.DismissedUpdateVersion, info.LatestVersionText, StringComparison.OrdinalIgnoreCase))
+                {
+                    Services.P2PDiagnostics.Log("[update] prompt skipped (dismissed version)");
+                    return;
+                }
+                if (ContentFrame.CurrentSourcePageType != typeof(HomePage))
+                {
+                    Services.P2PDiagnostics.Log($"[update] prompt skipped (current page={ContentFrame.CurrentSourcePageType?.Name})");
+                    return;
+                }
+                if (HasOpenPopups())
+                {
+                    Services.P2PDiagnostics.Log("[update] prompt skipped (popup open)");
+                    return;
+                }
+
+                _updatePromptShown = true;
+                Services.P2PDiagnostics.Log("[update] showing prompt");
+                bool opened = await Services.UpdateService.ShowUpdatePromptAsync(info);
+                Services.P2PDiagnostics.Log($"[update] prompt closed opened={opened}");
+                if (!opened)
+                {
+                    settings.DismissedUpdateVersion = info.LatestVersionText;
+                    await Services.SettingsService.Instance.SaveSettingsAsync();
+                }
+            }
+            catch (Exception ex)
+            {
+                Services.P2PDiagnostics.LogException("[update] check/prompt failed", ex);
+            }
+            finally
+            {
+                _updateCheckInFlight = false;
             }
         }
 
@@ -766,7 +847,9 @@ namespace NuvioXbox.Views
                     if (focused != null && IsChildOf(focused, ContentFrame))
                         return;
 
-                    var first = Windows.UI.Xaml.Input.FocusManager.FindFirstFocusableElement(ContentFrame) as Control;
+                    var first = FindFirstFocusableControl(ContentFrame) as Control;
+                    if (first == null)
+                        first = Windows.UI.Xaml.Input.FocusManager.FindFirstFocusableElement(ContentFrame) as Control;
                     first?.Focus(FocusState.Programmatic);
                 });
             }

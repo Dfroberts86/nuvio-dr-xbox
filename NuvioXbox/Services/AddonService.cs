@@ -50,7 +50,7 @@ namespace NuvioXbox.Services
             return results.Where(a => a != null).ToList();
         }
 
-        public async Task<Addon> FetchManifestAsync(string rawBaseUrl, bool forceRefresh = false)
+        public async Task<Addon> FetchManifestAsync(string rawBaseUrl, bool forceRefresh = false, Action<string> onError = null)
         {
             string baseUrl = SettingsService.CanonicalizeAddonUrl(rawBaseUrl);
             if (string.IsNullOrWhiteSpace(baseUrl)) return null;
@@ -61,22 +61,34 @@ namespace NuvioXbox.Services
             }
 
             string manifestUrl = BuildAddonUrl(baseUrl, "/manifest.json");
-            try
+            using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
             {
-                using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
-                using (var response = await _http.GetAsync(manifestUrl, cts.Token))
+                try
                 {
-                    response.EnsureSuccessStatusCode();
-                    string json = await response.Content.ReadAsStringAsync();
-                    var obj = JObject.Parse(json);
-                    var addon = ParseManifest(obj, baseUrl);
-                    _manifestCache[baseUrl] = addon;
-                    return addon;
+                    using (var response = await _http.GetAsync(manifestUrl, cts.Token))
+                    {
+                        response.EnsureSuccessStatusCode();
+                        string json = await response.Content.ReadAsStringAsync();
+                        var obj = JObject.Parse(json);
+                        var addon = ParseManifest(obj, baseUrl);
+                        _manifestCache[baseUrl] = addon;
+                        return addon;
+                    }
                 }
-            }
-            catch
-            {
-                return null;
+                catch (OperationCanceledException) when (cts.IsCancellationRequested)
+                {
+                    const string reason = "timed out after 15s";
+                    P2PDiagnostics.Log($"[addon] manifest {reason} for {UrlShapeOf(baseUrl)}");
+                    onError?.Invoke(reason);
+                    return null;
+                }
+                catch (Exception ex)
+                {
+                    string reason = string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message;
+                    P2PDiagnostics.Log($"[addon] manifest error for {UrlShapeOf(baseUrl)}: {ex.GetType().Name}: {reason}");
+                    onError?.Invoke(reason);
+                    return null;
+                }
             }
         }
 
@@ -243,13 +255,16 @@ namespace NuvioXbox.Services
                 AddonStreamsGroup group;
                 try
                 {
-                    var addon = await FetchManifestAsync(cfg.Url, forceRefresh: forceRefreshManifests);
+                    string manifestError = null;
+                    var addon = await FetchManifestAsync(cfg.Url, forceRefresh: forceRefreshManifests, onError: err => manifestError = err);
                     if (addon == null)
                     {
+                        string shape = UrlShapeOf(SettingsService.CanonicalizeAddonUrl(cfg.Url));
                         group = new AddonStreamsGroup
                         {
-                            AddonName = UrlShapeOf(SettingsService.CanonicalizeAddonUrl(cfg.Url)),
-                            ErrorMessage = "Failed to fetch manifest.json (check addon URL or network)."
+                            AddonName = shape,
+                            ErrorMessage = "Failed to fetch manifest.json" +
+                                (string.IsNullOrWhiteSpace(manifestError) ? " (check addon URL or network)." : $": {manifestError}")
                         };
                         onAddonCompleted?.Invoke(group);
                         return group;
@@ -270,6 +285,7 @@ namespace NuvioXbox.Services
                             .Distinct(StringComparer.OrdinalIgnoreCase));
                         group.ErrorMessage =
                             $"Skipped: manifest declares no stream resource (declared: {declared}) for type '{type}' / id '{videoId}'.";
+                        group.IsSkippedNonStream = true;
                         onAddonCompleted?.Invoke(group);
                         return group;
                     }
@@ -435,7 +451,8 @@ namespace NuvioXbox.Services
             return types.Count > 0 ? string.Join(",", types) : "any";
         }
 
-        // Host + first path segment + query keys only; never the token.
+        // Host + query key names only; never path segments, because token/config
+        // data is commonly carried in the first (or later) path segment.
         private static string UrlShapeOf(string baseUrl)
         {
             try
@@ -443,8 +460,8 @@ namespace NuvioXbox.Services
                 var uri = new Uri(baseUrl);
                 string[] segments = uri.AbsolutePath.Split(
                     new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
-                string shape = uri.Host + "/"
-                    + (segments.Length > 0 ? segments[0] + "/<...>" : string.Empty);
+                string shape = uri.Host
+                    + (segments.Length > 0 ? "/<...>" : string.Empty);
                 if (!string.IsNullOrEmpty(uri.Query))
                 {
                     string keys = string.Join(",", uri.Query.TrimStart('?')

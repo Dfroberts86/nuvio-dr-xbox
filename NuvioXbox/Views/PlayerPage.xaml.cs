@@ -113,6 +113,7 @@ namespace NuvioXbox.Views
         private string _systemLangVlcArg = "en,eng,english";
         private HashSet<string> _systemLangTokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "en", "eng", "english" };
         private readonly HashSet<TimedMetadataTrack> _attachedNativeSubTracks = new HashSet<TimedMetadataTrack>();
+        private int _nativeCueDiagCount;
         private readonly HashSet<string> _nativeAppliedExternalSubUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly List<IMediaCue> _activeNativeCues = new List<IMediaCue>();
         private List<NuvioXbox.Models.SubtitleTrack> _externalSubtitles = new List<NuvioXbox.Models.SubtitleTrack>();
@@ -185,6 +186,10 @@ namespace NuvioXbox.Views
             var proxyHeaders = _args.Stream?.BehaviorHints?.ProxyHeaders?.Request;
             bool hasProxyHeaders = proxyHeaders != null && proxyHeaders.Any(kv => !string.IsNullOrWhiteSpace(kv.Value));
             bool isLocalP2P = TorrentStreamingService.IsLocalTorrentUrl(_args.StreamUrl);
+            if (isLocalP2P)
+            {
+                TorrentStreamingService.Instance.FirstByteTimeout += OnP2PFirstByteTimeout;
+            }
             string enginePref = SettingsService.Instance.Settings.PlayerEnginePreference ?? "Auto";
             if (string.Equals(enginePref, "VLC", StringComparison.OrdinalIgnoreCase))
             {
@@ -280,6 +285,7 @@ namespace NuvioXbox.Views
             base.OnNavigatedFrom(e);
             Window.Current.CoreWindow.KeyDown -= CoreWindow_KeyDown;
             _disposed = true;
+            try { TorrentStreamingService.Instance.FirstByteTimeout -= OnP2PFirstByteTimeout; } catch { }
             try
             {
                 await SaveProgressAsync(isStopping: true);
@@ -287,12 +293,43 @@ namespace NuvioXbox.Views
             catch
             {
             }
+            try { Services.P2PDiagnostics.LogMemory("[player] before cleanup"); } catch { }
             CleanupPlayer();
+            try { Services.P2PDiagnostics.LogMemory("[player] after cleanup"); } catch { }
             if (TorrentStreamingService.IsLocalTorrentUrl(_args?.StreamUrl))
             {
                 await TorrentStreamingService.Instance.StopAsync();
             }
             await RestoreHdmiDisplayModeAsync();
+            try
+            {
+                Services.P2PDiagnostics.LogMemory("[player] leave after stop");
+                Services.P2PDiagnostics.TrimMemoryIfUnderPressure("[player] leave", includeMedium: true);
+                Services.P2PDiagnostics.LogMemory("[player] leave done");
+            }
+            catch
+            {
+            }
+        }
+
+        private void OnP2PFirstByteTimeout(object sender, EventArgs e)
+        {
+            RunOnUiSafe(() =>
+            {
+                try
+                {
+                    if (_disposed || _args == null) return;
+                    if (!TorrentStreamingService.IsLocalTorrentUrl(_args.StreamUrl)) return;
+                    if (_vlcHasPlayed || _nativeMediaOpened) return;
+                    Services.P2PDiagnostics.Log("[player] P2P no-first-byte timeout -> auto-fallback");
+                    StreamSelectionPage.RequestAutoFallbackAfterFailure(_args.Stream, _args.VideoId, _args.ContentType);
+                    MainShellPage.Current?.GoBack();
+                }
+                catch (Exception ex)
+                {
+                    Services.P2PDiagnostics.LogException("[player] P2P timeout handler failed", ex);
+                }
+            });
         }
 
         private void VideoView_Initialized(object sender, InitializedEventArgs e)
@@ -1419,6 +1456,7 @@ namespace NuvioXbox.Views
         private void SelectNativeSubtitleTrack(int targetIdx)
         {
             if (_nativeItem?.TimedMetadataTracks == null) return;
+            _nativeCueDiagCount = 0;
             ClearNativeSubtitleOverlay();
             for (int i = 0; i < _nativeItem.TimedMetadataTracks.Count; i++)
             {
@@ -1445,6 +1483,30 @@ namespace NuvioXbox.Views
             RunOnUiSafe(() =>
             {
                 if (!_useNativeEngine) return;
+                if (_nativeCueDiagCount < 20)
+                {
+                    _nativeCueDiagCount++;
+                    try
+                    {
+                        var cue = args.Cue;
+                        long posMs = _nativePlayer != null && _nativePlayer.PlaybackSession != null
+                            ? (long)_nativePlayer.PlaybackSession.Position.TotalMilliseconds
+                            : -1;
+                        string snip = string.Empty;
+                        if (cue is TimedTextCue ttc && ttc.Lines != null)
+                        {
+                            foreach (var line in ttc.Lines)
+                            {
+                                string cleaned = SanitizeSubtitleText(line?.Text);
+                                if (!string.IsNullOrEmpty(cleaned)) { snip = cleaned; break; }
+                            }
+                        }
+                        if (snip.Length > 70) snip = snip.Substring(0, 70);
+                        Services.P2PDiagnostics.Log(
+                            $"[subs] native cue#{_nativeCueDiagCount} start={cue.StartTime.TotalMilliseconds:F0}ms dur={cue.Duration.TotalMilliseconds:F0}ms pos={posMs}ms pos-start={posMs - (long)cue.StartTime.TotalMilliseconds}ms text={snip}");
+                    }
+                    catch { }
+                }
                 if (!_activeNativeCues.Contains(args.Cue))
                 {
                     _activeNativeCues.Add(args.Cue);
@@ -3021,6 +3083,7 @@ namespace NuvioXbox.Views
                 _nativeVideoWatchdogTimer?.Stop();
                 _nativeMediaOpened = false;
                 _nativeTrackHandlersAttached = false;
+                _nativeCueDiagCount = 0;
                 ClearNativeSubtitleOverlay();
                 foreach (var track in _attachedNativeSubTracks)
                 {

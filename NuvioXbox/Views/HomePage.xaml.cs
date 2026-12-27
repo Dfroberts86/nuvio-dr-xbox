@@ -15,6 +15,11 @@ namespace NuvioXbox.Views
     public sealed partial class HomePage : Page
     {
         private MetaPreview _heroItem;
+        private List<CatalogRow> _rows = new List<CatalogRow>();
+        private BitmapImage _heroBitmap;
+        private string _heroBitmapUrl;
+        private bool _releasedForBackground;
+        public static HomePage Instance { get; private set; }
         private bool _hasLoadedOnce;
         private bool _isActive;
         private bool _needsReload;
@@ -49,6 +54,11 @@ namespace NuvioXbox.Views
         public HomePage()
         {
             InitializeComponent();
+            Instance = this;
+            if (DiagFlags.DisableHomeCache)
+            {
+                this.NavigationCacheMode = Windows.UI.Xaml.Navigation.NavigationCacheMode.Disabled;
+            }
             SettingsService.Instance.AddonsChanged += OnAddonsChanged;
             SettingsService.Instance.ProgressChanged += OnProgressChanged;
             SettingsService.Instance.LibraryChanged += OnLibraryChanged;
@@ -102,12 +112,13 @@ namespace NuvioXbox.Views
 
         private void RefreshLibraryBadges()
         {
-            if (CatalogRowsControl.ItemsSource is IEnumerable<CatalogRow> rows)
-            {
-                foreach (var row in rows)
-                    foreach (var item in row.Items)
-                        item.RefreshLibraryBadge();
-            }
+            IEnumerable<CatalogRow> rows = _rows;
+            if ((rows == null || !rows.Any()) && CatalogRowsControl.ItemsSource is IEnumerable<CatalogRow> current)
+                rows = current;
+            if (rows == null) return;
+            foreach (var row in rows)
+                foreach (var item in row.Items)
+                    item.RefreshLibraryBadge();
         }
 
         protected override async void OnNavigatedTo(NavigationEventArgs e)
@@ -116,6 +127,12 @@ namespace NuvioXbox.Views
             _isActive = true;
             Services.P2PDiagnostics.Log(
                 $"[home] navigatedTo mode={e.NavigationMode} hasLoaded={_hasLoadedOnce} needsReload={_needsReload}");
+            if (DiagFlags.SkipHomeContent)
+            {
+                Services.P2PDiagnostics.Log("[home] SkipHomeContent flag active - leaving Home content empty");
+                StartDefaultHeroFocus();
+                return;
+            }
             RefreshContinueWatching();
             Services.P2PDiagnostics.Log("[home] cw refreshed");
             if (!_hasLoadedOnce || _needsReload)
@@ -127,13 +144,125 @@ namespace NuvioXbox.Views
                 await LoadHomeAsync(force);
                 Services.P2PDiagnostics.Log("[home] LoadHomeAsync done");
             }
+            else if (CatalogRowsControl.ItemsSource == null && (_rows.Count > 0 || _heroItem != null))
+            {
+                // The page instance is cached, but its heavy visual tree (templates,
+                // decoded bitmaps) is released on leave. Rehydrate from cached data.
+                CatalogRowsControl.ItemsSource = _rows;
+                RefreshLibraryBadges();
+                if (_heroItem != null) SetHero(_heroItem);
+                Services.P2PDiagnostics.Log($"[home] rehydrated cached rows={_rows.Count} hero={_heroItem != null}");
+                Services.P2PDiagnostics.LogMemory("[home] rehydrated");
+            }
             // Only restore the previously focused item when returning via Back;
             // sidebar/section navigation keeps the default hero focus.
             bool restored = e.NavigationMode == NavigationMode.Back && RestoreHomeFocus();
             Services.P2PDiagnostics.Log($"[home] restoreFocus restored={restored}");
             if (!restored)
             {
-                HeroPlayButton.Focus(FocusState.Programmatic);
+                StartDefaultHeroFocus();
+            }
+        }
+
+        private void StartDefaultHeroFocus()
+        {
+            bool focused = false;
+            try { focused = HeroPlayButton.Focus(FocusState.Programmatic); } catch { }
+            Services.P2PDiagnostics.Log($"[home] default hero focus={focused}");
+            if (focused) return;
+
+            _ = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Low, () =>
+            {
+                try
+                {
+                    if (!_isActive || !ShouldRetryDefaultHeroFocus()) return;
+                    try { UpdateLayout(); } catch { }
+                    bool ok = HeroPlayButton.Focus(FocusState.Programmatic);
+                    Services.P2PDiagnostics.Log($"[home] default hero focus retry1={ok}");
+                    if (!ok) _ = RetryDefaultHeroFocusAfterDelay();
+                }
+                catch { }
+            });
+        }
+
+        private async Task RetryDefaultHeroFocusAfterDelay()
+        {
+            try
+            {
+                await Task.Delay(80);
+                if (!_isActive || !ShouldRetryDefaultHeroFocus()) return;
+                try { UpdateLayout(); } catch { }
+                bool ok = HeroPlayButton.Focus(FocusState.Programmatic);
+                Services.P2PDiagnostics.Log($"[home] default hero focus retry2={ok}");
+            }
+            catch { }
+        }
+
+        private bool ShouldRetryDefaultHeroFocus()
+        {
+            try
+            {
+                var focused = Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() as DependencyObject;
+                if (focused == null) return true;
+                if (ReferenceEquals(focused, HeroPlayButton)) return true;
+                // If focus already moved to a real control inside Home (user acted), leave it.
+                return !IsDescendantOf(focused, this);
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
+        internal void ReleaseVisualsForBackground()
+        {
+            try
+            {
+                if (!_isActive || _releasedForBackground) return;
+                CatalogRowsControl.ItemsSource = null;
+                ContinueWatchingList.ItemsSource = null;
+                HeroBackdropImage.Source = null;
+                _heroBitmap = null;
+                _heroBitmapUrl = null;
+                SafeImageSourceConverter.ClearCache();
+                _releasedForBackground = true;
+                Services.P2PDiagnostics.Log("[home] released visuals for background");
+                Services.P2PDiagnostics.LogMemory("[home] background release");
+            }
+            catch (Exception ex)
+            {
+                Services.P2PDiagnostics.LogException("[home] background release failed", ex);
+            }
+        }
+
+        internal void RehydrateAfterBackground()
+        {
+            if (!_isActive || !_releasedForBackground) return;
+            _releasedForBackground = false;
+            try
+            {
+                if (DiagFlags.SkipHomeContent)
+                {
+                    Services.P2PDiagnostics.Log("[home] SkipHomeContent active; skipping resume rehydrate");
+                    return;
+                }
+                RefreshContinueWatching();
+                if (CatalogRowsControl.ItemsSource == null && (_rows.Count > 0 || _heroItem != null))
+                {
+                    CatalogRowsControl.ItemsSource = _rows;
+                    RefreshLibraryBadges();
+                    if (_heroItem != null) SetHero(_heroItem);
+                }
+                Services.P2PDiagnostics.Log($"[home] rehydrated after resume rows={_rows.Count}");
+                Services.P2PDiagnostics.LogMemory("[home] resume rehydrated");
+                if (!RestoreHomeFocus())
+                {
+                    StartDefaultHeroFocus();
+                }
+            }
+            catch (Exception ex)
+            {
+                Services.P2PDiagnostics.LogException("[home] resume rehydrate failed", ex);
             }
         }
 
@@ -224,10 +353,33 @@ namespace NuvioXbox.Views
             CaptureFocusedKeys();
             _isActive = false;
             base.OnNavigatedFrom(e);
+
+            if (DiagFlags.KeepHomeVisualsOnLeave)
+            {
+                Services.P2PDiagnostics.Log("[home] keep visuals flag active — skipping release");
+                Services.P2PDiagnostics.LogMemory("[home] leave kept");
+                return;
+            }
+
+            // Data-only cache: drop list containers, templates and decoded artwork
+            // while another page is current. The small hero bitmap is reused across
+            // returns (avoids a ~450 ms re-decode each time) and dropped on background.
+            try
+            {
+                CatalogRowsControl.ItemsSource = null;
+                ContinueWatchingList.ItemsSource = null;
+                HeroBackdropImage.Source = null;
+            }
+            catch { }
+            SafeImageSourceConverter.ClearCache();
+            Services.P2PDiagnostics.Log("[home] released visuals (cached data kept)");
+            Services.P2PDiagnostics.LogMemory("[home] leave released");
+            Services.P2PDiagnostics.TrimMemoryIfUnderPressure("[home] leave", includeMedium: true);
         }
 
         private void RefreshContinueWatching()
         {
+            if (!_isActive) return;
             // Only restore if focus was actually on a CW card when the list was
             // replaced; never steal focus from elsewhere on a background refresh.
             string focusedKey = CaptureFocusedCwKey();
@@ -243,6 +395,7 @@ namespace NuvioXbox.Views
             }
             else
             {
+                ContinueWatchingList.ItemsSource = null;
                 ContinueWatchingSection.Visibility = Visibility.Collapsed;
             }
         }
@@ -305,11 +458,20 @@ namespace NuvioXbox.Views
 
                 if (gen != _loadGeneration) return;
 
-                CatalogRowsControl.ItemsSource = rows;
-
+                _rows = rows;
                 var heroCandidate = rows.SelectMany(r => r.Items)
                     .FirstOrDefault(i => !string.IsNullOrWhiteSpace(i.Background) || !string.IsNullOrWhiteSpace(i.Poster));
+                if (heroCandidate != null) _heroItem = heroCandidate;
 
+                if (!_isActive)
+                {
+                    // Leave finished while the fetch was in flight: keep the data for
+                    // rehydration on return, but do not realize hidden visuals now.
+                    Services.P2PDiagnostics.Log($"[home] LoadHomeAsync finished inactive; cached rows={rows.Count} for rehydrate");
+                    return;
+                }
+
+                CatalogRowsControl.ItemsSource = _rows;
                 if (heroCandidate != null)
                 {
                     SetHero(heroCandidate);
@@ -357,18 +519,52 @@ namespace NuvioXbox.Views
             HeroMetaLine.Text = parts.Count > 0 ? string.Join("  •  ", parts) : fallbackType;
 
             string safeImgUrl = ImageUrlHelper.SanitizeHttpUrl(item.DisplayBackdrop);
-            if (safeImgUrl != null && Uri.TryCreate(safeImgUrl, UriKind.Absolute, out var uri))
+            if (DiagFlags.DisableHeroImage)
             {
-                HeroBackdropImage.Source = new BitmapImage
+                HeroBackdropImage.Source = null;
+                _heroBitmap = null;
+                _heroBitmapUrl = null;
+                Services.P2PDiagnostics.Log("[img] hero disabled by flag");
+            }
+            else if (safeImgUrl != null && Uri.TryCreate(safeImgUrl, UriKind.Absolute, out var uri))
+            {
+                if (_heroBitmap != null && string.Equals(_heroBitmapUrl, safeImgUrl, StringComparison.Ordinal))
                 {
-                    DecodePixelType = DecodePixelType.Physical,
-                    DecodePixelWidth = 1920,
-                    UriSource = uri
-                };
+                    HeroBackdropImage.Source = _heroBitmap;
+                    Services.P2PDiagnostics.Log("[img] home-hero cache hit");
+                }
+                else
+                {
+                    var bmp = new BitmapImage
+                    {
+                        DecodePixelType = DecodePixelType.Physical,
+                        DecodePixelWidth = 1920
+                    };
+                    bool logImage = Services.P2PDiagnostics.VerboseImageLog;
+                    if (logImage)
+                    {
+                        var sw = System.Diagnostics.Stopwatch.StartNew();
+                        bmp.ImageOpened += (s, e) =>
+                        {
+                            var b = s as BitmapImage;
+                            Services.P2PDiagnostics.LogImageEvent("home-hero", safeImgUrl, true, b?.PixelWidth ?? 0, b?.PixelHeight ?? 0, sw.ElapsedMilliseconds, null);
+                        };
+                        bmp.ImageFailed += (s, e) =>
+                        {
+                            Services.P2PDiagnostics.LogImageEvent("home-hero", safeImgUrl, false, 0, 0, sw.ElapsedMilliseconds, e?.ErrorMessage);
+                        };
+                    }
+                    bmp.UriSource = uri;
+                    _heroBitmap = bmp;
+                    _heroBitmapUrl = safeImgUrl;
+                    HeroBackdropImage.Source = bmp;
+                }
             }
             else
             {
                 HeroBackdropImage.Source = null;
+                _heroBitmap = null;
+                _heroBitmapUrl = null;
             }
         }
 
@@ -439,6 +635,77 @@ namespace NuvioXbox.Views
                     ShowContinueWatchingMenu(focused, item);
                     e.Handled = true;
                 }
+                return;
+            }
+
+            // From the Continue Watching row, Down should land on the first catalog
+            // row below. After Home rehydrates (or on a fresh page) the row below may
+            // not have realized its items yet, so XY focus fell through to the page
+            // ScrollBar instead. Drive that move explicitly.
+            if (e.Key == Windows.System.VirtualKey.GamepadDPadDown ||
+                e.Key == Windows.System.VirtualKey.GamepadLeftThumbstickDown ||
+                e.Key == Windows.System.VirtualKey.Down)
+            {
+                e.Handled = true;
+                _ = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, FocusFirstCatalogItemFromContinueWatching);
+            }
+        }
+
+        private void FocusFirstCatalogItemFromContinueWatching()
+        {
+            try
+            {
+                if (!_isActive) return;
+                CatalogRowsControl.UpdateLayout();
+                var listViews = new List<ListView>();
+                CollectListViews(CatalogRowsControl, listViews);
+                ListView target = null;
+                foreach (var lv in listViews)
+                {
+                    if (lv?.Items != null && lv.Items.Count > 0)
+                    {
+                        target = lv;
+                        break;
+                    }
+                }
+                if (target == null)
+                {
+                    Services.P2PDiagnostics.Log("[home] cw down -> no catalog row available");
+                    return;
+                }
+
+                var item = target.Items[0];
+                target.StartBringIntoView();
+                target.UpdateLayout();
+                target.ScrollIntoView(item);
+                target.UpdateLayout();
+                var container = target.ContainerFromIndex(0) as Control;
+                if (container != null)
+                {
+                    container.Focus(FocusState.Programmatic);
+                    Services.P2PDiagnostics.Log("[home] cw down -> catalog row focus container=True");
+                }
+                else
+                {
+                    // BringIntoView may need a layout pass before the first item is realized.
+                    target.Focus(FocusState.Programmatic);
+                    _ = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Low, () =>
+                    {
+                        try
+                        {
+                            if (!_isActive) return;
+                            target.UpdateLayout();
+                            var c = target.ContainerFromIndex(0) as Control;
+                            if (c != null) c.Focus(FocusState.Programmatic);
+                            Services.P2PDiagnostics.Log($"[home] cw down -> deferred catalog row focus container={c != null}");
+                        }
+                        catch { }
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                Services.P2PDiagnostics.LogException("[home] cw down focus failed", ex);
             }
         }
 

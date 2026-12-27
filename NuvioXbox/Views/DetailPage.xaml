@@ -17,119 +17,130 @@
             </Border.Background>
         </Border>
 
-        <ScrollViewer VerticalScrollBarVisibility="Auto">
-            <StackPanel Padding="48,28,48,48" Spacing="24">
+        <!-- EpisodesList is the page's only vertical scroller. Keeping the hero
+             and seasons inside its Header lets ItemsStackPanel virtualize and
+             recycle episode rows/thumbnails (previously an outer ScrollViewer
+             gave the ListView infinite height and realized every episode). -->
+        <ListView
+            x:Name="EpisodesList"
+            SelectionMode="None"
+            IsItemClickEnabled="True"
+            ItemClick="EpisodesList_ItemClick"
+            Background="Transparent"
+            ScrollViewer.VerticalScrollBarVisibility="Auto"
+            ScrollViewer.HorizontalScrollBarVisibility="Disabled">
 
-                <Button Content="← Back" Style="{StaticResource NuvioSecondaryButtonStyle}" HorizontalAlignment="Left" Click="BackButton_Click" />
+            <ListView.Header>
+                <StackPanel Padding="48,28,48,16" Spacing="24">
 
-                <!-- Hero Info -->
-                <Grid ColumnSpacing="28">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="220" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
+                    <Button Content="← Back" Style="{StaticResource NuvioSecondaryButtonStyle}" HorizontalAlignment="Left" Click="BackButton_Click" />
 
-                    <Border Grid.Column="0" Height="330" CornerRadius="14" Background="{StaticResource NuvioCardBrush}" BorderBrush="#26FFFFFF" BorderThickness="1">
-                        <Image x:Name="PosterImage" Stretch="UniformToFill" />
-                    </Border>
+                    <!-- Hero Info -->
+                    <Grid ColumnSpacing="28">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="220" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
 
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="12">
-                        <TextBlock x:Name="MetaInfoLine" Foreground="{StaticResource NuvioAccentBrush}" FontSize="15" FontWeight="SemiBold" />
-                        <TextBlock x:Name="TitleText" Foreground="White" FontSize="38" FontWeight="Bold" TextWrapping="Wrap" />
-                        <TextBlock x:Name="DescriptionText" Foreground="#FFCCCCCC" FontSize="15" TextWrapping="Wrap" MaxWidth="780" HorizontalAlignment="Left" />
-                        <TextBlock x:Name="CreditsText" Foreground="#FF9E9E9E" FontSize="13" TextWrapping="Wrap" />
+                        <Border Grid.Column="0" Height="330" CornerRadius="14" Background="{StaticResource NuvioCardBrush}" BorderBrush="#26FFFFFF" BorderThickness="1">
+                            <Image x:Name="PosterImage" Stretch="UniformToFill" />
+                        </Border>
 
-                        <StackPanel Orientation="Horizontal" Spacing="14" Margin="0,8,0,0">
-                            <Button x:Name="PlayPrimaryButton" Content="▶  Play" Style="{StaticResource NuvioPrimaryButtonStyle}" Click="PlayPrimaryButton_Click" />
-                            <Button x:Name="LibraryToggleButton" Content="+ Add to Library" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="LibraryToggleButton_Click" />
-                            <Button x:Name="WatchedToggleButton" Content="Mark as Watched" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="WatchedToggleButton_Click" />
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="12">
+                            <TextBlock x:Name="MetaInfoLine" Foreground="{StaticResource NuvioAccentBrush}" FontSize="15" FontWeight="SemiBold" />
+                            <TextBlock x:Name="TitleText" Foreground="White" FontSize="38" FontWeight="Bold" TextWrapping="Wrap" />
+                            <TextBlock x:Name="DescriptionText" Foreground="#FFCCCCCC" FontSize="15" TextWrapping="Wrap" MaxWidth="780" HorizontalAlignment="Left" />
+                            <TextBlock x:Name="CreditsText" Foreground="#FF9E9E9E" FontSize="13" TextWrapping="Wrap" />
+
+                            <StackPanel Orientation="Horizontal" Spacing="14" Margin="0,8,0,0">
+                                <Button x:Name="PlayPrimaryButton" Content="▶  Play" Style="{StaticResource NuvioPrimaryButtonStyle}" Click="PlayPrimaryButton_Click" />
+                                <Button x:Name="LibraryToggleButton" Content="+ Add to Library" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="LibraryToggleButton_Click" />
+                                <Button x:Name="WatchedToggleButton" Content="Mark as Watched" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="WatchedToggleButton_Click" />
+                            </StackPanel>
                         </StackPanel>
+                    </Grid>
+
+                    <ProgressRing x:Name="DetailLoading" IsActive="False" Width="32" Height="32" HorizontalAlignment="Left" Foreground="{StaticResource NuvioAccentBrush}" Visibility="Collapsed" />
+
+                    <!-- Seasons (episodes follow as ListView items) -->
+                    <StackPanel x:Name="EpisodesSection" Spacing="14" Visibility="Collapsed">
+                        <TextBlock Text="Episodes" Foreground="White" FontSize="24" FontWeight="SemiBold" />
+
+                        <ListView
+                            x:Name="SeasonsList"
+                            SelectionMode="Single"
+                            SelectionChanged="SeasonsList_SelectionChanged"
+                            ScrollViewer.HorizontalScrollBarVisibility="Auto">
+                            <ListView.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <ItemsStackPanel Orientation="Horizontal" />
+                                </ItemsPanelTemplate>
+                            </ListView.ItemsPanel>
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem">
+                                    <Setter Property="Margin" Value="0,0,10,0" />
+                                    <Setter Property="Padding" Value="16,8" />
+                                    <Setter Property="Background" Value="#26FFFFFF" />
+                                    <Setter Property="Foreground" Value="White" />
+                                </Style>
+                            </ListView.ItemContainerStyle>
+                        </ListView>
                     </StackPanel>
-                </Grid>
-
-                <ProgressRing x:Name="DetailLoading" IsActive="False" Width="32" Height="32" HorizontalAlignment="Left" Foreground="{StaticResource NuvioAccentBrush}" Visibility="Collapsed" />
-
-                <!-- Seasons & Episodes -->
-                <StackPanel x:Name="EpisodesSection" Spacing="14" Visibility="Collapsed">
-                    <TextBlock Text="Episodes" Foreground="White" FontSize="24" FontWeight="SemiBold" />
-
-                    <ListView
-                        x:Name="SeasonsList"
-                        SelectionMode="Single"
-                        SelectionChanged="SeasonsList_SelectionChanged"
-                        ScrollViewer.HorizontalScrollBarVisibility="Auto">
-                        <ListView.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <ItemsStackPanel Orientation="Horizontal" />
-                            </ItemsPanelTemplate>
-                        </ListView.ItemsPanel>
-                        <ListView.ItemContainerStyle>
-                            <Style TargetType="ListViewItem">
-                                <Setter Property="Margin" Value="0,0,10,0" />
-                                <Setter Property="Padding" Value="16,8" />
-                                <Setter Property="Background" Value="#26FFFFFF" />
-                                <Setter Property="Foreground" Value="White" />
-                            </Style>
-                        </ListView.ItemContainerStyle>
-                    </ListView>
-
-                    <ListView
-                        x:Name="EpisodesList"
-                        SelectionMode="None"
-                        IsItemClickEnabled="True"
-                        ItemClick="EpisodesList_ItemClick">
-                        <ListView.ItemContainerStyle>
-                            <Style TargetType="ListViewItem">
-                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                <Setter Property="Padding" Value="0" />
-                                <Setter Property="Margin" Value="0,0,0,10" />
-                            </Style>
-                        </ListView.ItemContainerStyle>
-                        <ListView.ItemTemplate>
-                            <DataTemplate x:DataType="models:VideoEpisode">
-                                <Border Background="{StaticResource NuvioSurfaceBrush}" BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="12" Padding="14">
-                                    <Grid ColumnSpacing="16">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="190" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-
-                                        <Border Grid.Column="0" Height="108" CornerRadius="8" Background="{StaticResource NuvioCardBrush}">
-                                            <Grid>
-                                                <Image Source="{x:Bind Thumbnail, Converter={StaticResource SafeImageSource}}" Stretch="UniformToFill" />
-                                                <Border
-                                                    Visibility="{x:Bind HideThumbnailAsSpoiler, Converter={StaticResource BoolToVis}}"
-                                                    Background="#EA141414">
-                                                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="4">
-                                                        <FontIcon Glyph="&#xED1A;" FontSize="18" Foreground="#99FFFFFF" />
-                                                        <TextBlock Text="Spoiler Hidden" Foreground="#99FFFFFF" FontSize="11" FontWeight="SemiBold" />
-                                                    </StackPanel>
-                                                </Border>
-                                            </Grid>
-                                        </Border>
-
-                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6">
-                                            <TextBlock Text="{x:Bind CodeLabel}" Foreground="{StaticResource NuvioAccentBrush}" FontSize="12" FontWeight="Bold" />
-                                            <TextBlock Text="{x:Bind DisplayTitle}" Foreground="White" FontSize="17" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{x:Bind Overview}" Foreground="#FFB3B3B3" FontSize="13" TextWrapping="Wrap" MaxLines="2" />
-                                            <ProgressBar
-                                                Value="{x:Bind ProgressRatio}"
-                                                Maximum="1.0"
-                                                Height="4"
-                                                Foreground="{StaticResource NuvioAccentBrush}"
-                                                Background="#33FFFFFF"
-                                                Margin="0,4,0,0" />
-                                        </StackPanel>
-
-                                        <TextBlock Grid.Column="2" Text="▶" Foreground="White" FontSize="20" VerticalAlignment="Center" Margin="8,0" />
-                                    </Grid>
-                                </Border>
-                            </DataTemplate>
-                        </ListView.ItemTemplate>
-                    </ListView>
                 </StackPanel>
-            </StackPanel>
-        </ScrollViewer>
+            </ListView.Header>
+
+            <ListView.ItemContainerStyle>
+                <Style TargetType="ListViewItem">
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    <Setter Property="Padding" Value="0" />
+                    <Setter Property="Margin" Value="0,0,0,10" />
+                </Style>
+            </ListView.ItemContainerStyle>
+            <ListView.ItemTemplate>
+                <DataTemplate x:DataType="models:VideoEpisode">
+                    <Border Margin="48,0,48,0" Background="{StaticResource NuvioSurfaceBrush}" BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="12" Padding="14">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="190" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <Border Grid.Column="0" Height="108" CornerRadius="8" Background="{StaticResource NuvioCardBrush}">
+                                <Grid>
+                                    <Image Source="{x:Bind Thumbnail, Converter={StaticResource SafeImageSource}, ConverterParameter=192}" Stretch="UniformToFill" />
+                                    <Border
+                                        Visibility="{x:Bind HideThumbnailAsSpoiler, Converter={StaticResource BoolToVis}}"
+                                        Background="#EA141414">
+                                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="4">
+                                            <FontIcon Glyph="&#xED1A;" FontSize="18" Foreground="#99FFFFFF" />
+                                            <TextBlock Text="Spoiler Hidden" Foreground="#99FFFFFF" FontSize="11" FontWeight="SemiBold" />
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+                            </Border>
+
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6">
+                                <TextBlock Text="{x:Bind CodeLabel}" Foreground="{StaticResource NuvioAccentBrush}" FontSize="12" FontWeight="Bold" />
+                                <TextBlock Text="{x:Bind DisplayTitle}" Foreground="White" FontSize="17" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{x:Bind Overview}" Foreground="#FFB3B3B3" FontSize="13" TextWrapping="Wrap" MaxLines="2" />
+                                <ProgressBar
+                                    Value="{x:Bind ProgressRatio}"
+                                    Maximum="1.0"
+                                    Height="4"
+                                    Foreground="{StaticResource NuvioAccentBrush}"
+                                    Background="#33FFFFFF"
+                                    Margin="0,4,0,0" />
+                            </StackPanel>
+
+                            <TextBlock Grid.Column="2" Text="▶" Foreground="White" FontSize="20" VerticalAlignment="Center" Margin="8,0" />
+                        </Grid>
+                    </Border>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+            <ListView.Footer>
+                <Border Height="48" />
+            </ListView.Footer>
+        </ListView>
     </Grid>
 </Page>

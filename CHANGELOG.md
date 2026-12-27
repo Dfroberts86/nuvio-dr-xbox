@@ -2,6 +2,19 @@
 
 All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file.
 
+## [1.9.14] - 2026-12-27
+
+### Fixed
+- **Xbox exit after leaving a title (Batman: Knightfall)**: Detail → Home no longer closes the app. Home now releases its heavy visual tree while another page is active and rehydrates from cached data; Detail's episode list is a virtualizing `ListView` (hero/seasons in its Header) so large seasons no longer realize every episode/thumbnail at once; late async meta fetches after leaving Detail are skipped; Detail/Home/Player/StreamSelection trim memory under pressure and background/suspend releases cached visuals.
+- **Season switching focus**: changing seasons in a series keeps focus on the season selector and preserves scroll position instead of jumping to the Back button/top; Mark as Watched keeps its button focus.
+- **Home navigation focus**: Down from Continue Watching lands on the first catalog row even after Home rehydration; the default hero focus retries after layout; Search gives initial focus to the search box; shell focus recovery handles `ItemsControl` focus and avoids the scrollbar.
+- **Stream manifest failures**: addon manifest fetches now time out at 15 s with the actual error reason shown on the stream page and logged (`[addon] manifest ...`); URL path tokens are redacted from logs/names; metadata/subtitle-only addons no longer clutter the stream summary.
+- **P2P stalls**: torrent streams that deliver no media data within 20 s now return to stream selection and auto-fallback to the next stream candidate (or show a clear message) instead of waiting indefinitely.
+- **Repeated artwork loads**: Home caches its hero bitmap across visits, duplicate Detail preview/meta poster/backdrop loads are skipped, poster/episode tile decode sizes are right-sized, and a bounded tile cache deduplicates repeated URLs.
+
+### Added
+- Player/StreamSelection/background memory diagnostics with before/after GC logging, dual UI/background heartbeats after Detail→Home, image Opened/Failed logging, unhandled-exception hooks, Native subtitle cue-timing diagnostics, and runtime A/B switches via `LocalState\diag-flags.json`.
+
 ## [1.9.6] - 2026-12-25
 
 ### Added

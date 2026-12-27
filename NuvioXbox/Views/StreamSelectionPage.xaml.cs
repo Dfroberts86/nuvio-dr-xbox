@@ -27,6 +27,23 @@ namespace NuvioXbox.Views
             new Dictionary<string, CachedStreamResult>(StringComparer.OrdinalIgnoreCase);
         private static readonly TimeSpan StreamCacheTtl = TimeSpan.FromMinutes(5);
         private static bool _cacheEventsWired;
+        private static StreamItem _pendingFailedStream;
+        private static string _pendingFailedVideoId;
+        private static string _pendingFailedContentType;
+        private static bool _pendingAutoFallback;
+
+        /// <summary>
+        /// Called by PlayerPage when a P2P source produces no media data in time.
+        /// The next StreamSelectionPage navigation for the same video consumes this
+        /// and tries the next stream candidate instead of making the user pick again.
+        /// </summary>
+        public static void RequestAutoFallbackAfterFailure(StreamItem failed, string videoId, string contentType)
+        {
+            _pendingFailedStream = failed;
+            _pendingFailedVideoId = videoId;
+            _pendingFailedContentType = contentType;
+            _pendingAutoFallback = true;
+        }
 
         public static bool HasCachedStreams(string contentType, string videoId)
         {
@@ -83,7 +100,22 @@ namespace NuvioXbox.Views
             _preferredAddonName = _args.PreferredAddonName;
             _preferredBingeGroup = _args.PreferredBingeGroup;
 
-            _allowAutoPlayBest = e.NavigationMode != NavigationMode.Back
+            bool hasPendingFallback = _pendingAutoFallback
+                && string.Equals(_pendingFailedVideoId, _args.VideoId, StringComparison.OrdinalIgnoreCase)
+                && (string.IsNullOrEmpty(_pendingFailedContentType)
+                    || string.Equals(_pendingFailedContentType, _args.ContentType, StringComparison.OrdinalIgnoreCase));
+            StreamItem failedForFallback = null;
+            if (hasPendingFallback)
+            {
+                failedForFallback = _pendingFailedStream;
+                _pendingAutoFallback = false;
+                _pendingFailedStream = null;
+                _pendingFailedVideoId = null;
+                _pendingFailedContentType = null;
+            }
+
+            _allowAutoPlayBest = !hasPendingFallback
+                                 && e.NavigationMode != NavigationMode.Back
                                  && SettingsService.Instance.Settings.AutoPlayBestStream;
             _autoPlayTriggered = false;
 
@@ -99,6 +131,25 @@ namespace NuvioXbox.Views
                 : _args.ContentType?.ToUpperInvariant() ?? "STREAM";
 
             await LoadStreamsAsync(forceRefreshManifests: false);
+
+            if (hasPendingFallback)
+            {
+                Services.P2PDiagnostics.Log("[streams] player reported no data; trying next stream candidate");
+                bool fellBack = failedForFallback != null && await TryFallbackAsync(failedForFallback);
+                if (!fellBack)
+                {
+                    try
+                    {
+                        var dlg = new MessageDialog(
+                            "This stream produced no data in time. Try another source with more seeders, or enable Auto-Fallback Next Stream.",
+                            "Stream Unavailable");
+                        await dlg.ShowAsync();
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
         }
 
         protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -106,6 +157,14 @@ namespace NuvioXbox.Views
             _loadCts?.Cancel();
             _resolveCts?.Cancel();
             base.OnNavigatedFrom(e);
+            try
+            {
+                Services.P2PDiagnostics.LogMemory("[streams] leave");
+                Services.P2PDiagnostics.TrimMemoryIfUnderPressure("[streams] leave", includeMedium: true);
+            }
+            catch
+            {
+            }
         }
 
         private async Task LoadStreamsAsync(bool forceRefreshManifests)
@@ -337,13 +396,14 @@ namespace NuvioXbox.Views
                 {
                     $"No streams for {_args.ContentType} / {_args.VideoId}. Per-addon results:"
                 };
-                foreach (var group in _groups)
+                var relevantGroups = _groups.Where(g => !g.IsSkippedNonStream).ToList();
+                foreach (var group in relevantGroups)
                 {
                     lines.Add($"- {group.AddonName}: {group.ErrorMessage ?? "no streams"}");
                 }
-                if (_groups.Count == 0)
+                if (relevantGroups.Count == 0)
                 {
-                    lines.Add("- No enabled addons found. Add a stream addon under Addons.");
+                    lines.Add("- No stream addons found. Add a stream addon under Addons.");
                 }
                 EmptyText.Text = string.Join("\n", lines);
             }
@@ -351,13 +411,18 @@ namespace NuvioXbox.Views
 
         private void UpdateAddonSummary()
         {
-            if (_groups == null || _groups.Count == 0 || _allStreams.Count == 0)
+            // Metadata/subtitle-only addons are intentionally skipped; do not show
+            // their "no stream resource" notes as errors in the stream summary.
+            var relevantGroups = _groups == null
+                ? new List<AddonStreamsGroup>()
+                : _groups.Where(g => !g.IsSkippedNonStream).ToList();
+            if (relevantGroups.Count == 0 || _allStreams.Count == 0)
             {
                 AddonSummaryText.Visibility = Visibility.Collapsed;
                 return;
             }
 
-            var parts = _groups.Select(g =>
+            var parts = relevantGroups.Select(g =>
                 g.Streams.Count > 0
                     ? $"{g.AddonName}: {g.Streams.Count} stream(s)"
                     : $"{g.AddonName}: {g.ErrorMessage ?? "0 streams"}");

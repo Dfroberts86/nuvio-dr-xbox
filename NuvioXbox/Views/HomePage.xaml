@@ -91,7 +91,7 @@
                                 BorderThickness="1"
                                 ContextRequested="ContinueWatchingCard_ContextRequested">
                                 <Grid>
-                                    <Image Source="{x:Bind Backdrop, Converter={StaticResource SafeImageSource}}" Stretch="UniformToFill" Opacity="0.7" />
+                                    <Image Source="{x:Bind Backdrop, Converter={StaticResource SafeImageSource}, ConverterParameter=320}" Stretch="UniformToFill" Opacity="0.7" />
                                     <Border VerticalAlignment="Bottom" Background="#CC0D0D0D" Padding="12,10">
                                         <StackPanel Spacing="6">
                                             <TextBlock Text="{x:Bind Title}" Foreground="White" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
@@ -135,7 +135,7 @@
                                         <StackPanel Width="170" Spacing="8">
                                             <Border Width="170" Height="250" CornerRadius="12" Background="{StaticResource NuvioCardBrush}" BorderBrush="#22FFFFFF" BorderThickness="1">
                                                 <Grid>
-                                                    <Image Source="{x:Bind Poster, Converter={StaticResource SafeImageSource}}" Stretch="UniformToFill" />
+                                                    <Image Source="{x:Bind Poster, Converter={StaticResource SafeImageSource}, ConverterParameter=170}" Stretch="UniformToFill" />
                                                     <Border
                                                         Visibility="{x:Bind IsInLibrary, Converter={StaticResource BoolToVis}, Mode=OneWay}"
                                                         HorizontalAlignment="Left"

@@ -40,7 +40,22 @@ namespace NuvioXbox.Views
             if (string.IsNullOrWhiteSpace(SearchBox.Text) && !string.IsNullOrWhiteSpace(_lastQuery))
                 SearchBox.Text = _lastQuery;
             RefreshRecentSearches();
-            SearchBox.Focus(FocusState.Programmatic);
+            bool focused = SearchBox.Focus(FocusState.Programmatic);
+            if (!focused)
+            {
+                _ = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Low, () =>
+                {
+                    try
+                    {
+                        if (!(FocusManager.GetFocusedElement() is DependencyObject f) || f is ItemsControl)
+                        {
+                            bool ok = SearchBox.Focus(FocusState.Programmatic);
+                            P2PDiagnostics.Log($"[search] initial focus retry={ok}");
+                        }
+                    }
+                    catch { }
+                });
+            }
         }
 
         private void SearchBox_GotFocus(object sender, RoutedEventArgs e)

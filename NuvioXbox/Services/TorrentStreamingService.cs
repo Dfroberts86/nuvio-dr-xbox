@@ -79,10 +79,18 @@ namespace NuvioXbox.Services
         private CancellationTokenSource _firstByteWaitCts;
         private int _sessionGeneration;
         private const int StreamingHighPriorityPieces = 2;
+        private const int FirstByteTimeoutMs = 20000;
 
         private TorrentStreamingService() { }
 
         public bool IsActive => _manager != null && _listener != null;
+
+        /// <summary>
+        /// Raised once when a torrent stream still has not delivered its first media
+        /// byte to the player after <see cref="FirstByteTimeoutMs"/>; PlayerPage uses
+        /// it to return to stream selection and auto-fallback instead of hanging.
+        /// </summary>
+        public event EventHandler FirstByteTimeout;
 
         public void WarmUpEngine()
         {
@@ -686,6 +694,7 @@ namespace NuvioXbox.Services
             {
                 try
                 {
+                    var waitClock = System.Diagnostics.Stopwatch.StartNew();
                     for (int i = 0; i < 36; i++)
                     {
                         await Task.Delay(5000, token);
@@ -701,6 +710,12 @@ namespace NuvioXbox.Services
                         }
                         catch { }
                         LogStage($"waiting for first data: peers={mgr.OpenConnections} {peerInfo} {GetLiveStatsSummary()}");
+                        if (waitClock.ElapsedMilliseconds >= FirstByteTimeoutMs)
+                        {
+                            LogStage($"no media data after {FirstByteTimeoutMs} ms; notifying player to auto-fallback");
+                            try { FirstByteTimeout?.Invoke(this, EventArgs.Empty); } catch { }
+                            break;
+                        }
                     }
                 }
                 catch (OperationCanceledException)

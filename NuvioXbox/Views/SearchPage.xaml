@@ -98,7 +98,7 @@
                                             <StackPanel Width="165" Spacing="8">
                                                 <Border Width="165" Height="240" CornerRadius="12" Background="{StaticResource NuvioCardBrush}">
                                                     <Grid>
-                                                        <Image Source="{x:Bind Poster, Converter={StaticResource SafeImageSource}}" Stretch="UniformToFill" />
+                                                        <Image Source="{x:Bind Poster, Converter={StaticResource SafeImageSource}, ConverterParameter=165}" Stretch="UniformToFill" />
                                                         <Border
                                                             Visibility="{x:Bind IsInLibrary, Converter={StaticResource BoolToVis}, Mode=OneWay}"
                                                             HorizontalAlignment="Left"

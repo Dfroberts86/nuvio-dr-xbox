@@ -238,6 +238,8 @@ namespace NuvioXbox.Models
         public string AddonLogo { get; set; }
         public List<StreamItem> Streams { get; set; } = new List<StreamItem>();
         public string ErrorMessage { get; set; }
+        /// <summary>Addon is installed (e.g. catalogs/meta/subtitles only) but declares no stream resource.</summary>
+        public bool IsSkippedNonStream { get; set; }
     }
 
     public class SubtitleTrack

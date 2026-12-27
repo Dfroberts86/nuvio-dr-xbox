@@ -17,6 +17,9 @@ namespace NuvioXbox.Views
         private DetailNavigationArgs _args;
         private Meta _meta;
         private List<IGrouping<int, VideoEpisode>> _seasonGroups = new List<IGrouping<int, VideoEpisode>>();
+        private bool _isActive;
+        private string _posterUrl;
+        private string _backdropUrl;
 
         public DetailPage()
         {
@@ -26,10 +29,17 @@ namespace NuvioXbox.Views
         protected override async void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
+            _isActive = true;
             _args = e.Parameter as DetailNavigationArgs;
+            Services.P2PDiagnostics.SetVerboseImageLog(true);
             Services.P2PDiagnostics.Log(
                 $"[detail] navigatedTo id={_args?.Id} type={_args?.Type} focusEp={_args?.FocusEpisodeId} preview={_args?.Preview != null}");
-            if (_args == null) return;
+            Services.P2PDiagnostics.LogMemory("[detail] enter");
+            if (_args == null)
+            {
+                Services.P2PDiagnostics.Log("[detail] no navigation args");
+                return;
+            }
 
             if (_args.Preview != null)
             {
@@ -37,7 +47,7 @@ namespace NuvioXbox.Views
             }
 
             await LoadMetaAsync();
-            Services.P2PDiagnostics.Log("[detail] LoadMetaAsync returned");
+            Services.P2PDiagnostics.Log($"[detail] LoadMetaAsync returned active={_isActive}");
         }
 
         private void ApplyPreview(MetaPreview preview)
@@ -52,51 +62,124 @@ namespace NuvioXbox.Views
 
         private async Task LoadMetaAsync()
         {
+            var args = _args;
+            if (args == null) return;
+
             // Delay the loading ring ~300 ms: cached/fast metas open without a flash.
-            var fetchTask = AddonService.Instance.GetMetaAsync(_args.Type, _args.Id, _args.AddonBaseUrl);
+            var fetchTask = AddonService.Instance.GetMetaAsync(args.Type, args.Id, args.AddonBaseUrl);
+            _ = fetchTask.ContinueWith(t =>
+            {
+                var ignored = t.Exception;
+                if (ignored != null)
+                    Services.P2PDiagnostics.Log($"[detail] meta fetch faulted: {ignored.GetBaseException().GetType().Name}: {ignored.GetBaseException().Message}");
+            }, TaskScheduler.Default);
             try
             {
                 var completed = await Task.WhenAny(fetchTask, Task.Delay(300));
+                if (!_isActive)
+                {
+                    Services.P2PDiagnostics.Log("[detail] LoadMetaAsync abandoned before meta returned; skipping UI updates");
+                    return;
+                }
                 if (completed != fetchTask)
                 {
                     DetailLoading.IsActive = true;
                     DetailLoading.Visibility = Visibility.Visible;
                 }
-                _meta = await fetchTask;
+                var meta = await fetchTask;
                 Services.P2PDiagnostics.Log(
-                    $"[detail] meta fetch done null={_meta == null} videos={_meta?.Videos?.Count}");
-                if (_meta == null && _args.Preview != null)
+                    $"[detail] meta fetch done null={meta == null} videos={meta?.Videos?.Count} active={_isActive}");
+                if (!_isActive)
                 {
-                    _meta = new Meta
+                    Services.P2PDiagnostics.Log("[detail] LATE meta fetch completed after leave; skipping RenderMeta");
+                    return;
+                }
+                if (meta == null && args.Preview != null)
+                {
+                    meta = new Meta
                     {
-                        Id = _args.Preview.Id,
-                        Type = _args.Preview.Type,
-                        Name = _args.Preview.Name,
-                        Poster = _args.Preview.Poster,
-                        Background = _args.Preview.Background,
-                        Description = _args.Preview.Description,
-                        ReleaseInfo = _args.Preview.ReleaseInfo,
-                        ImdbRating = _args.Preview.ImdbRating,
-                        Genres = _args.Preview.Genres,
-                        AddonBaseUrl = _args.AddonBaseUrl
+                        Id = args.Preview.Id,
+                        Type = args.Preview.Type,
+                        Name = args.Preview.Name,
+                        Poster = args.Preview.Poster,
+                        Background = args.Preview.Background,
+                        Description = args.Preview.Description,
+                        ReleaseInfo = args.Preview.ReleaseInfo,
+                        ImdbRating = args.Preview.ImdbRating,
+                        Genres = args.Preview.Genres,
+                        AddonBaseUrl = args.AddonBaseUrl
                     };
                 }
 
-                if (_meta != null)
+                if (meta != null)
                 {
+                    _meta = meta;
                     RenderMeta(_meta);
                 }
             }
+            catch (Exception ex)
+            {
+                Services.P2PDiagnostics.LogException("[detail] LoadMetaAsync failed", ex);
+            }
             finally
             {
-                DetailLoading.IsActive = false;
-                DetailLoading.Visibility = Visibility.Collapsed;
+                try
+                {
+                    DetailLoading.IsActive = false;
+                    DetailLoading.Visibility = Visibility.Collapsed;
+                }
+                catch { }
+            }
+        }
+
+        private void LogMetaShape(Meta meta)
+        {
+            try
+            {
+                if (meta == null) return;
+                int nameLen = meta.Name?.Length ?? 0;
+                int descLen = meta.Description?.Length ?? 0;
+                int videoCount = meta.Videos?.Count ?? 0;
+                int seasons = 0;
+                int maxSeasonEps = 0;
+                if (meta.Videos != null && meta.Videos.Count > 0)
+                {
+                    var grouped = meta.Videos.GroupBy(v => v.Season ?? 0).ToList();
+                    seasons = grouped.Count;
+                    maxSeasonEps = grouped.Max(g => g.Count());
+                }
+                Services.P2PDiagnostics.Log(
+                    $"[detail] meta shape id={meta.Id} type={meta.Type} nameLen={nameLen} descLen={descLen} videos={videoCount} seasons={seasons} maxSeasonEps={maxSeasonEps} posterHost={UrlHost(meta.Poster)} backdropHost={UrlHost(meta.DisplayBackdrop)}");
+            }
+            catch
+            {
+            }
+        }
+
+        private static string UrlHost(string url)
+        {
+            try
+            {
+                string safe = ImageUrlHelper.SanitizeHttpUrl(url);
+                if (safe == null) return "(none)";
+                return Uri.TryCreate(safe, UriKind.Absolute, out var uri) ? uri.Host : "(invalid)";
+            }
+            catch
+            {
+                return "(error)";
             }
         }
 
         private void RenderMeta(Meta meta)
         {
-            Services.P2PDiagnostics.Log("[detail] RenderMeta start");
+            if (!_isActive)
+            {
+                Services.P2PDiagnostics.Log("[detail] RenderMeta skipped (page inactive)");
+                return;
+            }
+            Services.P2PDiagnostics.Log($"[detail] RenderMeta start videos={meta.Videos?.Count ?? 0}");
+            Services.P2PDiagnostics.LogMemory("[detail] RenderMeta start");
+            LogMetaShape(meta);
             TitleText.Text = meta.Name;
             DescriptionText.Text = meta.Description ?? string.Empty;
             Services.P2PDiagnostics.Log("[detail] RenderMeta text set");
@@ -196,6 +279,8 @@ namespace NuvioXbox.Views
             {
                 PlayPrimaryButton.Focus(FocusState.Programmatic);
             }
+            Services.P2PDiagnostics.Log("[detail] RenderMeta done");
+            Services.P2PDiagnostics.LogMemory("[detail] RenderMeta done");
         }
 
         private async System.Threading.Tasks.Task FocusEpisodeAfterRender(VideoEpisode episode)
@@ -205,7 +290,7 @@ namespace NuvioXbox.Views
             {
                 await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Low, () =>
                 {
-                    if (EpisodesList.ItemsSource == null) return;
+                    if (!_isActive || EpisodesList.ItemsSource == null) return;
                     // Don't fight the user if they already moved focus to a hero button.
                     var focused = Windows.UI.Xaml.Input.FocusManager.GetFocusedElement();
                     if (focused == PlayPrimaryButton || focused == LibraryToggleButton || focused == WatchedToggleButton)
@@ -249,6 +334,7 @@ namespace NuvioXbox.Views
             if (_meta == null) return;
             bool currentlyWatched = IsFullyWatched();
             await SettingsService.Instance.SetContentWatchedAsync(_meta, !currentlyWatched);
+            if (!_isActive) return;
             RefreshEpisodeProgress();
         }
 
@@ -268,8 +354,20 @@ namespace NuvioXbox.Views
             {
                 int idx = SeasonsList.SelectedIndex;
                 if (idx < 0 || idx >= _seasonGroups.Count) idx = 0;
+                bool restoreWatchedFocus = ReferenceEquals(Windows.UI.Xaml.Input.FocusManager.GetFocusedElement(), WatchedToggleButton);
                 EpisodesList.ItemsSource = _seasonGroups[idx].ToList();
                 PlayPrimaryButton.Content = GetPrimaryPlayLabel();
+                if (restoreWatchedFocus)
+                {
+                    _ = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Low, () =>
+                    {
+                        try
+                        {
+                            if (_isActive) WatchedToggleButton.Focus(FocusState.Programmatic);
+                        }
+                        catch { }
+                    });
+                }
             }
             UpdateWatchedButton();
         }
@@ -289,6 +387,7 @@ namespace NuvioXbox.Views
                 AddonBaseUrl = _meta.AddonBaseUrl,
                 Status = GetInitialLibraryStatus()
             });
+            if (!_isActive) return;
             UpdateLibraryButton();
         }
 
@@ -324,10 +423,79 @@ namespace NuvioXbox.Views
         private void SeasonsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             int idx = SeasonsList.SelectedIndex;
-            if (idx >= 0 && idx < _seasonGroups.Count)
+            if (idx < 0 || idx >= _seasonGroups.Count) return;
+
+            // Switching EpisodesList.ItemsSource rebuilds the outer ListView, which
+            // drops focus from the season selector (jumping to the Back button) and
+            // scrolls the page to the top. Remember both and restore after layout.
+            var focused = Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() as DependencyObject;
+            bool focusInSeasons = focused != null && IsDescendantOf(focused, SeasonsList);
+            var sv = FindScrollViewer(EpisodesList);
+            double? offset = sv != null ? sv.VerticalOffset : (double?)null;
+
+            EpisodesList.ItemsSource = _seasonGroups[idx].ToList();
+            Services.P2PDiagnostics.Log(
+                $"[detail] season selected idx={idx} focusInSeasons={focusInSeasons} offset={(offset.HasValue ? offset.Value.ToString("F0") : "n/a")}");
+
+            if (!focusInSeasons && !(offset.HasValue && offset.Value > 0)) return;
+
+            _ = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Low, () =>
             {
-                EpisodesList.ItemsSource = _seasonGroups[idx].ToList();
+                try
+                {
+                    if (!_isActive) return;
+                    if (focusInSeasons)
+                    {
+                        if (idx < SeasonsList.Items.Count)
+                            SeasonsList.ScrollIntoView(SeasonsList.Items[idx]);
+                        SeasonsList.UpdateLayout();
+                        var container = SeasonsList.ContainerFromIndex(idx) as Control;
+                        if (container == null)
+                        {
+                            SeasonsList.UpdateLayout();
+                            container = SeasonsList.ContainerFromIndex(idx) as Control;
+                        }
+                        if (container != null)
+                        {
+                            container.Focus(FocusState.Programmatic);
+                        }
+                        else
+                        {
+                            SeasonsList.Focus(FocusState.Programmatic);
+                        }
+                        Services.P2PDiagnostics.Log($"[detail] season focus restored container={container != null} idx={idx}");
+                    }
+                    if (offset.HasValue && offset.Value > 0)
+                    {
+                        var scroll = FindScrollViewer(EpisodesList) ?? sv;
+                        scroll?.ChangeView(null, offset.Value, null, true);
+                    }
+                }
+                catch { }
+            });
+        }
+
+        private static bool IsDescendantOf(DependencyObject child, DependencyObject ancestor)
+        {
+            while (child != null)
+            {
+                if (ReferenceEquals(child, ancestor)) return true;
+                child = Windows.UI.Xaml.Media.VisualTreeHelper.GetParent(child);
             }
+            return false;
+        }
+
+        private static ScrollViewer FindScrollViewer(DependencyObject root)
+        {
+            if (root == null) return null;
+            if (root is ScrollViewer sv) return sv;
+            int count = Windows.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < count; i++)
+            {
+                var found = FindScrollViewer(Windows.UI.Xaml.Media.VisualTreeHelper.GetChild(root, i));
+                if (found != null) return found;
+            }
+            return null;
         }
 
         private WatchProgressItem GetEpisodeProgress(VideoEpisode ep)
@@ -462,26 +630,105 @@ namespace NuvioXbox.Views
 
         protected override void OnNavigatedFrom(NavigationEventArgs e)
         {
+            bool wasActive = _isActive;
+            _isActive = false;
+            Services.P2PDiagnostics.BeginImageLogBurst(10000);
+            Services.P2PDiagnostics.Log(
+                $"[detail] OnNavigatedFrom mode={e.NavigationMode} wasActive={wasActive} videos={_meta?.Videos?.Count ?? 0} keepVisuals={DiagFlags.KeepDetailVisualsOnLeave}");
+            Services.P2PDiagnostics.LogMemory("[detail] leave begin");
             base.OnNavigatedFrom(e);
 
-            // Release decoded artwork before the incoming page decodes its
-            // own images, avoiding peak-memory overlap during the page swap
-            // on Xbox (the OS kills apps that exceed their memory budget).
-            if (PosterImage != null) PosterImage.Source = null;
-            if (BackdropImage != null) BackdropImage.Source = null;
+            if (DiagFlags.KeepDetailVisualsOnLeave)
+            {
+                Services.P2PDiagnostics.Log("[detail] keep visuals flag active — skipping list/image clear");
+                Services.P2PDiagnostics.LogMemory("[detail] leave kept");
+                return;
+            }
+
+            // Release decoded artwork and list containers before the incoming page
+            // realizes its own images (Knightfall/Xbox memory-pressure investigation).
+            try
+            {
+                if (EpisodesList != null) EpisodesList.ItemsSource = null;
+                if (SeasonsList != null) SeasonsList.ItemsSource = null;
+            }
+            catch { }
+
+            ClearImageSource(PosterImage);
+            ClearImageSource(BackdropImage);
+            _posterUrl = null;
+            _backdropUrl = null;
+            Helpers.SafeImageSourceConverter.ClearCache();
+
+            _meta = null;
+            _seasonGroups = new List<IGrouping<int, VideoEpisode>>();
+
+            Services.P2PDiagnostics.LogMemory("[detail] leave cleared");
+            Services.P2PDiagnostics.TrimMemoryIfUnderPressure("[detail] leave", includeMedium: true);
+            Services.P2PDiagnostics.LogMemory("[detail] leave done");
         }
 
-        private static void SetImage(Image img, string url, bool backdrop)
+        private static void ClearImageSource(Image img)
         {
+            if (img == null) return;
+            try
+            {
+                if (img.Source is BitmapImage bmp)
+                {
+                    bmp.UriSource = null;
+                }
+            }
+            catch { }
+            try { img.Source = null; } catch { }
+        }
+
+        private void SetImage(Image img, string url, bool backdrop)
+        {
+            if (img == null) return;
+            if (DiagFlags.DisableDetailImages)
+            {
+                img.Source = null;
+                if (backdrop) _backdropUrl = null; else _posterUrl = null;
+                return;
+            }
             string safe = ImageUrlHelper.SanitizeHttpUrl(url);
+            string previous = backdrop ? _backdropUrl : _posterUrl;
+            if (safe != null && img.Source != null && string.Equals(previous, safe, StringComparison.Ordinal))
+            {
+                // Preview and RenderMeta often carry the same URL; skip a duplicate download/decode.
+                Services.P2PDiagnostics.Log($"[detail] skip duplicate {(backdrop ? "backdrop" : "poster")} {safe}");
+                return;
+            }
+            if (backdrop) _backdropUrl = safe; else _posterUrl = safe;
+
             if (safe != null && Uri.TryCreate(safe, UriKind.Absolute, out var uri))
             {
-                img.Source = new BitmapImage
+                // Poster is displayed in a 220 DIP column; backdrop is full-bleed 1920 physical.
+                var bmp = new BitmapImage
                 {
                     DecodePixelType = backdrop ? DecodePixelType.Physical : DecodePixelType.Logical,
-                    DecodePixelWidth = backdrop ? 1920 : 360,
-                    UriSource = uri
+                    DecodePixelWidth = backdrop ? 1920 : 220
                 };
+                string tag = backdrop ? "detail-backdrop" : "detail-poster";
+                bool logImage = Services.P2PDiagnostics.VerboseImageLog;
+                if (logImage)
+                {
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    // Deliberately log even after the page becomes inactive: late
+                    // ImageOpened/ImageFailed callbacks after leaving Detail are
+                    // exactly what the Knightfall investigation needs to see.
+                    bmp.ImageOpened += (s, e) =>
+                    {
+                        var b = s as BitmapImage;
+                        Services.P2PDiagnostics.LogImageEvent(tag, safe, true, b?.PixelWidth ?? 0, b?.PixelHeight ?? 0, sw.ElapsedMilliseconds, null);
+                    };
+                    bmp.ImageFailed += (s, e) =>
+                    {
+                        Services.P2PDiagnostics.LogImageEvent(tag, safe, false, 0, 0, sw.ElapsedMilliseconds, e?.ErrorMessage);
+                    };
+                }
+                bmp.UriSource = uri;
+                img.Source = bmp;
             }
             else
             {
