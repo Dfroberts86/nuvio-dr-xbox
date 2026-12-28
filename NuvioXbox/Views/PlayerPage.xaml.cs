@@ -83,7 +83,7 @@ namespace NuvioXbox.Views
         private long _lastPointerWakeTickMs;
 
         private long _resumeOverrideMs;
-        private static readonly HttpClient _subHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
+        private static readonly HttpClient _subHttp = AppInfo.CreateHttpClient(TimeSpan.FromSeconds(12));
 
         private int _aspectModeIndex;
         private long _subtitleDelayMs;
@@ -93,6 +93,12 @@ namespace NuvioXbox.Views
         private long _introStartMs = -1;
         private long _creditsStartMs = -1;
         private long _creditsEndMs = -1;
+        private long _postCreditsEndMs = -1;
+        private static readonly Regex OpeningChapterRegex = new Regex(@"^\s*(op(ening)?)(\s*(credits|theme))?\s*\d*(\s*[-:|(""\u2013\u2014]\s*.*)?\s*$", RegexOptions.IgnoreCase);
+        private static readonly Regex EndingChapterRegex = new Regex(@"^\s*(ed|ending)(\s*(credits|theme))?\s*\d*(\s*[-:|(""\u2013\u2014]\s*.*)?\s*$", RegexOptions.IgnoreCase);
+        private static readonly Regex CreditsChapterRegex = new Regex(@"^\s*(end|closing)?\s*credits\s*$", RegexOptions.IgnoreCase);
+        private static readonly Regex IntroChapterRegex = new Regex(@"^\s*intro\s*$", RegexOptions.IgnoreCase);
+        private static readonly Regex PostCreditsChapterRegex = new Regex(@"(post|mid|after)[\s-]credits", RegexOptions.IgnoreCase);
         private bool _autoSkippedIntro;
         private bool _autoSkippedOutro;
         private long _introEndMs = -1;
@@ -155,6 +161,7 @@ namespace NuvioXbox.Views
             _introEndMs = -1;
             _creditsStartMs = -1;
             _creditsEndMs = -1;
+            _postCreditsEndMs = -1;
             _autoSkippedIntro = false;
             _autoSkippedOutro = false;
             _chapterProbeAttempts = 0;
@@ -2479,31 +2486,73 @@ namespace NuvioXbox.Views
                 _introEndMs = -1;
                 _creditsStartMs = -1;
                 _creditsEndMs = -1;
-                int introIndex = -1;
+                _postCreditsEndMs = -1;
+
+                long mediaLength = 0;
+                try { mediaLength = Math.Max(0, _mediaPlayer.Length); } catch { }
+
+                // 0 = none, 1 = opening, 2 = ending, 3 = credits, 4 = intro, 5 = post-credits
+                int[] kinds = new int[ordered.Count];
+                long[] starts = new long[ordered.Count];
+                long[] ends = new long[ordered.Count];
+                bool hasExplicitOpening = false;
                 for (int i = 0; i < ordered.Count; i++)
                 {
                     string name = ordered[i].Name ?? string.Empty;
                     long start = Math.Max(0, ordered[i].TimeOffset);
-                    long candidateEnd = ordered[i].TimeOffset + Math.Max(0, ordered[i].Duration);
-                    if (candidateEnd <= start && i + 1 < ordered.Count) candidateEnd = ordered[i + 1].TimeOffset;
+                    long end = ordered[i].TimeOffset + Math.Max(0, ordered[i].Duration);
+                    if (end <= start && i + 1 < ordered.Count) end = Math.Max(start, ordered[i + 1].TimeOffset);
+                    if (end <= start && mediaLength > start) end = mediaLength;
+                    starts[i] = start;
+                    ends[i] = end;
 
-                    if (_introStartMs < 0 &&
-                        Regex.IsMatch(name, @"(^|\W)(intro|opening|opening credits|opening theme|intro credits)(\W|$)", RegexOptions.IgnoreCase))
+                    int kind = 0;
+                    if (PostCreditsChapterRegex.IsMatch(name)) kind = 5;
+                    else if (OpeningChapterRegex.IsMatch(name)) kind = 1;
+                    else if (EndingChapterRegex.IsMatch(name)) kind = 2;
+                    else if (CreditsChapterRegex.IsMatch(name)) kind = 3;
+                    else if (IntroChapterRegex.IsMatch(name)) kind = 4;
+                    kinds[i] = kind;
+                    if (kind == 1) hasExplicitOpening = true;
+                }
+
+                for (int i = 0; i < ordered.Count; i++)
+                {
+                    int kind = kinds[i];
+                    if (kind == 4 && !hasExplicitOpening) kind = 1; // Intro promoted when no OP chapter
+                    long start = starts[i];
+                    long end = ends[i];
+                    long duration = end - start;
+                    if (kind == 5)
                     {
-                        _introStartMs = start;
-                        _introEndMs = candidateEnd > start ? candidateEnd : start + 90000;
-                        introIndex = i;
+                        if (duration > 0) _postCreditsEndMs = Math.Max(_postCreditsEndMs, end);
                         continue;
                     }
+                    if (kind == 0 || duration < 5000) continue;
 
-                    if (i != introIndex &&
-                        Regex.IsMatch(name, @"(^|\W)(ending|end credits|credits|outro)(\W|$)", RegexOptions.IgnoreCase))
+                    if (kind == 1)
                     {
-                        // Keep the last credits-like chapter.
+                        if (duration > 240000) continue;
+                        if (_introStartMs < 0)
+                        {
+                            _introStartMs = start;
+                            _introEndMs = end;
+                        }
+                    }
+                    else if (kind == 2)
+                    {
+                        if (duration > 240000) continue;
                         _creditsStartMs = start;
-                        _creditsEndMs = candidateEnd > start ? candidateEnd : -1;
+                        _creditsEndMs = end;
+                    }
+                    else if (kind == 3)
+                    {
+                        if (duration > 900000) continue; // Movies can have 4-15 min credits
+                        _creditsStartMs = start;
+                        _creditsEndMs = end;
                     }
                 }
+
                 if (_creditsStartMs >= 0 && _introStartMs >= 0 && _creditsStartMs <= _introEndMs)
                 {
                     _creditsStartMs = -1;
@@ -2885,6 +2934,29 @@ namespace NuvioXbox.Views
             });
         }
 
+        private bool ShouldShowUpNextCard(long timeMs, long lenMs)
+        {
+            const long thresholdMs = 30000;
+            if (lenMs < 60000) return false;
+            long userThresholdMs = Math.Max(0, lenMs - thresholdMs);
+            long earliestMs = userThresholdMs;
+
+            if (_postCreditsEndMs > 0 && _postCreditsEndMs <= lenMs)
+            {
+                // Known post-credits scene: hold the card until the scene ends.
+                earliestMs = Math.Max(earliestMs, _postCreditsEndMs);
+            }
+            else if (_creditsEndMs > 0 && _creditsEndMs < lenMs - 5000)
+            {
+                // Heuristic post-credits tail after the credits chapter: follow the
+                // user's threshold, but never show the card before the credits end.
+                long tailMs = lenMs - _creditsEndMs;
+                if (tailMs < thresholdMs) earliestMs = Math.Max(earliestMs, _creditsEndMs);
+            }
+
+            return timeMs >= earliestMs && (lenMs - timeMs) > 2000;
+        }
+
         private void UpdateUpNextCountdown(long timeMs, long lenMs)
         {
             if (_disposed || _upNextDismissed || !SettingsService.Instance.Settings.AutoPlayNextEpisode)
@@ -2900,7 +2972,7 @@ namespace NuvioXbox.Views
 
             if (!_upNextShown)
             {
-                if (remainingMs <= 30000 && remainingMs > 2000 && IsCurrentlyPlaying() && TryGetNextEpisode(out var nextEp))
+                if (ShouldShowUpNextCard(timeMs, lenMs) && IsCurrentlyPlaying() && TryGetNextEpisode(out var nextEp))
                 {
                     _upNextShown = true;
                     _upNextCountdownSeconds = 10;

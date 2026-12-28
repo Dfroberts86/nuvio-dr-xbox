@@ -22,7 +22,7 @@ namespace NuvioXbox.Services
     public sealed class TraktService
     {
         public static readonly TraktService Instance = new TraktService();
-        private readonly HttpClient _http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        private readonly HttpClient _http = AppInfo.CreateHttpClient(TimeSpan.FromSeconds(15));
         private readonly SemaphoreSlim _refreshLock = new SemaphoreSlim(1, 1);
 
         private TraktService() { }

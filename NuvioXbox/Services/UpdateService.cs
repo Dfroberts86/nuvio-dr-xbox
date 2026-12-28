@@ -28,13 +28,7 @@ namespace NuvioXbox.Services
         private const string LatestReleaseApiUrl =
             "https://api.github.com/repos/Dfroberts86/nuvio-dr-xbox/releases/latest";
 
-        private static readonly HttpClient _http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-
-        static UpdateService()
-        {
-            try { _http.DefaultRequestHeaders.UserAgent.ParseAdd("NuvioXbox-Updater"); }
-            catch { }
-        }
+        private static readonly HttpClient _http = AppInfo.CreateHttpClient(TimeSpan.FromSeconds(15));
 
         public static Version CurrentVersion
         {
@@ -178,7 +172,7 @@ namespace NuvioXbox.Services
             {
                 P2PDiagnostics.Log($"[update] downloading asset {info.AssetName}");
                 byte[] bytes;
-                using (var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) })
+                using (var http = AppInfo.CreateHttpClient(TimeSpan.FromMinutes(10)))
                 using (var response = await http.GetAsync(new Uri(info.AssetDownloadUrl)))
                 {
                     if (!response.IsSuccessStatusCode)

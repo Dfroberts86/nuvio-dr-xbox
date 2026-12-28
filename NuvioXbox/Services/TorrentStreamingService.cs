@@ -46,7 +46,7 @@ namespace NuvioXbox.Services
         private readonly object _cleanupLock = new object();
         private readonly Dictionary<string, Task> _pendingCleanupByHash = new Dictionary<string, Task>(StringComparer.OrdinalIgnoreCase);
         private SemaphoreSlim _streamReadLock = new SemaphoreSlim(1, 1);
-        private static readonly HttpClient _metaHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
+        private static readonly HttpClient _metaHttp = AppInfo.CreateHttpClient(TimeSpan.FromSeconds(5));
 
         private ClientEngine _engine;
         private TorrentManager _manager;
@@ -79,7 +79,13 @@ namespace NuvioXbox.Services
         private CancellationTokenSource _firstByteWaitCts;
         private int _sessionGeneration;
         private const int StreamingHighPriorityPieces = 2;
-        private const int FirstByteTimeoutMs = 20000;
+        private const int StreamingLowPriorityPieces = 4;
+        // First-byte timeout is tiered: fast fail when there are no peers, give
+        // connected-but-silent peers more time, and let genuinely slow-but-moving
+        // swarms finish downloading their first piece before auto-fallback.
+        private const int FirstByteNoPeerTimeoutMs = 20000;
+        private const int FirstByteStalledPeersTimeoutMs = 40000;
+        private const int FirstByteSlowProgressTimeoutMs = 90000;
 
         private TorrentStreamingService() { }
 
@@ -87,7 +93,7 @@ namespace NuvioXbox.Services
 
         /// <summary>
         /// Raised once when a torrent stream still has not delivered its first media
-        /// byte to the player after <see cref="FirstByteTimeoutMs"/>; PlayerPage uses
+        /// byte to the player after the tiered first-byte timeout; PlayerPage uses
         /// it to return to stream selection and auto-fallback instead of hanging.
         /// </summary>
         public event EventHandler FirstByteTimeout;
@@ -672,11 +678,30 @@ namespace NuvioXbox.Services
                     return;
                 }
 
-                highProp.SetValue(requester, StreamingHighPriorityPieces);
+                // Scale the look-ahead with piece size: large-piece torrents stay narrow
+                // (2 high pieces) so piece 0 finishes quickly, while small-piece torrents
+                // get more pieces in flight (up to 6 high / 12 low) for higher throughput.
+                int highCount = StreamingHighPriorityPieces;
+                int lowCount = StreamingLowPriorityPieces;
+                long pieceLength = 0;
+                try { pieceLength = manager?.PieceLength ?? 0; } catch { }
+                if (pieceLength > 0)
+                {
+                    double targetHighPieces = Math.Ceiling((8.0 * 1024 * 1024) / pieceLength);
+                    highCount = Math.Max(2, Math.Min(6, (int)targetHighPieces));
+                    lowCount = Math.Max(4, Math.Min(12, highCount * 2));
+                }
+
+                highProp.SetValue(requester, highCount);
+                var lowProp = type.GetProperty("LowPriorityCount", flags);
+                if (lowProp != null && lowProp.CanWrite)
+                {
+                    try { lowProp.SetValue(requester, lowCount); } catch { }
+                }
                 object high = null, low = null;
                 try { high = highProp.GetValue(requester); } catch { }
                 try { low = type.GetProperty("LowPriorityCount", flags)?.GetValue(requester); } catch { }
-                diagnostics?.Invoke($"streaming window: high={high} low={low} pieces");
+                diagnostics?.Invoke($"streaming window: high={high} low={low} pieces (pieceLength={pieceLength})");
             }
             catch (Exception ex)
             {
@@ -703,16 +728,23 @@ namespace NuvioXbox.Services
                         var mgr = _manager;
                         if (mgr == null) break;
                         string peerInfo = string.Empty;
+                        int openPeers = 0;
+                        double downSpeed = 0;
                         try
                         {
+                            openPeers = mgr.OpenConnections;
+                            downSpeed = mgr.Monitor.DownloadSpeed;
                             var peers = mgr.Peers;
                             peerInfo = $"available={peers.Available} seeds={peers.Seeds} leechs={peers.Leechs}";
                         }
                         catch { }
-                        LogStage($"waiting for first data: peers={mgr.OpenConnections} {peerInfo} {GetLiveStatsSummary()}");
-                        if (waitClock.ElapsedMilliseconds >= FirstByteTimeoutMs)
+                        LogStage($"waiting for first data: peers={openPeers} {peerInfo} {GetLiveStatsSummary()}");
+                        long timeoutMs = downSpeed > 2048
+                            ? FirstByteSlowProgressTimeoutMs
+                            : (openPeers > 0 ? FirstByteStalledPeersTimeoutMs : FirstByteNoPeerTimeoutMs);
+                        if (waitClock.ElapsedMilliseconds >= timeoutMs)
                         {
-                            LogStage($"no media data after {FirstByteTimeoutMs} ms; notifying player to auto-fallback");
+                            LogStage($"no media data after {waitClock.ElapsedMilliseconds} ms (peers={openPeers}, speed={downSpeed / (1024.0 * 1024.0):F2} MB/s, limit={timeoutMs} ms); notifying player to auto-fallback");
                             try { FirstByteTimeout?.Invoke(this, EventArgs.Empty); } catch { }
                             break;
                         }
@@ -1033,7 +1065,11 @@ namespace NuvioXbox.Services
 
             using (var raceCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
-                raceCts.CancelAfter(TimeSpan.FromMilliseconds(1800));
+                // Give public .torrent caches enough time to answer; this race runs in
+                // parallel with BEP-9 during playback, and giving prefetch a longer window
+                // means the first play can hit the local metadata cache instead of waiting
+                // ~15-20 s for BEP-9 metadata exchange.
+                raceCts.CancelAfter(TimeSpan.FromMilliseconds(4500));
                 var tasks = urls.Select(url => FetchTorrentBytesAsync(url, raceCts.Token)).ToList();
                 var urlsByTask = new Dictionary<Task<byte[]>, string>();
                 for (int i = 0; i < tasks.Count && i < urls.Length; i++)
@@ -1141,7 +1177,7 @@ namespace NuvioXbox.Services
         {
             using (var req = new HttpRequestMessage(HttpMethod.Get, url))
             {
-                req.Headers.UserAgent.ParseAdd("Nuvio/1.8.0");
+                req.Headers.UserAgent.ParseAdd(AppInfo.UserAgent);
                 using (var res = await _metaHttp.SendAsync(req, ct))
                 {
                     if (!res.IsSuccessStatusCode) return null;

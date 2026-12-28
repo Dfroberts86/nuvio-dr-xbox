@@ -2,6 +2,29 @@
 
 All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file.
 
+## [1.9.17] - 2026-12-27
+
+### Fixed
+- **Torrentio seeders priority restored**: Torrentio titles format the seeder count as `👤 1061` (with a space), but the parser only matched `👤1061`, so `SeedCount` was always 0 and seeders were never used for sorting. The parser now accepts the space and P2P streams are ordered by seeder count before resolution (dynamic range and direct HTTP playability still come first), so the highest-seed Torrentio streams are selected/auto-played first.
+- **Faster metadata/prefetch**: public `.torrent` cache timeout increased from 1.8 s to 4.5 s (and HTTP client 3 s → 5 s), so prefetching top streams has a much better chance of caching metadata locally instead of falling back to a ~15–20 s BEP-9 metadata exchange on play.
+- **Adaptive streaming look-ahead**: P2P streaming window now scales with piece size (2–6 high-priority / 4–12 low-priority pieces, ~8 MB high look-ahead) instead of a fixed 2/4, giving small-piece torrents more parallel piece requests while keeping large-piece torrents narrow.
+
+## [1.9.16] - 2026-12-27
+
+### Fixed
+- **Torrentio/P2P playback aborted too early**: the first-byte auto-fallback watchdog used a flat 20 s timeout, which killed slow swarms while their first piece was still downloading (the 1.9.15 log showed peers delivering 0.1 MB/s being dropped right before data arrived). It now waits 20 s with no peers, 40 s with connected-but-silent peers, and 90 s when data is actually moving; slow streams get time to start, while dead swarms still auto-fallback.
+
+## [1.9.15] - 2026-12-27
+
+### Updated from NuvioTV 1.2.0-beta.10
+- **Next Up vs. older resume**: a newer completed episode now supersedes an older in-progress episode on the Details Play/Next Up choice (E3 left half-watched, E5 finished → Next Up E6); a partial episode watched after the latest completion still resumes.
+- **Chapter skipping**: numbered opening/ending chapters with song titles now match (`OP`, `Opening 4 - "..."`, `ED`, `Ending 13 - "..."`); `End/Closing Credits` chapters up to 15 minutes are accepted as credits (OP/ED remain capped at 4 minutes), and post-credits chapters are excluded.
+- **Up Next card after credits**: a short tail after a credits chapter now shows the next-episode card once the credits end instead of skipping it; an explicit post-credits chapter holds the card until it finishes.
+- **Details navigation**: pressing Up from the first episode row focuses the selected season tab.
+- **Mark as Watched**: marking a whole show watched only adds missing episodes; already-completed episodes keep their timestamps.
+- **User-Agent**: outbound requests now identify as `NuvioTV/<version>` (addons, metadata, Trakt, Debrid, account, subtitles, updater, torrent metadata).
+- Added GPL-3.0 `LICENSE` and fork/attribution notice for upstream NuvioTV. Android-only beta.10 items (frame-rate/interlaced matching, Amlogic/OMX decoders, Compose focus/animation, plugins/usenet, localization, AutoSync) are not applicable to this UWP port.
+
 ## [1.9.14] - 2026-12-27
 
 ### Fixed

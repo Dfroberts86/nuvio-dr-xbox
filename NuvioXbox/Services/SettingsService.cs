@@ -760,6 +760,8 @@ namespace NuvioXbox.Services
 
             if (watched)
             {
+                // Marking a whole show watched only needs to add the missing episodes.
+                if (existing != null && existing.IsCompleted) return false;
                 if (existing == null)
                 {
                     existing = new WatchProgressItem

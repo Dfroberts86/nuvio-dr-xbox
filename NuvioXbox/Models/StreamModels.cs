@@ -146,7 +146,9 @@ namespace NuvioXbox.Models
         {
             get
             {
-                var m = Regex.Match(MetadataSearchText, @"(?:👤|\bseeds?\s*[:=]?\s*|\bS:\s*)(\d+)", RegexOptions.IgnoreCase);
+                // Torrentio titles look like "👤 1061 💾 956.29 MB ⚙️ ThePirateBay"
+                // (the count is separated from the emoji by a space).
+                var m = Regex.Match(MetadataSearchText, @"(?:\uD83D\uDC64\s*|\bseeds?\s*[:=]?\s*|\bS:\s*)\s*(\d+)", RegexOptions.IgnoreCase);
                 if (m.Success && int.TryParse(m.Groups[1].Value, out int seeds))
                     return seeds;
                 return 0;

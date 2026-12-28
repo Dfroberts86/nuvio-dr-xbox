@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Build and install Nuvio for the current user on CachyOS/Arch (no sudo needed
+# for the app itself; dependencies are installed separately with pacman).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+if ! command -v dotnet >/dev/null 2>&1; then
+  echo "dotnet SDK not found. Install it with: sudo pacman -S dotnet-sdk" >&2
+  exit 1
+fi
+if ! command -v mpv >/dev/null 2>&1; then
+  echo "mpv not found. Install it with: sudo pacman -S mpv" >&2
+  exit 1
+fi
+
+PREFIX="${XDG_DATA_HOME:-$HOME/.local/share}/nuvio"
+BIN_DIR="$HOME/.local/bin"
+APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+ICON_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
+
+echo "Publishing Nuvio (linux-x64, framework-dependent)..."
+rm -rf "$PREFIX"
+mkdir -p "$PREFIX" "$BIN_DIR" "$APP_DIR" "$ICON_DIR"
+dotnet publish "$ROOT/Nuvio.Linux/Nuvio.Linux.csproj" \
+  -c Release -r linux-x64 --self-contained false \
+  -p:PublishReadyToRun=false -o "$PREFIX"
+
+cat > "$BIN_DIR/nuvio" <<EOF
+#!/bin/sh
+exec dotnet "$PREFIX/nuvio.dll" "\$@"
+EOF
+chmod 755 "$BIN_DIR/nuvio"
+cp "$ROOT/packaging/nuvio.desktop" "$APP_DIR/nuvio.desktop"
+cp "$ROOT/packaging/nuvio.svg" "$ICON_DIR/nuvio.svg"
+
+echo
+echo "Installed to $PREFIX"
+echo "Launcher: $BIN_DIR/nuvio"
+echo "If ~/.local/bin is not in PATH, add it or run: $BIN_DIR/nuvio"
+echo "Dependencies: sudo pacman -S mpv dotnet-runtime sdl2 (sdl2 is optional for controllers)"

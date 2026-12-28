@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Nuvio
+Comment=Stremio addon streaming client (NuvioTV Linux port)
+Exec=nuvio %U
+Icon=nuvio
+Terminal=false
+Categories=AudioVideo;Video;Player;
+StartupWMClass=nuvio
+Keywords=stremio;addons;torrent;debrid;streaming;

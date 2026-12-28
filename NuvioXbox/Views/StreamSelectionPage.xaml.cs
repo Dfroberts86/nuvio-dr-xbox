@@ -489,6 +489,12 @@ namespace NuvioXbox.Views
         {
             if (!isFallback) _fallbackTried.Clear();
             if (_isResolving) return;
+            try
+            {
+                Services.P2PDiagnostics.Log(
+                    $"[streams] launch addon={stream?.AddonName} seeders={stream?.SeedCount ?? 0} res={stream?.ResolutionHeight ?? 0} direct={!string.IsNullOrWhiteSpace(stream?.PlayableHttpUrl)} fallback={isFallback}");
+            }
+            catch { }
             _isResolving = true;
             try
             {
@@ -755,11 +761,13 @@ namespace NuvioXbox.Views
                     : (string.Equals(s.BehaviorHints?.BingeGroup, _preferredBingeGroup, StringComparison.Ordinal) ? 0 : 1))
                 .ThenBy(s => string.IsNullOrWhiteSpace(_preferredAddonName) ? 1
                     : (string.Equals(s.AddonName, _preferredAddonName, StringComparison.OrdinalIgnoreCase) ? 0 : 1))
-                .ThenBy(s => GetResolutionBucket(s.ResolutionHeight))
-                .ThenBy(s => GetResolutionTieBreaker(s.ResolutionHeight))
                 .ThenBy(s => GetDynamicRangePriority(s))
                 .ThenByDescending(s => !string.IsNullOrWhiteSpace(s.PlayableHttpUrl))
+                // Seeders matter most for P2P streams: a fast 4-seed source should load
+                // before a barely-alive stream even if the latter is a higher resolution.
                 .ThenByDescending(s => s.SeedCount)
+                .ThenBy(s => GetResolutionBucket(s.ResolutionHeight))
+                .ThenBy(s => GetResolutionTieBreaker(s.ResolutionHeight))
                 .ToList();
         }
 

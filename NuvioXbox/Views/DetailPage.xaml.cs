@@ -524,33 +524,59 @@ namespace NuvioXbox.Views
             var ordered = _seasonGroups.SelectMany(g => g).ToList();
             if (ordered.Count == 0) return null;
 
+            var entries = new List<(VideoEpisode Ep, WatchProgressItem Prog, int Index)>();
+            for (int i = 0; i < ordered.Count; i++)
+            {
+                var prog = GetEpisodeProgress(ordered[i]);
+                if (prog != null) entries.Add((ordered[i], prog, i));
+            }
+
+            // A partial episode is superseded by a newer completion at the same or a
+            // further episode (e.g. E3 left in progress, then E5 finished -> Next Up E6).
             VideoEpisode bestPartial = null;
             DateTimeOffset bestPartialTime = DateTimeOffset.MinValue;
-            VideoEpisode mostRecentCompleted = null;
-            DateTimeOffset mostRecentCompletedTime = DateTimeOffset.MinValue;
-            foreach (var ep in ordered)
+            int bestPartialIndex = -1;
+            foreach (var entry in entries)
             {
-                var prog = GetEpisodeProgress(ep);
-                if (prog == null) continue;
-                if (!prog.IsCompleted && prog.PositionMs > 5000 &&
-                    prog.LastWatchedUtc > bestPartialTime)
+                var prog = entry.Prog;
+                if (prog.IsCompleted || prog.PositionMs <= 5000) continue;
+                bool superseded = false;
+                foreach (var seed in entries)
                 {
-                    bestPartial = ep;
-                    bestPartialTime = prog.LastWatchedUtc;
+                    if (!seed.Prog.IsCompleted) continue;
+                    if (seed.Prog.LastWatchedUtc <= prog.LastWatchedUtc) continue;
+                    if (seed.Index >= entry.Index)
+                    {
+                        superseded = true;
+                        break;
+                    }
                 }
-                else if (prog.IsCompleted && prog.LastWatchedUtc > mostRecentCompletedTime)
+                if (superseded) continue;
+                if (prog.LastWatchedUtc > bestPartialTime ||
+                    (prog.LastWatchedUtc == bestPartialTime && entry.Index > bestPartialIndex))
                 {
-                    mostRecentCompleted = ep;
-                    mostRecentCompletedTime = prog.LastWatchedUtc;
+                    bestPartial = entry.Ep;
+                    bestPartialTime = prog.LastWatchedUtc;
+                    bestPartialIndex = entry.Index;
                 }
             }
             if (bestPartial != null) return bestPartial;
 
-            if (mostRecentCompleted != null)
+            VideoEpisode mostRecentCompleted = null;
+            DateTimeOffset mostRecentCompletedTime = DateTimeOffset.MinValue;
+            int mostRecentCompletedIndex = -1;
+            foreach (var entry in entries)
             {
-                int idx = ordered.IndexOf(mostRecentCompleted);
-                if (idx >= 0 && idx + 1 < ordered.Count) return ordered[idx + 1];
+                if (!entry.Prog.IsCompleted) continue;
+                if (entry.Prog.LastWatchedUtc > mostRecentCompletedTime)
+                {
+                    mostRecentCompleted = entry.Ep;
+                    mostRecentCompletedTime = entry.Prog.LastWatchedUtc;
+                    mostRecentCompletedIndex = entry.Index;
+                }
             }
+            if (mostRecentCompleted != null && mostRecentCompletedIndex + 1 < ordered.Count)
+                return ordered[mostRecentCompletedIndex + 1];
 
             foreach (var ep in ordered)
             {
@@ -558,6 +584,38 @@ namespace NuvioXbox.Views
                 if (prog == null || !prog.IsCompleted) return ep;
             }
             return ordered[0];
+        }
+
+        private void EpisodesList_KeyDown(object sender, Windows.UI.Xaml.Input.KeyRoutedEventArgs e)
+        {
+            if (e.Key != Windows.System.VirtualKey.GamepadDPadUp &&
+                e.Key != Windows.System.VirtualKey.GamepadLeftThumbstickUp &&
+                e.Key != Windows.System.VirtualKey.Up)
+                return;
+            if (EpisodesList.Items.Count == 0 || SeasonsList.Items.Count == 0) return;
+
+            var focused = Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() as DependencyObject;
+            DependencyObject node = focused;
+            while (node != null && !(node is ListViewItem))
+                node = Windows.UI.Xaml.Media.VisualTreeHelper.GetParent(node);
+            var first = EpisodesList.ContainerFromIndex(0);
+            if (node == null || first == null || !ReferenceEquals(node, first)) return;
+
+            int idx = SeasonsList.SelectedIndex;
+            if (idx < 0 || idx >= SeasonsList.Items.Count) idx = 0;
+            SeasonsList.UpdateLayout();
+            var target = SeasonsList.ContainerFromIndex(idx) as Control;
+            if (target == null)
+            {
+                SeasonsList.ScrollIntoView(SeasonsList.Items[idx]);
+                SeasonsList.UpdateLayout();
+                target = SeasonsList.ContainerFromIndex(idx) as Control;
+            }
+            if (target != null)
+            {
+                target.Focus(FocusState.Programmatic);
+                e.Handled = true;
+            }
         }
 
         private string GetPrimaryPlayLabel()

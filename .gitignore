@@ -29,3 +29,7 @@ TestResults/
 
 # Local scratch exports
 NuvioXbox_SourceOnly/
+
+linux/dist/
+linux/**/bin/
+linux/**/obj/

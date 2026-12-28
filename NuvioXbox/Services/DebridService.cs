@@ -13,7 +13,7 @@ namespace NuvioXbox.Services
     public sealed class DebridService
     {
         public static readonly DebridService Instance = new DebridService();
-        private readonly HttpClient _http = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
+        private readonly HttpClient _http = AppInfo.CreateHttpClient(TimeSpan.FromSeconds(25));
 
         private DebridService() { }
 

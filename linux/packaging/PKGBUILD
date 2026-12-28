@@ -1,0 +1,47 @@
+# Maintainer: Dfroberts86
+pkgname=nuvio-dr-git
+pkgver=1.9.17
+pkgrel=1
+pkgdesc="Nuvio for Linux - Stremio addon streaming client (UWP/Linux port of NuvioTV)"
+arch=('x86_64')
+url="https://github.com/Dfroberts86/nuvio-dr-xbox"
+license=('GPL-3.0-only')
+depends=('mpv' 'dotnet-runtime' 'icu')
+optdepends=('sdl2: gamepad/controller support'
+            'ffmpeg: media probing helpers used by mpv')
+makedepends=('dotnet-sdk' 'git')
+provides=('nuvio')
+conflicts=('nuvio')
+source=("git+${url}.git#branch=main")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$srcdir/nuvio-dr-xbox"
+  printf "1.9.17.r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+build() {
+  cd "$srcdir/nuvio-dr-xbox"
+  dotnet publish linux/Nuvio.Linux/Nuvio.Linux.csproj \
+    -c Release -r linux-x64 --self-contained false \
+    -p:PublishReadyToRun=false \
+    -o "$srcdir/nuvio-out"
+}
+
+package() {
+  install -d "$pkgdir/opt/nuvio" \
+             "$pkgdir/usr/bin" \
+             "$pkgdir/usr/share/applications" \
+             "$pkgdir/usr/share/icons/hicolor/scalable/apps"
+  cp -a "$srcdir/nuvio-out/." "$pkgdir/opt/nuvio/"
+  install -Dm644 "$srcdir/nuvio-dr-xbox/linux/packaging/nuvio.desktop" \
+    "$pkgdir/usr/share/applications/nuvio.desktop"
+  install -Dm644 "$srcdir/nuvio-dr-xbox/linux/packaging/nuvio.svg" \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/nuvio.svg"
+
+  cat > "$pkgdir/usr/bin/nuvio" <<'EOF'
+#!/bin/sh
+exec dotnet /opt/nuvio/nuvio.dll "$@"
+EOF
+  chmod 755 "$pkgdir/usr/bin/nuvio"
+}

@@ -2,6 +2,14 @@
 
 Native C# / XAML Universal Windows Platform (UWP) port of [NuvioMedia/NuvioTV](https://github.com/NuvioMedia/NuvioTV) designed for **Xbox One / Xbox Series X|S Developer Mode and Windows PC**.
 
+## Fork / Attribution
+Nuvio DR is an unofficial **UWP port/fork of [NuvioTV](https://github.com/NuvioMedia/NuvioTV)** by NuvioMedia and its contributors. It is a separate C#/XAML codebase targeting Xbox Developer Mode and Windows PC, tracking upstream Android TV features where they apply.
+
+This project is licensed under the **GNU General Public License v3.0** — see [LICENSE](LICENSE). All upstream design, features, names and original source remain the property of the NuvioTV authors and contributors.
+
+- Upstream repository: https://github.com/NuvioMedia/NuvioTV
+- Upstream releases (Android TV reference): https://github.com/NuvioMedia/NuvioTV/releases
+
 ## Features
 - **Stremio Addon Protocol**: Install, toggle, reorder, and query Stremio addons (`manifest.json`, `catalog`, `meta`, `stream`, `subtitles`), with progressive stream loading and inline `/meta/` stream fallback.
 - **Nuvio Account & Multi-Profile Sync**: Sign in via QR device code or email to sync profiles and per-profile Stremio addons.
@@ -13,6 +21,8 @@ Native C# / XAML Universal Windows Platform (UWP) port of [NuvioMedia/NuvioTV](h
 - **10-Foot Xbox Controller UI**: Collapsible left navigation rail, XY directional focus, Reveal focus highlights, active-content focus on navigation, and responsive TV-safe profile picker.
 - **Debrid & Trakt**: Real-Debrid, TorBox, and Premiumize torrent/magnet resolution, local watch progress & library, and Trakt OAuth device-code scrobbling.
 - **Nuvio Themes**: Live switching between Crimson, Ocean, Violet, Emerald, Amber, Rose, and White with optional AMOLED black background.
+
+- **Linux / CachyOS port**: see [linux/README.md](linux/README.md) for the native Linux desktop port (.NET 8 + Avalonia + mpv, keyboard/mouse and controller, CachyOS/Arch packaging).
 
 ## Building & Deploying to Xbox Dev Mode
 1. Open `Nuvio DR.sln` in **Visual Studio 2022** with the **Universal Windows Platform development** workload.

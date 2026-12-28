@@ -25,7 +25,8 @@ namespace NuvioXbox.Services
                 // Stream aggregation addons can take a while to answer.
                 Timeout = TimeSpan.FromSeconds(45)
             };
-            _http.DefaultRequestHeaders.UserAgent.ParseAdd("Nuvio/1.1.1");
+            _http.DefaultRequestHeaders.UserAgent.Clear();
+            AppInfo.ApplyUserAgent(_http);
             _http.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/json");
             _http.DefaultRequestHeaders.TryAddWithoutValidation("Accept-Language", "en-US,en;q=0.7");
             // Never serve a cached addon response: an empty stream result

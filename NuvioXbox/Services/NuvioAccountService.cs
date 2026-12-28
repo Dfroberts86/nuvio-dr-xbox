@@ -31,7 +31,7 @@ namespace NuvioXbox.Services
             "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzgxNTIxMzQ2LCJleHAiOjE5MzkyMDEzNDZ9.tmQaj682pwzehpqlgCDMnySOqiUvpgRbrE43T4VJpDI";
         private const string LinkUrl = "https://nuvio.tv/link";
 
-        private readonly HttpClient _http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        private readonly HttpClient _http = AppInfo.CreateHttpClient(TimeSpan.FromSeconds(30));
         private readonly SemaphoreSlim _refreshLock = new SemaphoreSlim(1, 1);
         private bool _initialized;
         private bool _applyingRemote;

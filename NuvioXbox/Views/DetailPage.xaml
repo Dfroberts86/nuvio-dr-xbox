@@ -26,6 +26,7 @@
             SelectionMode="None"
             IsItemClickEnabled="True"
             ItemClick="EpisodesList_ItemClick"
+            KeyDown="EpisodesList_KeyDown"
             Background="Transparent"
             ScrollViewer.VerticalScrollBarVisibility="Auto"
             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
