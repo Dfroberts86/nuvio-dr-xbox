@@ -8,6 +8,7 @@ All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file
 - **Torrentio seeders priority restored**: Torrentio titles format the seeder count as `👤 1061` (with a space), but the parser only matched `👤1061`, so `SeedCount` was always 0 and seeders were never used for sorting. The parser now accepts the space and P2P streams are ordered by seeder count before resolution (dynamic range and direct HTTP playability still come first), so the highest-seed Torrentio streams are selected/auto-played first.
 - **Faster metadata/prefetch**: public `.torrent` cache timeout increased from 1.8 s to 4.5 s (and HTTP client 3 s → 5 s), so prefetching top streams has a much better chance of caching metadata locally instead of falling back to a ~15–20 s BEP-9 metadata exchange on play.
 - **Adaptive streaming look-ahead**: P2P streaming window now scales with piece size (2–6 high-priority / 4–12 low-priority pieces, ~8 MB high look-ahead) instead of a fixed 2/4, giving small-piece torrents more parallel piece requests while keeping large-piece torrents narrow.
+- **Subtitle menu ordering**: preferred-language subtitles (native, embedded and addon) are now listed first in the player's subtitle picker, with "Off" pinned at the top; the 40-item cap on addon subtitles was removed so every available subtitle is selectable.
 
 ## [1.9.16] - 2026-12-27
 

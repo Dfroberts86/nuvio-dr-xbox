@@ -39,6 +39,7 @@ namespace NuvioXbox.Views
         public bool IsAudio { get; set; }
         public bool DisableSubtitles { get; set; }
         public string LanguageKey { get; set; }
+        public bool IsPreferredLanguage { get; set; }
         public bool IsChapter { get; set; }
         public long ChapterStartMs { get; set; }
         public VideoEpisode Episode { get; set; }
@@ -2080,7 +2081,13 @@ namespace NuvioXbox.Views
                             continue;
                         string label = !string.IsNullOrWhiteSpace(t.Label) ? t.Label
                             : (!string.IsNullOrWhiteSpace(t.Language) ? t.Language : $"Subtitle {i + 1}");
-                        choices.Add(new PlayerTrackChoice { Label = $"Track: {label}", TrackId = i, LanguageKey = !string.IsNullOrWhiteSpace(t.Language) ? t.Language : t.Label });
+                        choices.Add(new PlayerTrackChoice
+                        {
+                            Label = $"Track: {label}",
+                            TrackId = i,
+                            LanguageKey = !string.IsNullOrWhiteSpace(t.Language) ? t.Language : t.Label,
+                            IsPreferredLanguage = IsPreferredLanguageTrack(t.Language) || IsPreferredLanguageTrack(t.Label)
+                        });
                     }
                 }
             }
@@ -2091,14 +2098,37 @@ namespace NuvioXbox.Views
                 {
                     foreach (var t in embedded.Where(x => x.Id != -1))
                     {
-                        choices.Add(new PlayerTrackChoice { Label = $"Embedded: {t.Name}", TrackId = t.Id, LanguageKey = t.Name });
+                        choices.Add(new PlayerTrackChoice
+                        {
+                            Label = $"Embedded: {t.Name}",
+                            TrackId = t.Id,
+                            LanguageKey = t.Name,
+                            IsPreferredLanguage = IsPreferredLanguageTrack(t.Name)
+                        });
                     }
                 }
             }
 
-            foreach (var ext in _externalSubtitles.Take(40))
+            foreach (var ext in _externalSubtitles)
             {
-                choices.Add(new PlayerTrackChoice { Label = $"Addon: {ext.DisplayLabel}", ExternalSubUrl = ext.Url, LanguageKey = ext.Lang });
+                choices.Add(new PlayerTrackChoice
+                {
+                    Label = $"Addon: {ext.DisplayLabel}",
+                    ExternalSubUrl = ext.Url,
+                    LanguageKey = ext.Lang,
+                    IsPreferredLanguage = IsPreferredLanguageTrack(ext.Lang)
+                });
+            }
+
+            // Preferred-language subtitles first (stable order within each group),
+            // but keep "Off" pinned at the top.
+            if (choices.Count > 1)
+            {
+                var preferredFirst = choices.Skip(1)
+                    .OrderByDescending(c => c.IsPreferredLanguage)
+                    .ToList();
+                choices = new List<PlayerTrackChoice> { choices[0] };
+                choices.AddRange(preferredFirst);
             }
 
             OpenTrackPanel("Subtitles", choices, showSubtitleSync: true);
