@@ -106,6 +106,51 @@
                 </ListView>
             </StackPanel>
 
+            <!-- Nuvio Collections synced from the account (e.g. Ultra MAX) -->
+            <ItemsControl x:Name="CollectionRowsControl" Visibility="Collapsed">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="models:NuvioCollection">
+                        <StackPanel Spacing="12" Margin="0,0,0,26">
+                            <TextBlock Text="{x:Bind Title}" Foreground="White" FontSize="22" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                            <ListView
+                                ItemsSource="{x:Bind Folders}"
+                                SelectionMode="None"
+                                IsItemClickEnabled="True"
+                                ItemClick="CollectionFolder_Click"
+                                ScrollViewer.HorizontalScrollBarVisibility="Auto">
+                                <ListView.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <ItemsStackPanel Orientation="Horizontal" />
+                                    </ItemsPanelTemplate>
+                                </ListView.ItemsPanel>
+                                <ListView.ItemContainerStyle>
+                                    <Style TargetType="ListViewItem">
+                                        <Setter Property="Padding" Value="0" />
+                                        <Setter Property="Margin" Value="0,0,14,0" />
+                                        <Setter Property="Background" Value="Transparent" />
+                                    </Style>
+                                </ListView.ItemContainerStyle>
+                                <ListView.ItemTemplate>
+                                    <DataTemplate x:DataType="models:NuvioCollectionFolder">
+                                        <StackPanel Width="{x:Bind CardWidth}" Spacing="8">
+                                            <Border Width="{x:Bind CardWidth}" Height="{x:Bind CardHeight}" CornerRadius="12" Background="{StaticResource NuvioCardBrush}" BorderBrush="#26FFFFFF" BorderThickness="1">
+                                                <Grid>
+                                                    <TextBlock Text="{x:Bind DisplayFallback}" FontSize="44" Foreground="#55FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    <Image Source="{x:Bind CoverImageUrl, Converter={StaticResource SafeImageSource}, ConverterParameter=320}" Stretch="UniformToFill" />
+                                                    <Border VerticalAlignment="Bottom" Background="#CC0D0D0D" Padding="10,7" Visibility="{x:Bind HideTitle, Converter={StaticResource InverseBoolToVis}}">
+                                                        <TextBlock Text="{x:Bind Title}" Foreground="White" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                                    </Border>
+                                                </Grid>
+                                            </Border>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                        </StackPanel>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
             <!-- Catalog Rows -->
             <ItemsControl x:Name="CatalogRowsControl">
                 <ItemsControl.ItemTemplate>

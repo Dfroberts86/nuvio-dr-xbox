@@ -225,6 +225,7 @@ namespace Nuvio.Core.Services
             await SettingsService.Instance.SwitchProfileAsync(ActiveProfileIndex);
             try { await PullProfileAddonsAsync(); } catch { }
             try { await PullAndMergeWatchProgressAsync(); } catch { }
+            try { await CollectionService.Instance.ReloadForActiveProfileAsync(); } catch { }
             AccountChanged?.Invoke(this, EventArgs.Empty);
         }
 
@@ -400,6 +401,7 @@ namespace Nuvio.Core.Services
             AccountChanged?.Invoke(this, EventArgs.Empty);
             await PullProfileAddonsAsync();
             await PullAndMergeWatchProgressAsync();
+            try { await CollectionService.Instance.ReloadForActiveProfileAsync(); } catch { }
         }
 
         private int AddonsProfileIndex()
@@ -446,6 +448,20 @@ namespace Nuvio.Core.Services
             {
                 _applyingRemote = false;
             }
+        }
+
+        // ---------- Collections cloud sync ----------
+
+        public async Task<JArray> PullCollectionsRawAsync(int profileIndex)
+        {
+            if (!IsSignedIn) return null;
+            var rows = await RpcAsync("sync_pull_collections", new JObject
+            {
+                ["p_profile_id"] = profileIndex
+            }) as JArray;
+            if (rows == null || rows.Count == 0) return null;
+            var blob = rows.FirstOrDefault() as JObject;
+            return blob?["collections_json"] as JArray;
         }
 
         // ---------- Watch progress cloud sync (mirrors upstream

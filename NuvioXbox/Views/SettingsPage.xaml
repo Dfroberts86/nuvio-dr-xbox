@@ -4,203 +4,278 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Background="{StaticResource NuvioBackgroundBrush}">
 
-    <!-- Structure mirrors upstream NuvioTV settings:
-         YOU (Account, Profiles) / LOOK (Appearance) /
-         WATCH (Content Discovery, Playback, Subtitles) /
-         SERVICES (Integration, Tracking) / SYSTEM (Advanced, About).
-         Xbox/UWP-specific settings are kept and noted where they differ. -->
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Padding="48,28,48,48" Spacing="26" MaxWidth="920" HorizontalAlignment="Left">
+    <!-- Mirrors upstream NuvioTV settings categories:
+         YOU: Account, Profiles
+         LOOK: Appearance
+         WATCH: Content Discovery, Playback
+         SERVICES: Integration, Tracking
+         SYSTEM: Advanced, About
+         Only categories with applicable settings in this port are shown. -->
+    <Page.Resources>
+        <Style x:Key="SettingsGroupHeaderStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource NuvioAccentBrush}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Margin" Value="10,12,10,4" />
+        </Style>
+        <Style x:Key="SettingsSubHeaderStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource NuvioAccentBrush}" />
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,6,0,0" />
+        </Style>
+        <Style x:Key="SettingsCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource NuvioSurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="#22FFFFFF" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="14" />
+            <Setter Property="Padding" Value="22" />
+        </Style>
+    </Page.Resources>
 
-            <TextBlock Text="Settings" Foreground="White" FontSize="32" FontWeight="Bold" />
+    <Grid Padding="44,26,36,26" ColumnSpacing="26">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="224" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
 
-            <!-- YOU -->
-            <TextBlock Text="YOU" Foreground="{StaticResource NuvioAccentBrush}" FontSize="13" FontWeight="Bold" Margin="0,4,0,-12" />
+        <!-- Category rail -->
+        <Border Grid.Column="0" Background="{StaticResource NuvioSurfaceBrush}" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="14">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="SettingsRail" Spacing="2" Margin="10,14,10,18" PreviewKeyDown="SettingsRail_PreviewKeyDown">
+                    <TextBlock Text="Settings" Foreground="White" FontSize="26" FontWeight="Bold" Margin="8,0,8,10" />
 
-            <!-- Account -->
-            <Border Background="{StaticResource NuvioSurfaceBrush}" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="14" Padding="22">
-                <StackPanel Spacing="14">
-                    <TextBlock Text="Account" Foreground="White" FontSize="20" FontWeight="SemiBold" />
-                    <TextBlock x:Name="AccountStatusText" Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" Text="Not signed in" />
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <Button x:Name="AccountSignInButton" Content="Sign In" Style="{StaticResource NuvioPrimaryButtonStyle}" Click="AccountSignIn_Click" />
-                        <Button x:Name="AccountSignOutButton" Content="Sign Out" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="AccountSignOut_Click" Visibility="Collapsed" />
+                    <TextBlock Text="YOU" Style="{StaticResource SettingsGroupHeaderStyle}" />
+                    <Button Content="Account" Tag="Account" Style="{StaticResource NuvioSidebarItemStyle}" Height="40" Padding="12,8" FontSize="15" Click="SettingsCategory_Click" GotFocus="SettingsCategory_GotFocus" />
+                    <Button Content="Profiles" Tag="Profiles" Style="{StaticResource NuvioSidebarItemStyle}" Height="40" Padding="12,8" FontSize="15" Click="SettingsCategory_Click" GotFocus="SettingsCategory_GotFocus" />
+
+                    <TextBlock Text="LOOK" Style="{StaticResource SettingsGroupHeaderStyle}" />
+                    <Button Content="Appearance" Tag="Appearance" Style="{StaticResource NuvioSidebarItemStyle}" Height="40" Padding="12,8" FontSize="15" Click="SettingsCategory_Click" GotFocus="SettingsCategory_GotFocus" />
+
+                    <TextBlock Text="WATCH" Style="{StaticResource SettingsGroupHeaderStyle}" />
+                    <Button Content="Content Discovery" Tag="ContentDiscovery" Style="{StaticResource NuvioSidebarItemStyle}" Height="40" Padding="12,8" FontSize="15" Click="SettingsCategory_Click" GotFocus="SettingsCategory_GotFocus" />
+                    <Button Content="Playback" Tag="Playback" Style="{StaticResource NuvioSidebarItemStyle}" Height="40" Padding="12,8" FontSize="15" Click="SettingsCategory_Click" GotFocus="SettingsCategory_GotFocus" />
+
+                    <TextBlock Text="SERVICES" Style="{StaticResource SettingsGroupHeaderStyle}" />
+                    <Button Content="Integration" Tag="Integration" Style="{StaticResource NuvioSidebarItemStyle}" Height="40" Padding="12,8" FontSize="15" Click="SettingsCategory_Click" GotFocus="SettingsCategory_GotFocus" />
+                    <Button Content="Tracking" Tag="Tracking" Style="{StaticResource NuvioSidebarItemStyle}" Height="40" Padding="12,8" FontSize="15" Click="SettingsCategory_Click" GotFocus="SettingsCategory_GotFocus" />
+
+                    <TextBlock Text="SYSTEM" Style="{StaticResource SettingsGroupHeaderStyle}" />
+                    <Button Content="Advanced" Tag="Advanced" Style="{StaticResource NuvioSidebarItemStyle}" Height="40" Padding="12,8" FontSize="15" Click="SettingsCategory_Click" GotFocus="SettingsCategory_GotFocus" />
+                    <Button Content="About" Tag="About" Style="{StaticResource NuvioSidebarItemStyle}" Height="40" Padding="12,8" FontSize="15" Click="SettingsCategory_Click" GotFocus="SettingsCategory_GotFocus" />
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
+
+        <!-- Category content pane -->
+        <Grid Grid.Column="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <StackPanel Grid.Row="0" Spacing="4" Margin="0,2,0,16">
+                <TextBlock x:Name="SettingsCategoryTitle" Text="Account" Foreground="White" FontSize="30" FontWeight="Bold" />
+                <TextBlock x:Name="SettingsCategorySubtitle" Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="14" TextWrapping="Wrap" Text="Nuvio account, profiles and cloud sync." />
+            </StackPanel>
+
+            <ScrollViewer x:Name="SettingsContentScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="SettingsContentRoot" Spacing="18" Padding="0,0,12,32">
+
+                    <!-- ACCOUNT -->
+                    <StackPanel x:Name="AccountPanel" Spacing="18">
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="14">
+                                <TextBlock Text="Nuvio Account" Foreground="White" FontSize="20" FontWeight="SemiBold" />
+                                <TextBlock x:Name="AccountStatusText" Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" Text="Not signed in" />
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <Button x:Name="AccountSignInButton" Content="Sign In" Style="{StaticResource NuvioPrimaryButtonStyle}" Click="AccountSignIn_Click" />
+                                    <Button x:Name="AccountSignOutButton" Content="Sign Out" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="AccountSignOut_Click" Visibility="Collapsed" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- PROFILES -->
+                    <StackPanel x:Name="ProfilesPanel" Spacing="18" Visibility="Collapsed">
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="14">
+                                <TextBlock Text="Profiles" Foreground="White" FontSize="20" FontWeight="SemiBold" />
+                                <TextBlock Text="Each profile has its own addons, library, collections and watch progress." Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
+                                <Button x:Name="AccountSwitchProfileButton" Content="Switch Profile" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="AccountSwitchProfile_Click" Visibility="Collapsed" HorizontalAlignment="Left" />
+                                <ToggleSwitch x:Name="AskProfileToggle" Header="Who's watching? Ask at launch" Toggled="AskProfileToggle_Toggled" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- APPEARANCE -->
+                    <StackPanel x:Name="AppearancePanel" Spacing="18" Visibility="Collapsed">
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="14">
+                                <TextBlock Text="Theme" Foreground="White" FontSize="20" FontWeight="SemiBold" />
+                                <ComboBox x:Name="ThemeCombo" Header="Accent Colour Theme" MinWidth="240" SelectionChanged="ThemeCombo_SelectionChanged" />
+                                <ToggleSwitch x:Name="AmoledToggle" Header="AMOLED Mode" Toggled="AmoledToggle_Toggled" />
+                                <TextBlock Text="Xbox/PC only" Style="{StaticResource SettingsSubHeaderStyle}" />
+                                <Button x:Name="FullscreenToggleButton" Content="⛶ Toggle Fullscreen (F11)" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="FullscreenToggle_Click" HorizontalAlignment="Left" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- CONTENT DISCOVERY -->
+                    <StackPanel x:Name="ContentDiscoveryPanel" Spacing="18" Visibility="Collapsed">
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="14">
+                                <TextBlock Text="Sources" Style="{StaticResource SettingsSubHeaderStyle}" />
+                                <TextBlock Text="Stremio addons provide catalogs, metadata, streams and subtitles. Nuvio collections synced from your account (including Ultra MAX collections) appear on Home." Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
+                                <Button Content="Manage Addons" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="ManageAddons_Click" HorizontalAlignment="Left" />
+
+                                <TextBlock Text="Home" Style="{StaticResource SettingsSubHeaderStyle}" Margin="0,10,0,0" />
+                                <ToggleSwitch x:Name="BlurUnwatchedToggle" Header="Hide Unwatched Episode Thumbnails (Spoiler Protection)" Toggled="PlaybackOption_Changed" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- PLAYBACK -->
+                    <StackPanel x:Name="PlaybackPanel" Spacing="18" Visibility="Collapsed">
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="14">
+                                <TextBlock Text="Player" Style="{StaticResource SettingsSubHeaderStyle}" />
+                                <ComboBox x:Name="PlayerEngineCombo" Header="Default Player Engine" MinWidth="280" SelectionChanged="PlayerEngineCombo_SelectionChanged" />
+                                <ToggleSwitch x:Name="HardwareDecodeToggle" Header="Hardware Video Decoding (D3D11 in VLC)" Toggled="PlaybackOption_Changed" />
+                                <ToggleSwitch x:Name="AutoSwitchHdmiHdrToggle" Header="Auto-Switch Xbox TV Mode to HDR / Dolby Vision" Toggled="PlaybackOption_Changed" />
+                                <TextBox x:Name="SeekSecondsBox" Header="Seek Step (seconds)" Width="180" HorizontalAlignment="Left" LostFocus="SeekSecondsBox_LostFocus" />
+
+                                <TextBlock Text="Stream Selection" Style="{StaticResource SettingsSubHeaderStyle}" Margin="0,10,0,0" />
+                                <ToggleSwitch x:Name="AutoPlayBestStreamToggle" Header="Auto-Play Best Stream" Toggled="PlaybackOption_Changed" />
+                                <ToggleSwitch x:Name="AutoFallbackToggle" Header="Auto-Fallback to Next Stream on Failure" Toggled="PlaybackOption_Changed" />
+
+                                <TextBlock Text="Up Next" Style="{StaticResource SettingsSubHeaderStyle}" Margin="0,10,0,0" />
+                                <ToggleSwitch x:Name="AutoPlayNextToggle" Header="Autoplay Next Episode" Toggled="PlaybackOption_Changed" />
+
+                                <TextBlock Text="Skip Segments" Style="{StaticResource SettingsSubHeaderStyle}" Margin="0,10,0,0" />
+                                <ToggleSwitch x:Name="AutoSkipIntroToggle" Header="Auto-Skip Intro (VLC chapters)" Toggled="PlaybackOption_Changed" />
+                                <ToggleSwitch x:Name="AutoSkipOutroToggle" Header="Auto-Skip Outro / Credits (VLC chapters)" Toggled="PlaybackOption_Changed" />
+
+                                <TextBlock Text="Subtitles" Style="{StaticResource SettingsSubHeaderStyle}" Margin="0,10,0,0" />
+                                <ComboBox x:Name="PreferredSubtitleCombo" Header="Preferred Subtitle Language" MinWidth="260" SelectionChanged="PreferredSubtitleCombo_SelectionChanged" />
+                                <TextBlock Text="System device language follows your Xbox/PC language. On Xbox a single language preference is used for both audio and subtitle track selection." Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
+                                <TextBlock Text="Subtitle Appearance" Foreground="White" FontSize="14" FontWeight="SemiBold" />
+                                <TextBlock Text="VLC applies font, size, colour, background, outline and shadow. The native player applies font, size, colour and background." Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
+                                <ComboBox x:Name="SubtitleFontCombo" Header="Subtitle Font" MinWidth="240" SelectionChanged="SubtitleStyleCombo_SelectionChanged" />
+                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                    <ComboBox x:Name="SubtitleSizeCombo" Header="Text Size" MinWidth="130" SelectionChanged="SubtitleStyleCombo_SelectionChanged" />
+                                    <ComboBox x:Name="SubtitleColorCombo" Header="Text Colour" MinWidth="170" SelectionChanged="SubtitleStyleCombo_SelectionChanged" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                    <ComboBox x:Name="SubtitleBackgroundCombo" Header="Background" MinWidth="190" SelectionChanged="SubtitleStyleCombo_SelectionChanged" />
+                                    <ComboBox x:Name="SubtitleOutlineCombo" Header="Outline Thickness (VLC)" MinWidth="170" SelectionChanged="SubtitleStyleCombo_SelectionChanged" />
+                                </StackPanel>
+                                <ComboBox x:Name="SubtitleShadowCombo" Header="Shadow (VLC)" MinWidth="180" SelectionChanged="SubtitleStyleCombo_SelectionChanged" />
+                                <Border x:Name="SubtitleStylePreviewBorder" Padding="16,8" CornerRadius="8" HorizontalAlignment="Left" Background="#B3000000">
+                                    <TextBlock x:Name="SubtitleStylePreview" Text="Subtitle preview — The quick brown fox" Foreground="White" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" MaxWidth="620" />
+                                </Border>
+
+                                <TextBlock Text="Buffer &amp; Network" Style="{StaticResource SettingsSubHeaderStyle}" Margin="0,10,0,0" />
+                                <TextBox x:Name="NetworkBufferBox" Header="Network Buffer (seconds, VLC)" Width="180" HorizontalAlignment="Left" LostFocus="NetworkBufferBox_LostFocus" />
+
+                                <TextBlock Text="P2P" Style="{StaticResource SettingsSubHeaderStyle}" Margin="0,10,0,0" />
+                                <ToggleSwitch x:Name="EnableP2PToggle" Header="Built-In P2P Torrent Streaming (Torrentio without Debrid)" Toggled="PlaybackOption_Changed" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- INTEGRATION -->
+                    <StackPanel x:Name="IntegrationPanel" Spacing="18" Visibility="Collapsed">
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="14">
+                                <TextBlock Text="Debrid Providers" Style="{StaticResource SettingsSubHeaderStyle}" />
+                                <TextBlock Text="Used to resolve cached magnet/infoHash streams directly on Xbox." Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" />
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <PasswordBox x:Name="RealDebridBox" Header="Real-Debrid API Token" Grid.Column="0" />
+                                    <Button Content="Test" VerticalAlignment="Bottom" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="TestRealDebrid_Click" Grid.Column="1" />
+                                </Grid>
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <PasswordBox x:Name="TorboxBox" Header="TorBox API Key" Grid.Column="0" />
+                                    <Button Content="Test" VerticalAlignment="Bottom" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="TestTorbox_Click" Grid.Column="1" />
+                                </Grid>
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <PasswordBox x:Name="PremiumizeBox" Header="Premiumize API Key" Grid.Column="0" />
+                                    <Button Content="Test" VerticalAlignment="Bottom" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="TestPremiumize_Click" Grid.Column="1" />
+                                </Grid>
+                                <Button Content="Save Debrid Keys" Style="{StaticResource NuvioPrimaryButtonStyle}" Click="SaveDebrid_Click" HorizontalAlignment="Left" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="14">
+                                <TextBlock Text="TMDB" Style="{StaticResource SettingsSubHeaderStyle}" />
+                                <TextBlock Text="Required to load TMDB-backed Nuvio collection folders. Enter a TMDB API Key (v3) or Read Access Token (v4)." Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
+                                <PasswordBox x:Name="TmdbApiKeyBox" Header="TMDB API Key / Read Access Token" LostFocus="TmdbApiKeyBox_LostFocus" />
+                                <Button Content="Save Integration Keys" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="SaveCollectionKeys_Click" HorizontalAlignment="Left" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- TRACKING -->
+                    <StackPanel x:Name="TrackingPanel" Spacing="18" Visibility="Collapsed">
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="14">
+                                <TextBlock Text="Trakt" Style="{StaticResource SettingsSubHeaderStyle}" />
+                                <TextBlock x:Name="TraktStatusText" Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" Text="Not connected" />
+                                <TextBlock Text="The Trakt Client ID is also used to load public Trakt list folders in Nuvio collections; signing in additionally enables private lists and scrobbling." Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
+                                <TextBox x:Name="TraktClientIdBox" Header="Trakt Client ID" LostFocus="TraktClientIdBox_LostFocus" />
+                                <PasswordBox x:Name="TraktClientSecretBox" Header="Trakt Client Secret" />
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <Button x:Name="TraktStartButton" Content="Get Device Code" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="TraktStart_Click" />
+                                    <Button x:Name="TraktVerifyButton" Content="Complete Sign-In" Style="{StaticResource NuvioPrimaryButtonStyle}" Click="TraktVerify_Click" Visibility="Collapsed" />
+                                    <Button x:Name="TraktDisconnectButton" Content="Disconnect" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="TraktDisconnect_Click" Visibility="Collapsed" />
+                                </StackPanel>
+                                <TextBlock x:Name="TraktCodePrompt" Foreground="{StaticResource NuvioAccentBrush}" FontSize="16" FontWeight="Bold" Visibility="Collapsed" TextWrapping="Wrap" />
+                                <ToggleSwitch x:Name="TraktScrobbleToggle" Header="Enable Automatic Scrobbling" Toggled="PlaybackOption_Changed" />
+                                <TextBox x:Name="TraktThresholdBox" Header="Completion Threshold (%)" Width="180" HorizontalAlignment="Left" LostFocus="TraktThresholdBox_LostFocus" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- ADVANCED -->
+                    <StackPanel x:Name="AdvancedPanel" Spacing="18" Visibility="Collapsed">
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="14">
+                                <TextBlock Text="Advanced" Foreground="White" FontSize="20" FontWeight="SemiBold" />
+                                <TextBlock Text="Diagnostics for P2P playback are written to p2p-startup.log in the app's LocalState folder." Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
+                                <Button Content="Clear Continue Watching" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="ClearContinueWatching_Click" HorizontalAlignment="Left" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- ABOUT -->
+                    <StackPanel x:Name="AboutPanel" Spacing="18" Visibility="Collapsed">
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="About" Foreground="White" FontSize="20" FontWeight="SemiBold" />
+                                <TextBlock x:Name="VersionText" Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" Text="" />
+                                <Button x:Name="CheckUpdatesButton" Content="Check for Updates" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="CheckUpdates_Click" HorizontalAlignment="Left" Margin="0,6,0,0" />
+                                <TextBlock x:Name="UpdateStatusText" Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" Text="" />
+                                <TextBlock Text="Developed by Dfroberts86" Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
+                                <TextBlock Text="Nuvio for Xbox (Dev Mode) and PC — ported from NuvioMedia/NuvioTV to native UWP C# / XAML with LibVLCSharp." Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
+                                <TextBlock Text="Upstream NuvioTV is GPL-3.0. This port is based on NuvioTV v1.1.1 and selected 1.2.0 beta features. Third-party components include LibVLCSharp, MonoTorrent and Newtonsoft.Json." Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                 </StackPanel>
-            </Border>
-
-            <!-- Profiles -->
-            <Border Background="{StaticResource NuvioSurfaceBrush}" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="14" Padding="22">
-                <StackPanel Spacing="14">
-                    <TextBlock Text="Profiles" Foreground="White" FontSize="20" FontWeight="SemiBold" />
-                    <TextBlock Text="Each profile has its own addons, library and watch progress." Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
-                    <Button x:Name="AccountSwitchProfileButton" Content="Switch Profile" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="AccountSwitchProfile_Click" Visibility="Collapsed" HorizontalAlignment="Left" />
-                    <ToggleSwitch x:Name="AskProfileToggle" Header="Ask who's watching at launch" Toggled="AskProfileToggle_Toggled" />
-                </StackPanel>
-            </Border>
-
-            <!-- LOOK -->
-            <TextBlock Text="LOOK" Foreground="{StaticResource NuvioAccentBrush}" FontSize="13" FontWeight="Bold" Margin="0,4,0,-12" />
-
-            <!-- Appearance -->
-            <Border Background="{StaticResource NuvioSurfaceBrush}" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="14" Padding="22">
-                <StackPanel Spacing="14">
-                    <TextBlock Text="Appearance" Foreground="White" FontSize="20" FontWeight="SemiBold" />
-                    <ComboBox x:Name="ThemeCombo" Header="Accent Colour Theme" MinWidth="240" SelectionChanged="ThemeCombo_SelectionChanged" />
-                    <ToggleSwitch x:Name="AmoledToggle" Header="AMOLED Mode" Toggled="AmoledToggle_Toggled" />
-                    <TextBlock Text="Xbox/PC only:" Foreground="{StaticResource NuvioTextMutedBrush}" FontSize="12" />
-                    <Button x:Name="FullscreenToggleButton" Content="⛶ Toggle Fullscreen (F11)" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="FullscreenToggle_Click" HorizontalAlignment="Left" />
-                </StackPanel>
-            </Border>
-
-            <!-- WATCH -->
-            <TextBlock Text="WATCH" Foreground="{StaticResource NuvioAccentBrush}" FontSize="13" FontWeight="Bold" Margin="0,4,0,-12" />
-
-            <!-- Content Discovery -->
-            <Border Background="{StaticResource NuvioSurfaceBrush}" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="14" Padding="22">
-                <StackPanel Spacing="14">
-                    <TextBlock Text="Content Discovery" Foreground="White" FontSize="20" FontWeight="SemiBold" />
-                    <TextBlock Text="Addons are managed from the Addons page (sidebar). Collections and media servers are not available on Xbox yet." Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
-                    <Button Content="Manage Addons" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="ManageAddons_Click" HorizontalAlignment="Left" />
-                    <ToggleSwitch x:Name="BlurUnwatchedToggle" Header="Hide Unwatched Episode Thumbnails (Spoiler Protection)" Toggled="PlaybackOption_Changed" />
-                </StackPanel>
-            </Border>
-
-            <!-- Playback -->
-            <Border Background="{StaticResource NuvioSurfaceBrush}" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="14" Padding="22">
-                <StackPanel Spacing="14">
-                    <TextBlock Text="Playback" Foreground="White" FontSize="20" FontWeight="SemiBold" />
-
-                    <TextBlock Text="Player" Foreground="{StaticResource NuvioAccentBrush}" FontSize="15" FontWeight="SemiBold" Margin="0,6,0,0" />
-                    <ComboBox x:Name="PlayerEngineCombo" Header="Default Player Engine" MinWidth="280" SelectionChanged="PlayerEngineCombo_SelectionChanged" />
-                    <ToggleSwitch x:Name="HardwareDecodeToggle" Header="Hardware Video Decoding (D3D11 in VLC)" Toggled="PlaybackOption_Changed" />
-                    <ToggleSwitch x:Name="AutoSwitchHdmiHdrToggle" Header="Auto-Switch Xbox TV Mode to HDR / Dolby Vision" Toggled="PlaybackOption_Changed" />
-                    <TextBox x:Name="SeekSecondsBox" Header="Seek Step (seconds)" Width="180" HorizontalAlignment="Left" LostFocus="SeekSecondsBox_LostFocus" />
-                    <TextBox x:Name="NetworkBufferBox" Header="Network Buffer (seconds, VLC)" Width="180" HorizontalAlignment="Left" LostFocus="NetworkBufferBox_LostFocus" />
-                    <ToggleSwitch x:Name="AutoSkipIntroToggle" Header="Auto-Skip Intro (VLC chapters)" Toggled="PlaybackOption_Changed" />
-                    <ToggleSwitch x:Name="AutoSkipOutroToggle" Header="Auto-Skip Outro / Credits (VLC chapters)" Toggled="PlaybackOption_Changed" />
-
-                    <TextBlock Text="Stream Selection" Foreground="{StaticResource NuvioAccentBrush}" FontSize="15" FontWeight="SemiBold" Margin="0,10,0,0" />
-                    <ToggleSwitch x:Name="AutoPlayBestStreamToggle" Header="Auto-Play Best Stream" Toggled="PlaybackOption_Changed" />
-                    <ToggleSwitch x:Name="AutoFallbackToggle" Header="Auto-Fallback to Next Stream on Failure" Toggled="PlaybackOption_Changed" />
-
-                    <TextBlock Text="Up Next" Foreground="{StaticResource NuvioAccentBrush}" FontSize="15" FontWeight="SemiBold" Margin="0,10,0,0" />
-                    <ToggleSwitch x:Name="AutoPlayNextToggle" Header="Autoplay Next Episode" Toggled="PlaybackOption_Changed" />
-
-                    <TextBlock Text="P2P" Foreground="{StaticResource NuvioAccentBrush}" FontSize="15" FontWeight="SemiBold" Margin="0,10,0,0" />
-                    <ToggleSwitch x:Name="EnableP2PToggle" Header="Built-In P2P Torrent Streaming (Torrentio without Debrid)" Toggled="PlaybackOption_Changed" />
-                </StackPanel>
-            </Border>
-
-            <!-- Subtitles -->
-            <Border Background="{StaticResource NuvioSurfaceBrush}" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="14" Padding="22">
-                <StackPanel Spacing="14">
-                    <TextBlock Text="Subtitles" Foreground="White" FontSize="20" FontWeight="SemiBold" />
-                    <ComboBox x:Name="PreferredSubtitleCombo" Header="Preferred Subtitle Language" MinWidth="260" SelectionChanged="PreferredSubtitleCombo_SelectionChanged" />
-                    <TextBlock Text="System device language follows your Xbox/PC language. On Xbox a single language preference is used for both audio and subtitle track selection." Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
-
-                    <TextBlock Text="Subtitle Appearance" Foreground="{StaticResource NuvioAccentBrush}" FontSize="15" FontWeight="SemiBold" Margin="0,6,0,0" />
-                    <TextBlock Text="VLC applies font, size, colour, background, outline and shadow. The native player applies font, size, colour and background." Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
-                    <ComboBox x:Name="SubtitleFontCombo" Header="Subtitle Font" MinWidth="240" SelectionChanged="SubtitleStyleCombo_SelectionChanged" />
-                    <StackPanel Orientation="Horizontal" Spacing="12">
-                        <ComboBox x:Name="SubtitleSizeCombo" Header="Text Size" MinWidth="130" SelectionChanged="SubtitleStyleCombo_SelectionChanged" />
-                        <ComboBox x:Name="SubtitleColorCombo" Header="Text Colour" MinWidth="170" SelectionChanged="SubtitleStyleCombo_SelectionChanged" />
-                    </StackPanel>
-                    <StackPanel Orientation="Horizontal" Spacing="12">
-                        <ComboBox x:Name="SubtitleBackgroundCombo" Header="Background" MinWidth="190" SelectionChanged="SubtitleStyleCombo_SelectionChanged" />
-                        <ComboBox x:Name="SubtitleOutlineCombo" Header="Outline Thickness (VLC)" MinWidth="170" SelectionChanged="SubtitleStyleCombo_SelectionChanged" />
-                    </StackPanel>
-                    <ComboBox x:Name="SubtitleShadowCombo" Header="Shadow (VLC)" MinWidth="180" SelectionChanged="SubtitleStyleCombo_SelectionChanged" />
-                    <Border x:Name="SubtitleStylePreviewBorder" Padding="16,8" CornerRadius="8" HorizontalAlignment="Left" Background="#B3000000">
-                        <TextBlock x:Name="SubtitleStylePreview" Text="Subtitle preview — The quick brown fox" Foreground="White" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" MaxWidth="620" />
-                    </Border>
-                </StackPanel>
-            </Border>
-
-            <!-- SERVICES -->
-            <TextBlock Text="SERVICES" Foreground="{StaticResource NuvioAccentBrush}" FontSize="13" FontWeight="Bold" Margin="0,4,0,-12" />
-
-            <!-- Integration / Debrid -->
-            <Border Background="{StaticResource NuvioSurfaceBrush}" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="14" Padding="22">
-                <StackPanel Spacing="14">
-                    <TextBlock Text="Integration" Foreground="White" FontSize="20" FontWeight="SemiBold" />
-                    <TextBlock Text="Debrid Providers" Foreground="{StaticResource NuvioAccentBrush}" FontSize="15" FontWeight="SemiBold" />
-                    <TextBlock Text="Used to resolve cached magnet/infoHash streams directly on Xbox." Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" />
-
-                    <Grid ColumnSpacing="10">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <PasswordBox x:Name="RealDebridBox" Header="Real-Debrid API Token" Grid.Column="0" />
-                        <Button Content="Test" VerticalAlignment="Bottom" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="TestRealDebrid_Click" Grid.Column="1" />
-                    </Grid>
-
-                    <Grid ColumnSpacing="10">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <PasswordBox x:Name="TorboxBox" Header="TorBox API Key" Grid.Column="0" />
-                        <Button Content="Test" VerticalAlignment="Bottom" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="TestTorbox_Click" Grid.Column="1" />
-                    </Grid>
-
-                    <Grid ColumnSpacing="10">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <PasswordBox x:Name="PremiumizeBox" Header="Premiumize API Key" Grid.Column="0" />
-                        <Button Content="Test" VerticalAlignment="Bottom" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="TestPremiumize_Click" Grid.Column="1" />
-                    </Grid>
-
-                    <Button Content="Save Debrid Keys" Style="{StaticResource NuvioPrimaryButtonStyle}" Click="SaveDebrid_Click" HorizontalAlignment="Left" />
-                </StackPanel>
-            </Border>
-
-            <!-- Tracking / Trakt -->
-            <Border Background="{StaticResource NuvioSurfaceBrush}" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="14" Padding="22">
-                <StackPanel Spacing="14">
-                    <TextBlock Text="Tracking" Foreground="White" FontSize="20" FontWeight="SemiBold" />
-                    <TextBlock Text="Trakt" Foreground="{StaticResource NuvioAccentBrush}" FontSize="15" FontWeight="SemiBold" />
-                    <TextBlock x:Name="TraktStatusText" Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" Text="Not connected" />
-                    <TextBox x:Name="TraktClientIdBox" Header="Trakt Client ID" />
-                    <PasswordBox x:Name="TraktClientSecretBox" Header="Trakt Client Secret" />
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <Button x:Name="TraktStartButton" Content="Get Device Code" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="TraktStart_Click" />
-                        <Button x:Name="TraktVerifyButton" Content="Complete Sign-In" Style="{StaticResource NuvioPrimaryButtonStyle}" Click="TraktVerify_Click" Visibility="Collapsed" />
-                        <Button x:Name="TraktDisconnectButton" Content="Disconnect" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="TraktDisconnect_Click" Visibility="Collapsed" />
-                    </StackPanel>
-                    <TextBlock x:Name="TraktCodePrompt" Foreground="{StaticResource NuvioAccentBrush}" FontSize="16" FontWeight="Bold" Visibility="Collapsed" TextWrapping="Wrap" />
-                    <ToggleSwitch x:Name="TraktScrobbleToggle" Header="Enable Automatic Scrobbling" Toggled="PlaybackOption_Changed" />
-                    <TextBox x:Name="TraktThresholdBox" Header="Completion Threshold (%)" Width="180" HorizontalAlignment="Left" LostFocus="TraktThresholdBox_LostFocus" />
-                </StackPanel>
-            </Border>
-
-            <!-- SYSTEM -->
-            <TextBlock Text="SYSTEM" Foreground="{StaticResource NuvioAccentBrush}" FontSize="13" FontWeight="Bold" Margin="0,4,0,-12" />
-
-            <!-- Advanced -->
-            <Border Background="{StaticResource NuvioSurfaceBrush}" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="14" Padding="22">
-                <StackPanel Spacing="14">
-                    <TextBlock Text="Advanced" Foreground="White" FontSize="20" FontWeight="SemiBold" />
-                    <TextBlock Text="Diagnostics for P2P playback are written to p2p-startup.log in the app's LocalState folder." Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
-                    <Button Content="Clear Continue Watching" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="ClearContinueWatching_Click" HorizontalAlignment="Left" />
-                </StackPanel>
-            </Border>
-
-            <!-- About -->
-            <Border Background="{StaticResource NuvioSurfaceBrush}" BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="14" Padding="22">
-                <StackPanel Spacing="6">
-                    <TextBlock Text="About" Foreground="White" FontSize="20" FontWeight="SemiBold" />
-                    <TextBlock x:Name="VersionText" Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" Text="" />
-                    <Button x:Name="CheckUpdatesButton" Content="Check for Updates" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="CheckUpdates_Click" HorizontalAlignment="Left" Margin="0,6,0,0" />
-                    <TextBlock x:Name="UpdateStatusText" Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" Text="" />
-                    <TextBlock Text="Developed by Dfroberts86" Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
-                    <TextBlock Text="Nuvio for Xbox (Dev Mode) and PC — ported from NuvioMedia/NuvioTV to native UWP C# / XAML with LibVLCSharp." Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
-                    <TextBlock Text="Upstream NuvioTV is GPL-3.0. This port is based on NuvioTV v1.1.1 and selected 1.2.0 beta features. Third-party components include LibVLCSharp, MonoTorrent and Newtonsoft.Json." Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
-                </StackPanel>
-            </Border>
-        </StackPanel>
-    </ScrollViewer>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
 </Page>

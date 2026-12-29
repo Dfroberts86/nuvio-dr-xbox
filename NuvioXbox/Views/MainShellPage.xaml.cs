@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using NuvioXbox.Helpers;
 using NuvioXbox.Models;
 using NuvioXbox.Services;
@@ -22,6 +23,13 @@ namespace NuvioXbox.Views
         // Set when leaving Details for an episode's streams so returning
         // (back stack reuses this args object) can re-focus that episode row.
         public string FocusEpisodeId { get; set; }
+    }
+
+    public sealed class FolderDetailNavigationArgs
+    {
+        public string CollectionId { get; set; }
+        public string FolderId { get; set; }
+        public string FolderTitle { get; set; }
     }
 
     public sealed class StreamNavigationArgs
@@ -588,6 +596,20 @@ namespace NuvioXbox.Views
         public void NavigateToDetail(DetailNavigationArgs args)
         {
             ContentFrame.Navigate(typeof(DetailPage), args);
+        }
+
+        public void NavigateToFolder(string collectionId, string folderId)
+        {
+            var folder = CollectionService.Instance.CachedCollections
+                ?.SelectMany(c => c.Folders ?? new System.Collections.Generic.List<NuvioCollectionFolder>())
+                .FirstOrDefault(f => string.Equals(f.CollectionId, collectionId, StringComparison.OrdinalIgnoreCase)
+                                     && string.Equals(f.Id, folderId, StringComparison.OrdinalIgnoreCase));
+            ContentFrame.Navigate(typeof(FolderDetailPage), new FolderDetailNavigationArgs
+            {
+                CollectionId = collectionId,
+                FolderId = folderId,
+                FolderTitle = folder?.Title
+            });
         }
 
         public void NavigateToStreams(StreamNavigationArgs args)

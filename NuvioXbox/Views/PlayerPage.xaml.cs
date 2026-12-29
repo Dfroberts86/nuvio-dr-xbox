@@ -82,6 +82,8 @@ namespace NuvioXbox.Views
         private bool _scrobbledStart;
         private long _lastProgressSaveTickMs;
         private long _lastPointerWakeTickMs;
+        private long _pausedAtMs;
+        private const long LongPauseResyncThresholdMs = 20000;
 
         private long _resumeOverrideMs;
         private static readonly HttpClient _subHttp = AppInfo.CreateHttpClient(TimeSpan.FromSeconds(12));
@@ -153,6 +155,7 @@ namespace NuvioXbox.Views
             _nativeExternalSubRequested = false;
             _nativeAppliedExternalSubUrls.Clear();
             _lastProgressSaveTickMs = 0;
+            _pausedAtMs = 0;
             _resumeOverrideMs = 0;
             _subtitleDelayMs = 0;
             _audioDelayMs = Math.Max(-30000, Math.Min(30000, SettingsService.Instance.Settings.AudioDelayMs));
@@ -862,14 +865,22 @@ namespace NuvioXbox.Views
             try
             {
                 if (_disposed || _mediaPlayer == null) return;
+                bool firstPlaying = !_vlcHasPlayed;
                 _vlcHasPlayed = true;
                 if (TorrentStreamingService.IsLocalTorrentUrl(_args?.StreamUrl))
                 {
                     TorrentStreamingService.Instance.LogPlaybackEvent("player: VLC reported Playing");
                 }
                 SetKeepScreenAwake(true);
-                ApplyVlcSubtitleDelay();
-                ApplyVlcAudioDelay();
+                // Re-applying sync values on every resume (VLC re-raises Playing
+                // after pause/seek) can briefly disturb the audio output. Only
+                // apply them on the first Playing event; manual controls still
+                // call ApplyVlc*Delay directly.
+                if (firstPlaying)
+                {
+                    ApplyVlcSubtitleDelay();
+                    ApplyVlcAudioDelay();
+                }
                 BufferingPanel.Visibility = Visibility.Collapsed;
                 SetPlayPauseGlyph(true);
                 ResetOsdTimer();
@@ -1919,19 +1930,108 @@ namespace NuvioXbox.Views
             {
                 if (_nativePlayer == null) return;
                 if (_nativePlayer.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
+                {
+                    _pausedAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                     _nativePlayer.Pause();
+                }
                 else
+                {
+                    long pausedMs = ConsumePauseDurationMs();
                     _nativePlayer.Play();
+                    if (pausedMs >= LongPauseResyncThresholdMs)
+                        _ = ResyncNativeAfterLongPauseAsync(pausedMs);
+                }
             }
             else
             {
                 if (_mediaPlayer == null) return;
                 if (_mediaPlayer.IsPlaying)
+                {
+                    _pausedAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                     _mediaPlayer.Pause();
+                }
                 else
+                {
+                    long pausedMs = ConsumePauseDurationMs();
                     _mediaPlayer.Play();
+                    if (pausedMs >= LongPauseResyncThresholdMs)
+                        _ = ResyncVlcAfterLongPauseAsync(pausedMs);
+                }
             }
             ResetOsdTimer();
+        }
+
+        private long ConsumePauseDurationMs()
+        {
+            long pausedAt = _pausedAtMs;
+            _pausedAtMs = 0;
+            if (pausedAt <= 0) return 0;
+            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            return now > pausedAt ? now - pausedAt : 0;
+        }
+
+        /// <summary>
+        /// libVLC 3 can resume with an oscillating audio clock / stale input
+        /// buffer after a long pause (audible stuttering for several seconds).
+        /// A tiny relative seek flushes the stale buffer and re-syncs the clock,
+        /// and also re-opens HTTP/P2P connections that may have timed out while
+        /// paused. The jump is imperceptible.
+        /// </summary>
+        private async Task ResyncVlcAfterLongPauseAsync(long pausedMs)
+        {
+            try
+            {
+                P2PDiagnostics.Log($"[player] long pause {pausedMs}ms -> VLC resume resync");
+                await Task.Delay(150);
+                if (_disposed || _useNativeEngine || _mediaPlayer == null) return;
+
+                long now = Math.Max(0, _mediaPlayer.Time);
+                long len = Math.Max(0, _mediaPlayer.Length);
+                if (_mediaPlayer.IsSeekable && now > 0)
+                {
+                    long target = now + 250;
+                    if (len > 0 && target >= len) target = Math.Max(0, len - 500);
+                    _mediaPlayer.Time = target;
+                    P2PDiagnostics.Log($"[player] VLC resume resync seek {now}ms -> {target}ms");
+                }
+                else
+                {
+                    // Non-seekable streams cannot be flushed by seeking; nudge
+                    // the audio output by re-selecting the current track.
+                    int trackId = _mediaPlayer.AudioTrack;
+                    if (trackId >= 0 && _mediaPlayer.AudioTrackDescription != null)
+                    {
+                        _mediaPlayer.SetAudioTrack(trackId);
+                        P2PDiagnostics.Log($"[player] VLC resume resync re-selected audio track={trackId}");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                try { P2PDiagnostics.LogException("[player] VLC resume resync failed", ex); } catch { }
+            }
+        }
+
+        private async Task ResyncNativeAfterLongPauseAsync(long pausedMs)
+        {
+            try
+            {
+                P2PDiagnostics.Log($"[player] long pause {pausedMs}ms -> native resume resync");
+                await Task.Delay(120);
+                if (_disposed || !_useNativeEngine || _nativePlayer == null) return;
+                var session = _nativePlayer.PlaybackSession;
+                if (!session.CanSeek) return;
+                var pos = session.Position;
+                if (pos <= TimeSpan.Zero) return;
+                var target = pos + TimeSpan.FromMilliseconds(200);
+                if (session.NaturalDuration > TimeSpan.Zero && target >= session.NaturalDuration)
+                    target = session.NaturalDuration - TimeSpan.FromMilliseconds(400);
+                if (target > TimeSpan.Zero) session.Position = target;
+            }
+            catch (Exception ex)
+            {
+                try { P2PDiagnostics.LogException("[player] native resume resync failed", ex); } catch { }
+            }
         }
 
         private void SeekBy(long deltaMs)

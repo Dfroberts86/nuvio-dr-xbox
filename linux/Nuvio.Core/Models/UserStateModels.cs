@@ -122,6 +122,7 @@ namespace Nuvio.Core.Models
         public string TraktRefreshToken { get; set; } = string.Empty;
         public string TraktClientId { get; set; } = string.Empty;
         public string TraktClientSecret { get; set; } = string.Empty;
+        public string TmdbApiKey { get; set; } = string.Empty;
         public bool TraktScrobblingEnabled { get; set; } = true;
         public int TraktCompletionThresholdPercent { get; set; } = 85;
         public bool AskProfileAtLaunch { get; set; } = true;

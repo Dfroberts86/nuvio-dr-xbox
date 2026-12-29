@@ -2,6 +2,17 @@
 
 All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file.
 
+## [1.9.18] - 2026-12-28
+
+### Added
+- **Nuvio Collections (read-only)** on Xbox and Linux: collections synced per profile from the Nuvio account (including Ultra MAX-managed collections) now appear as Home rows with folder cards and a folder detail screen. Addon catalog sources resolve titles directly from installed addons; TMDB-backed sources (`LIST`, `COLLECTION`, `PERSON`, `DIRECTOR`, `COMPANY`, `NETWORK`, `DISCOVER` with filters/sorting) and Trakt list sources are supported with user-configurable credentials in Settings. Collections are cached per profile and refresh on sign-in, profile switch, Home refresh, or sync.
+- **Settings aligned with NuvioTV**: category rail grouped into YOU (Account, Profiles), LOOK (Appearance), WATCH (Content Discovery, Playback), SERVICES (Integration, Tracking), and SYSTEM (Advanced, About); Playback organized into Player, Stream Selection, Up Next, Skip Segments, Subtitles, Buffer & Network, and P2P sections. TMDB integration moved under Integration and Trakt under Tracking. Linux got the matching category layout for applicable sections.
+- **Trakt Client ID field** now saves independently for public Trakt list collections.
+
+### Fixed
+- **Ultra MAX / multi-row catalogs on Home**: removed the 4-catalog-per-addon cap that hid most Ultra MAX Home rows; all Home-eligible catalogs are now shown.
+- **Audio stutter after long pause/resume**: after pausing 20+ seconds, resuming performs a small VLC/native resync seek (or audio-track nudge for non-seekable streams) to flush stale buffers and reset the audio clock, and avoids reapplying audio/subtitle delays on every resume.
+
 ## [1.9.17] - 2026-12-27
 
 ### Fixed

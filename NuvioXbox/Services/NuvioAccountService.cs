@@ -229,6 +229,7 @@ namespace NuvioXbox.Services
             await SettingsService.Instance.SwitchProfileAsync(ActiveProfileIndex);
             try { await PullProfileAddonsAsync(); } catch { }
             try { await PullAndMergeWatchProgressAsync(); } catch { }
+            try { await CollectionService.Instance.ReloadForActiveProfileAsync(); } catch { }
             AccountChanged?.Invoke(this, EventArgs.Empty);
         }
 
@@ -404,6 +405,7 @@ namespace NuvioXbox.Services
             AccountChanged?.Invoke(this, EventArgs.Empty);
             await PullProfileAddonsAsync();
             await PullAndMergeWatchProgressAsync();
+            try { await CollectionService.Instance.ReloadForActiveProfileAsync(); } catch { }
         }
 
         private int AddonsProfileIndex()
@@ -450,6 +452,25 @@ namespace NuvioXbox.Services
             {
                 _applyingRemote = false;
             }
+        }
+
+        // ---------- Collections cloud sync ----------
+
+        /// <summary>
+        /// Pulls the raw collections_json array for a profile (sync_pull_collections).
+        /// Returns null when the profile has no collection row.
+        /// </summary>
+        public async Task<JArray> PullCollectionsRawAsync(int profileIndex)
+        {
+            if (!IsSignedIn) return null;
+            var rows = await RpcAsync("sync_pull_collections", new JObject
+            {
+                ["p_profile_id"] = profileIndex
+            }) as JArray;
+            if (rows == null || rows.Count == 0) return null;
+            var blob = rows.FirstOrDefault() as JObject;
+            if (blob == null) return null;
+            return blob["collections_json"] as JArray;
         }
 
         // ---------- Watch progress cloud sync (mirrors upstream

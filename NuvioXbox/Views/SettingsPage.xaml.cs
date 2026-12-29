@@ -5,9 +5,12 @@ using NuvioXbox.Models;
 using NuvioXbox.Services;
 using Windows.ApplicationModel;
 using Windows.UI;
+using Windows.UI.Core;
 using Windows.UI.Popups;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
+using Windows.UI.Xaml.Controls.Primitives;
+using Windows.UI.Xaml.Input;
 using Windows.UI.Xaml.Media;
 using Windows.UI.Xaml.Navigation;
 
@@ -24,6 +27,8 @@ namespace NuvioXbox.Views
 
         private bool _loading;
         private TraktDeviceCodeInfo _pendingDeviceCode;
+        private static string _lastCategory = "Account";
+        private string _activeCategory = "Account";
 
         public SettingsPage()
         {
@@ -78,6 +83,7 @@ namespace NuvioXbox.Views
 
                 TraktClientIdBox.Text = s.TraktClientId ?? string.Empty;
                 TraktClientSecretBox.Password = s.TraktClientSecret ?? string.Empty;
+                TmdbApiKeyBox.Password = s.TmdbApiKey ?? string.Empty;
                 TraktScrobbleToggle.IsOn = s.TraktScrobblingEnabled;
                 TraktThresholdBox.Text = s.TraktCompletionThresholdPercent.ToString();
                 AskProfileToggle.IsOn = s.AskProfileAtLaunch;
@@ -88,7 +94,160 @@ namespace NuvioXbox.Views
             {
                 _loading = false;
             }
-            ThemeCombo.Focus(FocusState.Programmatic);
+            SelectCategory(_lastCategory, focusContent: false);
+            FocusRailButton(_activeCategory);
+        }
+
+        // ---------- Category rail (matches NuvioTV settings structure) ----------
+
+        private void SettingsCategory_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button btn && btn.Tag is string key)
+                SelectCategory(key, focusContent: true);
+        }
+
+        private void SettingsCategory_GotFocus(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button btn && btn.Tag is string key && key != _activeCategory)
+                SelectCategory(key, focusContent: false);
+        }
+
+        private void SettingsRail_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
+        {
+            if (e.Key == Windows.System.VirtualKey.Right
+                || e.Key == Windows.System.VirtualKey.GamepadDPadRight
+                || e.Key == Windows.System.VirtualKey.GamepadLeftThumbstickRight)
+            {
+                if (FocusFirstContentControl(_activeCategory))
+                    e.Handled = true;
+            }
+        }
+
+        private void SelectCategory(string key, bool focusContent)
+        {
+            StackPanel panel = null;
+            string title = "Account";
+            string subtitle = "Nuvio account, profiles and cloud sync.";
+            switch (key)
+            {
+                case "Account":
+                    panel = AccountPanel; title = "Account"; subtitle = "Nuvio account, profiles and cloud sync."; break;
+                case "Profiles":
+                    panel = ProfilesPanel; title = "Profiles"; subtitle = "Per-profile addons, library, progress and collections."; break;
+                case "Appearance":
+                    panel = AppearancePanel; title = "Appearance"; subtitle = "Theme, AMOLED and display options."; break;
+                case "ContentDiscovery":
+                    panel = ContentDiscoveryPanel; title = "Content Discovery"; subtitle = "Addons, collections and home content options."; break;
+                case "Playback":
+                    panel = PlaybackPanel; title = "Playback"; subtitle = "Player, stream selection, subtitles, P2P and up next."; break;
+                case "Integration":
+                    panel = IntegrationPanel; title = "Integration"; subtitle = "Debrid providers and TMDB collection sources."; break;
+                case "Tracking":
+                    panel = TrackingPanel; title = "Tracking"; subtitle = "Trakt connection, scrobbling and Trakt list collections."; break;
+                case "Advanced":
+                    panel = AdvancedPanel; title = "Advanced"; subtitle = "Diagnostics and maintenance tools."; break;
+                case "About":
+                    panel = AboutPanel; title = "About"; subtitle = "Version, updates and attributions."; break;
+                default:
+                    key = "Account"; panel = AccountPanel; break;
+            }
+            if (panel == null) return;
+
+            _activeCategory = key;
+            _lastCategory = key;
+
+            var selectedBg = Application.Current.Resources["NuvioAccentBrush"] as Brush;
+            var transparent = new SolidColorBrush(Colors.Transparent);
+            var mutedFg = new SolidColorBrush(Color.FromArgb(0xFF, 0xB3, 0xB3, 0xB3));
+            var selectedFg = new SolidColorBrush(Colors.White);
+            foreach (var child in SettingsRail.Children)
+            {
+                var btn = child as Button;
+                if (btn == null || !(btn.Tag is string tag)) continue;
+                bool selected = string.Equals(tag, _activeCategory, StringComparison.Ordinal);
+                btn.Background = selected ? selectedBg : transparent;
+                btn.Foreground = selected ? selectedFg : mutedFg;
+            }
+
+            AccountPanel.Visibility = Visibility.Collapsed;
+            ProfilesPanel.Visibility = Visibility.Collapsed;
+            AppearancePanel.Visibility = Visibility.Collapsed;
+            ContentDiscoveryPanel.Visibility = Visibility.Collapsed;
+            PlaybackPanel.Visibility = Visibility.Collapsed;
+            IntegrationPanel.Visibility = Visibility.Collapsed;
+            TrackingPanel.Visibility = Visibility.Collapsed;
+            AdvancedPanel.Visibility = Visibility.Collapsed;
+            AboutPanel.Visibility = Visibility.Collapsed;
+
+            panel.Visibility = Visibility.Visible;
+            SettingsCategoryTitle.Text = title;
+            SettingsCategorySubtitle.Text = subtitle;
+            try { SettingsContentScroll.ChangeView(null, 0, null, true); } catch { }
+
+            if (focusContent)
+            {
+                _ = Dispatcher.RunAsync(CoreDispatcherPriority.Low, () =>
+                {
+                    try { FocusFirstContentControl(_activeCategory); } catch { }
+                });
+            }
+        }
+
+        private void FocusRailButton(string key)
+        {
+            foreach (var child in SettingsRail.Children)
+            {
+                var btn = child as Button;
+                if (btn != null && btn.Tag is string tag && string.Equals(tag, key, StringComparison.Ordinal))
+                {
+                    btn.Focus(FocusState.Programmatic);
+                    return;
+                }
+            }
+        }
+
+        private bool FocusFirstContentControl(string key)
+        {
+            StackPanel panel = null;
+            switch (key)
+            {
+                case "Account": panel = AccountPanel; break;
+                case "Profiles": panel = ProfilesPanel; break;
+                case "Appearance": panel = AppearancePanel; break;
+                case "ContentDiscovery": panel = ContentDiscoveryPanel; break;
+                case "Playback": panel = PlaybackPanel; break;
+                case "Integration": panel = IntegrationPanel; break;
+                case "Tracking": panel = TrackingPanel; break;
+                case "Advanced": panel = AdvancedPanel; break;
+                case "About": panel = AboutPanel; break;
+            }
+            if (panel == null) return false;
+            var target = FindFirstFocusable(panel);
+            return target != null && target.Focus(FocusState.Programmatic);
+        }
+
+        private static Control FindFirstFocusable(DependencyObject root)
+        {
+            if (root == null) return null;
+            if (root is UIElement element && element.Visibility != Visibility.Visible) return null;
+            if (root is Control control
+                && !(control is ScrollBar)
+                && control.IsTabStop
+                && control.IsEnabled
+                && control.FocusState == FocusState.Unfocused)
+            {
+                // Prefer real input controls over containers.
+                if (control is Button || control is ToggleSwitch || control is ComboBox
+                    || control is TextBox || control is PasswordBox || control is Slider)
+                    return control;
+            }
+            int count = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < count; i++)
+            {
+                var found = FindFirstFocusable(VisualTreeHelper.GetChild(root, i));
+                if (found != null) return found;
+            }
+            return null;
         }
 
         private async void ThemeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -401,6 +560,35 @@ namespace NuvioXbox.Views
         {
             bool ok = await DebridService.Instance.TestPremiumizeAsync(PremiumizeBox.Password ?? string.Empty);
             await new MessageDialog(ok ? "Premiumize connection succeeded." : "Premiumize authentication failed.", "Premiumize").ShowAsync();
+        }
+
+        private async void SaveCollectionKeys_Click(object sender, RoutedEventArgs e)
+        {
+            var settings = SettingsService.Instance.Settings;
+            settings.TraktClientId = TraktClientIdBox.Text?.Trim() ?? string.Empty;
+            settings.TmdbApiKey = TmdbApiKeyBox.Password?.Trim() ?? string.Empty;
+            await SettingsService.Instance.SaveSettingsAsync();
+            await new MessageDialog("TMDB key and Trakt Client ID saved.", "Integration").ShowAsync();
+        }
+
+        private async void TraktClientIdBox_LostFocus(object sender, RoutedEventArgs e)
+        {
+            if (_loading) return;
+            string value = TraktClientIdBox.Text?.Trim() ?? string.Empty;
+            if (string.Equals(SettingsService.Instance.Settings.TraktClientId ?? string.Empty, value, StringComparison.Ordinal))
+                return;
+            SettingsService.Instance.Settings.TraktClientId = value;
+            await SettingsService.Instance.SaveSettingsAsync();
+        }
+
+        private async void TmdbApiKeyBox_LostFocus(object sender, RoutedEventArgs e)
+        {
+            if (_loading) return;
+            string value = TmdbApiKeyBox.Password?.Trim() ?? string.Empty;
+            if (string.Equals(SettingsService.Instance.Settings.TmdbApiKey ?? string.Empty, value, StringComparison.Ordinal))
+                return;
+            SettingsService.Instance.Settings.TmdbApiKey = value;
+            await SettingsService.Instance.SaveSettingsAsync();
         }
 
         private async void TraktStart_Click(object sender, RoutedEventArgs e)

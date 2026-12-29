@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Media;
 using Nuvio.Core.Services;
 
 namespace Nuvio.Linux;
@@ -8,48 +9,249 @@ namespace Nuvio.Linux;
 public sealed class SettingsView : UserControl
 {
     private readonly MainWindow _shell;
+    private readonly StackPanel _rail = new() { Spacing = 2 };
+    private readonly StackPanel _content = new() { Spacing = 18 };
+    private readonly TextBlock _categoryTitle = Ui.Label("Account", 30, true);
+    private readonly TextBlock _categorySubtitle = Ui.Label("", 14, false, Ui.Muted);
+
     private readonly StackPanel _toggles = new() { Spacing = 6 };
+    private readonly StackPanel _accountPanel = new() { Spacing = 10 };
+    private readonly StackPanel _playbackPanel = new() { Spacing = 12 };
+    private readonly StackPanel _integrationPanel = new() { Spacing = 10 };
+    private readonly StackPanel _aboutPanel = new() { Spacing = 8 };
+
     private readonly TextBlock _accountStatus = Ui.Label("", 14, false, Ui.Muted);
     private readonly TextBlock _accountDetail = Ui.Label("", 13, false, Ui.Subtle);
+    private readonly TextBox _tmdbKeyBox = new() { Watermark = "TMDB API key (v3) or Read Access Token (v4)", PasswordChar = '*' };
+    private readonly TextBox _traktClientIdBox = new() { Watermark = "Trakt Client ID" };
+    private readonly TextBox _traktTokenBox = new() { Watermark = "Trakt access token (optional, private lists)", PasswordChar = '*' };
+    private readonly TextBlock _integrationStatus = Ui.Label("", 13, false, Ui.Subtle);
+    private readonly Dictionary<string, StackPanel> _panels = new();
+    private string _activeCategory = "Account";
     private bool _signingIn;
+
+    private sealed record CategoryInfo(string Group, string Label, string Title, string Subtitle);
+
+    private static readonly (string Key, CategoryInfo Info)[] Categories =
+    {
+        ("Account", new CategoryInfo("YOU", "Account", "Account", "Nuvio account sign-in, profiles and cloud sync.")),
+        ("Playback", new CategoryInfo("WATCH", "Playback", "Playback", "Player, stream selection, subtitles and P2P options.")),
+        ("Integration", new CategoryInfo("SERVICES", "Integration", "Integration", "TMDB and Trakt collection sources.")),
+        ("About", new CategoryInfo("SYSTEM", "About", "About", "Version and attributions."))
+    };
 
     public SettingsView(MainWindow shell)
     {
         _shell = shell;
-        var root = new StackPanel { Spacing = 18, Margin = new Thickness(44, 28, 44, 44) };
-        root.Children.Add(Ui.Label("Settings", 28, true));
 
-        root.Children.Add(Ui.Label("Playback", 18, true));
-        root.Children.Add(_toggles);
+        BuildAccountPanel();
+        BuildPlaybackPanel();
+        BuildIntegrationPanel();
+        BuildAboutPanel();
 
-        root.Children.Add(Ui.Label("Account", 18, true));
-        root.Children.Add(_accountStatus);
-        root.Children.Add(_accountDetail);
-        var accountButtons = Ui.HRow();
-        accountButtons.Children.Add(Ui.Btn("Sign in with Nuvio (device code)", () => _ = StartSignInAsync(), primary: true));
-        accountButtons.Children.Add(Ui.Btn("Sign out", () => _ = SignOutAsync()));
-        accountButtons.Children.Add(Ui.Btn("Sync progress now", () => _ = SyncAsync()));
-        root.Children.Add(accountButtons);
+        _panels["Account"] = _accountPanel;
+        _panels["Playback"] = _playbackPanel;
+        _panels["Integration"] = _integrationPanel;
+        _panels["About"] = _aboutPanel;
 
-        root.Children.Add(Ui.Label("Linux Player", 18, true));
-        root.Children.Add(Ui.Label(
-            "Playback uses the external mpv player (mpv must be installed: pacman -S mpv).\n" +
-            "mpv keyboard: Space pause · ←/→ seek · ↑/↓ volume · f fullscreen · s subtitles · j audio · q quit.\n" +
-            "Controller: A pause · D-pad seek/volume · B exit · X subtitles · Y audio · Start fullscreen.",
-            13, false, Ui.Muted));
+        var railStack = _rail;
+        railStack.Margin = new Thickness(10, 14, 10, 18);
+        railStack.Children.Add(Ui.Label("Settings", 26, true));
+        string lastGroup = null;
+        foreach (var (key, info) in Categories)
+        {
+            if (info.Group != lastGroup)
+            {
+                var groupLabel = Ui.Label(info.Group, 12, true, Ui.Accent);
+                groupLabel.Margin = new Thickness(10, 12, 10, 4);
+                railStack.Children.Add(groupLabel);
+                lastGroup = info.Group;
+            }
+            var btn = RailButton(info.Label, key);
+            railStack.Children.Add(btn);
+        }
 
-        root.Children.Add(Ui.Label("About", 18, true));
-        root.Children.Add(Ui.Label(
-            $"Nuvio DR for Linux {AppInfo.Version}\n" +
-            "Unofficial UWP/Linux port of NuvioTV by NuvioMedia (Android TV). GPL-3.0 — see LICENSE in the repository.",
-            13, false, Ui.Subtle));
+        var railBorder = new Border
+        {
+            Background = Ui.Panel,
+            BorderBrush = Ui.Line,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(14),
+            Child = new ScrollViewer
+            {
+                Content = railStack,
+                HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto
+            }
+        };
+        Grid.SetColumn(railBorder, 0);
 
-        Content = Ui.PageScroll(root);
+        var header = new StackPanel { Spacing = 4, Margin = new Thickness(0, 2, 0, 12) };
+        header.Children.Add(_categoryTitle);
+        header.Children.Add(_categorySubtitle);
+
+        var contentScroll = new ScrollViewer
+        {
+            Content = _content,
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto
+        };
+        Grid.SetRow(contentScroll, 1);
+        var right = new Grid
+        {
+            RowDefinitions = new RowDefinitions("Auto,*"),
+            Margin = new Thickness(0)
+        };
+        right.Children.Add(header);
+        right.Children.Add(contentScroll);
+        Grid.SetColumn(right, 1);
+
+        var grid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("224,*"),
+            ColumnSpacing = 24,
+            Margin = new Thickness(40, 26, 36, 26)
+        };
+        grid.Children.Add(railBorder);
+        grid.Children.Add(right);
+        Content = grid;
+
+        SelectCategory("Account");
         Loaded += (_, _) =>
         {
             BuildToggles();
             RefreshAccount();
+            LoadIntegrationKeys();
+            SelectCategory(_activeCategory);
         };
+    }
+
+    private Button RailButton(string label, string key)
+    {
+        var btn = new Button
+        {
+            Content = label,
+            Tag = key,
+            Background = Brushes.Transparent,
+            Foreground = Ui.Muted,
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 8),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            MinHeight = 38,
+            Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand)
+        };
+        btn.Click += (_, _) => SelectCategory(key);
+        btn.GotFocus += (_, _) => { if (_activeCategory != key) SelectCategory(key); };
+        return btn;
+    }
+
+    private void SelectCategory(string key)
+    {
+        var entry = Categories.FirstOrDefault(c => c.Key == key);
+        if (entry.Info == null) entry = Categories[0];
+        _activeCategory = entry.Key;
+        _categoryTitle.Text = entry.Info.Title;
+        _categorySubtitle.Text = entry.Info.Subtitle;
+
+        foreach (var panel in _panels.Values) panel.IsVisible = false;
+        if (_panels.TryGetValue(entry.Key, out var active)) active.IsVisible = true;
+
+        foreach (var child in _rail.Children)
+        {
+            if (child is Button btn && btn.Tag is string tag)
+            {
+                bool selected = tag == _activeCategory;
+                btn.Background = selected ? Ui.Accent : Brushes.Transparent;
+                btn.Foreground = selected ? Brushes.White : Ui.Muted;
+            }
+        }
+
+        Ui.Clear(_content);
+        if (_panels.TryGetValue(_activeCategory, out var panelToAdd)) _content.Children.Add(panelToAdd);
+    }
+
+    private void BuildAccountPanel()
+    {
+        _accountPanel.Children.Add(Ui.Label("Nuvio Account", 18, true));
+        _accountPanel.Children.Add(_accountStatus);
+        _accountPanel.Children.Add(_accountDetail);
+        var buttons = Ui.HRow();
+        buttons.Children.Add(Ui.Btn("Sign in with Nuvio (device code)", () => _ = StartSignInAsync(), primary: true));
+        buttons.Children.Add(Ui.Btn("Sign out", () => _ = SignOutAsync()));
+        buttons.Children.Add(Ui.Btn("Sync now", () => _ = SyncAsync()));
+        _accountPanel.Children.Add(buttons);
+        _accountPanel.Children.Add(Ui.Label("Profiles, addons, collections and watch progress sync through your Nuvio account.", 13, false, Ui.Subtle));
+    }
+
+    private void BuildPlaybackPanel()
+    {
+        _playbackPanel.Children.Add(Ui.Label("Playback Options", 18, true));
+        _playbackPanel.Children.Add(_toggles);
+        _playbackPanel.Children.Add(Ui.Label("Linux Player", 18, true));
+        _playbackPanel.Children.Add(Ui.Label(
+            "Playback uses the external mpv player (mpv must be installed: pacman -S mpv).\n" +
+            "mpv keyboard: Space pause · ←/→ seek · ↑/↓ volume · f fullscreen · s subtitles · j audio · q quit.\n" +
+            "Controller: A pause · D-pad seek/volume · B exit · X subtitles · Y audio · Start fullscreen.",
+            13, false, Ui.Muted));
+    }
+
+    private void BuildIntegrationPanel()
+    {
+        _integrationPanel.Children.Add(Ui.Label("TMDB", 18, true));
+        _integrationPanel.Children.Add(Ui.Label(
+            "Required to load TMDB-backed Nuvio collection folders. Enter a TMDB API Key (v3) or Read Access Token (v4).",
+            13, false, Ui.Muted));
+        _integrationPanel.Children.Add(_tmdbKeyBox);
+
+        _integrationPanel.Children.Add(Ui.Label("Trakt", 18, true));
+        _integrationPanel.Children.Add(Ui.Label(
+            "A Trakt Client ID enables public Trakt list folders. An access token additionally enables private lists.",
+            13, false, Ui.Muted));
+        _integrationPanel.Children.Add(_traktClientIdBox);
+        _integrationPanel.Children.Add(_traktTokenBox);
+
+        var buttons = Ui.HRow();
+        buttons.Children.Add(Ui.Btn("Save integration keys", () => _ = SaveIntegrationKeysAsync(), primary: true));
+        _integrationPanel.Children.Add(buttons);
+        _integrationPanel.Children.Add(_integrationStatus);
+    }
+
+    private void BuildAboutPanel()
+    {
+        _aboutPanel.Children.Add(Ui.Label("About", 18, true));
+        _aboutPanel.Children.Add(Ui.Label(
+            $"Nuvio DR for Linux {AppInfo.Version}\n" +
+            "Unofficial UWP/Linux port of NuvioTV by NuvioMedia (Android TV). GPL-3.0 — see LICENSE in the repository.",
+            13, false, Ui.Subtle));
+    }
+
+    private void LoadIntegrationKeys()
+    {
+        var s = SettingsService.Instance.Settings;
+        _tmdbKeyBox.Text = s.TmdbApiKey ?? string.Empty;
+        _traktClientIdBox.Text = s.TraktClientId ?? string.Empty;
+        _traktTokenBox.Text = s.TraktAccessToken ?? string.Empty;
+    }
+
+    private async Task SaveIntegrationKeysAsync()
+    {
+        try
+        {
+            var s = SettingsService.Instance.Settings;
+            s.TmdbApiKey = _tmdbKeyBox.Text?.Trim() ?? string.Empty;
+            s.TraktClientId = _traktClientIdBox.Text?.Trim() ?? string.Empty;
+            string token = _traktTokenBox.Text?.Trim() ?? string.Empty;
+            if (!string.IsNullOrEmpty(token) && !string.Equals(s.TraktAccessToken, token, StringComparison.Ordinal))
+                s.TraktAccessToken = token;
+            await SettingsService.Instance.SaveSettingsAsync();
+            _integrationStatus.Text = "Integration keys saved.";
+        }
+        catch (Exception ex)
+        {
+            _integrationStatus.Text = "Could not save keys: " + ex.Message;
+        }
     }
 
     private void BuildToggles()
@@ -90,7 +292,7 @@ public sealed class SettingsView : UserControl
         else
         {
             _accountStatus.Text = "Not signed in";
-            _accountDetail.Text = "Sign in to sync profiles, addons and watch progress across devices.";
+            _accountDetail.Text = "Sign in to sync profiles, addons, collections and watch progress across devices.";
         }
     }
 
@@ -131,6 +333,7 @@ public sealed class SettingsView : UserControl
             await NuvioAccountService.Instance.PullProfilesAsync();
             await NuvioAccountService.Instance.PullProfileAddonsAsync();
             await NuvioAccountService.Instance.PullAndMergeWatchProgressAsync();
+            try { await CollectionService.Instance.ReloadForActiveProfileAsync(); } catch { }
             _accountDetail.Text = "Sync complete.";
         }
         catch (Exception ex)

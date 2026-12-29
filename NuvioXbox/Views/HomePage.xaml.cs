@@ -16,6 +16,8 @@ namespace NuvioXbox.Views
     {
         private MetaPreview _heroItem;
         private List<CatalogRow> _rows = new List<CatalogRow>();
+        private List<NuvioCollection> _collections = new List<NuvioCollection>();
+        private bool _collectionsDirty;
         private BitmapImage _heroBitmap;
         private string _heroBitmapUrl;
         private bool _releasedForBackground;
@@ -62,6 +64,72 @@ namespace NuvioXbox.Views
             SettingsService.Instance.AddonsChanged += OnAddonsChanged;
             SettingsService.Instance.ProgressChanged += OnProgressChanged;
             SettingsService.Instance.LibraryChanged += OnLibraryChanged;
+            CollectionService.Instance.CollectionsChanged += OnCollectionsChanged;
+        }
+
+        private async void OnCollectionsChanged(object sender, EventArgs e)
+        {
+            try
+            {
+                await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, async () =>
+                {
+                    try
+                    {
+                        var collections = await CollectionService.Instance.GetCollectionsAsync(false);
+                        _collections = collections ?? new List<NuvioCollection>();
+                        if (_isActive)
+                        {
+                            ApplyCollectionsToUi();
+                        }
+                        else
+                        {
+                            _collectionsDirty = true;
+                        }
+                    }
+                    catch { }
+                });
+            }
+            catch
+            {
+            }
+        }
+
+        private void ApplyCollectionsToUi()
+        {
+            try
+            {
+                var ordered = (_collections ?? new List<NuvioCollection>())
+                    .Where(c => c != null && c.Folders != null && c.Folders.Count > 0)
+                    .OrderByDescending(c => c.PinToTop)
+                    .ToList();
+                CollectionRowsControl.ItemsSource = ordered.Count > 0 ? ordered : null;
+                CollectionRowsControl.Visibility = ordered.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+                _collectionsDirty = false;
+            }
+            catch
+            {
+            }
+        }
+
+        private void RestoreCollectionsUi()
+        {
+            if (_collectionsDirty)
+            {
+                _ = ReloadCollectionsAfterChangeAsync();
+                return;
+            }
+            ApplyCollectionsToUi();
+        }
+
+        private async Task ReloadCollectionsAfterChangeAsync()
+        {
+            try
+            {
+                var collections = await CollectionService.Instance.GetCollectionsAsync(false);
+                _collections = collections ?? new List<NuvioCollection>();
+                if (_isActive) ApplyCollectionsToUi();
+            }
+            catch { }
         }
 
         private async void OnAddonsChanged(object sender, EventArgs e)
@@ -150,6 +218,7 @@ namespace NuvioXbox.Views
                 // decoded bitmaps) is released on leave. Rehydrate from cached data.
                 CatalogRowsControl.ItemsSource = _rows;
                 RefreshLibraryBadges();
+                RestoreCollectionsUi();
                 if (_heroItem != null) SetHero(_heroItem);
                 Services.P2PDiagnostics.Log($"[home] rehydrated cached rows={_rows.Count} hero={_heroItem != null}");
                 Services.P2PDiagnostics.LogMemory("[home] rehydrated");
@@ -220,6 +289,7 @@ namespace NuvioXbox.Views
             {
                 if (!_isActive || _releasedForBackground) return;
                 CatalogRowsControl.ItemsSource = null;
+                CollectionRowsControl.ItemsSource = null;
                 ContinueWatchingList.ItemsSource = null;
                 HeroBackdropImage.Source = null;
                 _heroBitmap = null;
@@ -367,6 +437,7 @@ namespace NuvioXbox.Views
             try
             {
                 CatalogRowsControl.ItemsSource = null;
+                CollectionRowsControl.ItemsSource = null;
                 ContinueWatchingList.ItemsSource = null;
                 HeroBackdropImage.Source = null;
             }
@@ -409,13 +480,20 @@ namespace NuvioXbox.Views
                 var addons = await AddonService.Instance.GetInstalledAddonsAsync(forceRefresh);
                 if (gen != _loadGeneration) return;
 
+                _collections = (await CollectionService.Instance.GetCollectionsAsync(forceRefresh))
+                    ?? new List<NuvioCollection>();
+                if (gen != _loadGeneration) return;
+
                 var catalogTasks = new List<Task<CatalogRow>>();
 
                 foreach (var addon in addons.Where(a => a.Enabled))
                 {
+                    // Multi-row catalog addons (e.g. Ultra MAX) mark Discover-only
+                    // rows with showInHome=false / required extras; keep every
+                    // Home-eligible catalog instead of silently dropping rows
+                    // after the first four.
                     var homeCatalogs = addon.Catalogs
-                .Where(c => c.IsHomeRequestEligible())
-                        .Take(4);
+                        .Where(c => c.IsHomeRequestEligible());
 
                     foreach (var cat in homeCatalogs)
                     {
@@ -472,6 +550,7 @@ namespace NuvioXbox.Views
                 }
 
                 CatalogRowsControl.ItemsSource = _rows;
+                ApplyCollectionsToUi();
                 if (heroCandidate != null)
                 {
                     SetHero(heroCandidate);
@@ -601,6 +680,16 @@ namespace NuvioXbox.Views
                     AddonBaseUrl = item.AddonBaseUrl,
                     Preview = item
                 });
+            }
+        }
+
+        private void CollectionFolder_Click(object sender, ItemClickEventArgs e)
+        {
+            if (e.ClickedItem is NuvioCollectionFolder folder
+                && !string.IsNullOrWhiteSpace(folder.CollectionId)
+                && !string.IsNullOrWhiteSpace(folder.Id))
+            {
+                MainShellPage.Current?.NavigateToFolder(folder.CollectionId, folder.Id);
             }
         }
 

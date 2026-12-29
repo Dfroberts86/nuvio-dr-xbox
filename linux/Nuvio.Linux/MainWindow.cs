@@ -216,6 +216,11 @@ public sealed class MainWindow : Window
         Navigate(new DetailView(this, args));
     }
 
+    public void ShowFolder(string collectionId, string folderId, string folderTitle = null)
+    {
+        Navigate(new FolderDetailView(this, collectionId, folderId, folderTitle));
+    }
+
     public void ShowStreams(StreamArgs args)
     {
         Navigate(new StreamSelectionView(this, args));

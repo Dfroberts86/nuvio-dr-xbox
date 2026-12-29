@@ -94,12 +94,15 @@
     <Compile Include="Helpers\RelayCommand.cs" />
     <Compile Include="Helpers\XboxInputHelper.cs" />
     <Compile Include="Models\AccountModels.cs" />
+    <Compile Include="Models\CollectionModels.cs" />
     <Compile Include="Models\AddonModels.cs" />
     <Compile Include="Models\MediaModels.cs" />
     <Compile Include="Models\StreamModels.cs" />
     <Compile Include="Models\UserStateModels.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="Services\AddonService.cs" />
+    <Compile Include="Services\CollectionService.cs" />
+    <Compile Include="Services\CollectionProviderResolver.cs" />
     <Compile Include="Services\NuvioAccountService.cs" />
     <Compile Include="Services\DebridService.cs" />
     <Compile Include="Services\SettingsService.cs" />
@@ -122,6 +125,9 @@
     </Compile>
     <Compile Include="Views\DiscoverPage.xaml.cs">
       <DependentUpon>DiscoverPage.xaml</DependentUpon>
+    </Compile>
+    <Compile Include="Views\FolderDetailPage.xaml.cs">
+      <DependentUpon>FolderDetailPage.xaml</DependentUpon>
     </Compile>
     <Compile Include="Views\HomePage.xaml.cs">
       <DependentUpon>HomePage.xaml</DependentUpon>
@@ -182,6 +188,10 @@
       <Generator>MSBuild:Compile</Generator>
     </Page>
     <Page Include="Views\DiscoverPage.xaml">
+      <SubType>Designer</SubType>
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
+    <Page Include="Views\FolderDetailPage.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>

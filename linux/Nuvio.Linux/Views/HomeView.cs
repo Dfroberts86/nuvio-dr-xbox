@@ -1,7 +1,9 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using Nuvio.Core.Models;
 using Nuvio.Core.Services;
 
@@ -12,6 +14,7 @@ public sealed class HomeView : UserControl
     private readonly MainWindow _shell;
     private readonly StackPanel _root = new() { Spacing = 22, Margin = new Thickness(44, 28, 44, 44) };
     private readonly StackPanel _continueSection = new() { Spacing = 8, IsVisible = false };
+    private readonly StackPanel _collectionPanel = new() { Spacing = 22 };
     private readonly StackPanel _catalogPanel = new() { Spacing = 22 };
     private readonly TextBlock _status;
     private readonly Image _heroImage = new() { Height = 220, Stretch = Stretch.UniformToFill };
@@ -61,10 +64,113 @@ public sealed class HomeView : UserControl
         _root.Children.Add(heroBorder);
         _root.Children.Add(_status);
         _root.Children.Add(_continueSection);
+        _root.Children.Add(_collectionPanel);
         _root.Children.Add(_catalogPanel);
         Content = Ui.PageScroll(_root);
 
         Loaded += (_, _) => _ = LoadAsync(false);
+        CollectionService.Instance.CollectionsChanged += OnCollectionsChanged;
+    }
+
+    private void OnCollectionsChanged(object sender, EventArgs e)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (VisualRoot == null)
+            {
+                CollectionService.Instance.CollectionsChanged -= OnCollectionsChanged;
+                return;
+            }
+            if (!IsLoaded) return;
+            _ = RefreshCollectionsAsync();
+        });
+    }
+
+    private async Task RefreshCollectionsAsync()
+    {
+        try
+        {
+            var collections = await CollectionService.Instance.GetCollectionsAsync(false);
+            RenderCollections(collections);
+        }
+        catch
+        {
+        }
+    }
+
+    private void RenderCollections(List<NuvioCollection> collections)
+    {
+        Ui.Clear(_collectionPanel);
+        var ordered = (collections ?? new List<NuvioCollection>())
+            .Where(c => c != null && c.Folders != null && c.Folders.Count > 0)
+            .OrderByDescending(c => c.PinToTop)
+            .ToList();
+        if (ordered.Count == 0) return;
+
+        foreach (var collection in ordered)
+        {
+            _collectionPanel.Children.Add(Ui.Label(collection.Title, 20, true));
+            var row = Ui.HRow(12);
+            foreach (var folder in collection.Folders)
+            {
+                var capturedCollection = collection;
+                var capturedFolder = folder;
+                row.Children.Add(CollectionFolderCard(capturedCollection, capturedFolder));
+            }
+            _collectionPanel.Children.Add(Ui.HScroll(row));
+        }
+    }
+
+    private Control CollectionFolderCard(NuvioCollection collection, NuvioCollectionFolder folder)
+    {
+        double width = folder.CardWidth;
+        double height = folder.CardHeight;
+        var grid = new Grid();
+
+        grid.Children.Add(new TextBlock
+        {
+            Text = folder.DisplayFallback,
+            FontSize = 44,
+            Foreground = new SolidColorBrush(Color.Parse("#55FFFFFF")),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+
+        if (!string.IsNullOrWhiteSpace(folder.CoverImageUrl))
+            grid.Children.Add(Ui.Poster(folder.CoverImageUrl, width, height));
+
+        if (!folder.HideTitle && !string.IsNullOrWhiteSpace(folder.Title))
+        {
+            var titleBorder = new Border
+            {
+                Background = new SolidColorBrush(Color.Parse("#CC0D0D0D")),
+                Padding = new Thickness(10, 6),
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Child = Ui.Label(folder.Title, 13, true, maxLines: 1, trim: true)
+            };
+            grid.Children.Add(titleBorder);
+        }
+
+        var border = new Border
+        {
+            Width = width,
+            Height = height,
+            CornerRadius = new CornerRadius(10),
+            ClipToBounds = true,
+            Background = Ui.Card,
+            Child = grid
+        };
+        var btn = new Button
+        {
+            Content = border,
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(0),
+            Margin = new Thickness(0, 0, 4, 6),
+            Cursor = new Cursor(StandardCursorType.Hand)
+        };
+        btn.Click += (_, _) => _shell.ShowFolder(collection.Id, folder.Id, folder.Title);
+        return btn;
     }
 
     private void OpenHero()
@@ -114,10 +220,12 @@ public sealed class HomeView : UserControl
         {
             RefreshContinueWatching();
             var addons = await AddonService.Instance.GetInstalledAddonsAsync(refresh);
+            var collections = await CollectionService.Instance.GetCollectionsAsync(refresh);
+            RenderCollections(collections);
             var tasks = new List<Task<CatalogRow>>();
             foreach (var addon in addons.Where(a => a.Enabled))
             {
-                foreach (var cat in addon.Catalogs.Where(c => c.IsHomeRequestEligible()).Take(4))
+                foreach (var cat in addon.Catalogs.Where(c => c.IsHomeRequestEligible()))
                 {
                     tasks.Add(FetchCatalogAsync(addon, cat));
                 }

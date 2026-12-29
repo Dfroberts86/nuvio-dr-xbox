@@ -1,0 +1,78 @@
+<Page
+    x:Class="NuvioXbox.Views.FolderDetailPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:models="using:NuvioXbox.Models"
+    Background="{StaticResource NuvioBackgroundBrush}"
+    NavigationCacheMode="Disabled">
+
+    <Grid Padding="48,28,48,27">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Spacing="6" Margin="0,0,0,18">
+            <Button Content="← Back" Click="Back_Click" Style="{StaticResource NuvioSecondaryButtonStyle}" HorizontalAlignment="Left" />
+            <TextBlock x:Name="FolderTitleText" Foreground="White" FontSize="32" FontWeight="Bold" TextTrimming="CharacterEllipsis" Margin="0,8,0,0" />
+            <TextBlock x:Name="FolderSubtitleText" Foreground="#FF9E9E9E" FontSize="14" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+
+        <Grid Grid.Row="1">
+            <GridView
+                x:Name="FolderGrid"
+                SelectionMode="None"
+                IsItemClickEnabled="True"
+                ItemClick="FolderGrid_ItemClick">
+                <GridView.ItemContainerStyle>
+                    <Style TargetType="GridViewItem">
+                        <Setter Property="Margin" Value="0,0,14,18" />
+                        <Setter Property="Padding" Value="0" />
+                    </Style>
+                </GridView.ItemContainerStyle>
+                <GridView.ItemTemplate>
+                    <DataTemplate x:DataType="models:MetaPreview">
+                        <StackPanel Width="170" Spacing="8">
+                            <Border Width="170" Height="250" CornerRadius="12" Background="{StaticResource NuvioCardBrush}">
+                                <Grid>
+                                    <Image Source="{x:Bind Poster, Converter={StaticResource SafeImageSource}, ConverterParameter=170}" Stretch="UniformToFill" />
+                                    <Border
+                                        Visibility="{x:Bind IsInLibrary, Converter={StaticResource BoolToVis}, Mode=OneWay}"
+                                        HorizontalAlignment="Left"
+                                        VerticalAlignment="Top"
+                                        Margin="8"
+                                        Padding="6,4"
+                                        CornerRadius="6"
+                                        Background="{StaticResource NuvioAccentBrush}">
+                                        <FontIcon Glyph="&#xE728;" Foreground="{StaticResource NuvioOnAccentBrush}" FontSize="11" />
+                                    </Border>
+                                    <Border
+                                        Visibility="{x:Bind HasRating, Converter={StaticResource BoolToVis}}"
+                                        HorizontalAlignment="Right"
+                                        VerticalAlignment="Top"
+                                        Margin="8"
+                                        Padding="7,3"
+                                        CornerRadius="6"
+                                        Background="#CC000000">
+                                        <TextBlock Text="{x:Bind ImdbRating}" Foreground="#FFFFD700" FontSize="12" FontWeight="Bold" />
+                                    </Border>
+                                </Grid>
+                            </Border>
+                            <TextBlock Text="{x:Bind Name}" Foreground="White" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                            <TextBlock Text="{x:Bind ReleaseInfo}" Foreground="#FF9E9E9E" FontSize="12" MaxLines="1" />
+                        </StackPanel>
+                    </DataTemplate>
+                </GridView.ItemTemplate>
+            </GridView>
+
+            <StackPanel
+                x:Name="FolderStatusPanel"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Spacing="14">
+                <ProgressRing x:Name="FolderLoadingRing" IsActive="False" Width="44" Height="44" Foreground="{StaticResource NuvioAccentBrush}" />
+                <TextBlock x:Name="FolderStatusText" Foreground="#FFCCCCCC" FontSize="16" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="560" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Page>
