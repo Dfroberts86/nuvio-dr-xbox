@@ -4,7 +4,9 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:models="using:NuvioXbox.Models"
     Background="{StaticResource NuvioBackgroundBrush}"
-    NavigationCacheMode="Required">
+    NavigationCacheMode="Required"
+    XYFocusKeyboardNavigation="Enabled"
+    KeyDown="HomePage_KeyDown">
 
     <ScrollViewer x:Name="HomeScrollViewer" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Padding="48,27,48,48" Spacing="28">
@@ -107,6 +109,7 @@
             </StackPanel>
 
             <!-- Nuvio Collections synced from the account (e.g. Ultra MAX) -->
+            <Button x:Name="AllCollectionsButton" Content="Browse all collections →" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="AllCollectionsButton_Click" HorizontalAlignment="Left" Visibility="Collapsed" />
             <ItemsControl x:Name="CollectionRowsControl" Visibility="Collapsed">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="models:NuvioCollection">
@@ -177,7 +180,7 @@
                                 </ListView.ItemContainerStyle>
                                 <ListView.ItemTemplate>
                                     <DataTemplate x:DataType="models:MetaPreview">
-                                        <StackPanel Width="170" Spacing="8">
+                                        <StackPanel Width="170" Spacing="8" ContextRequested="CatalogCard_ContextRequested">
                                             <Border Width="170" Height="250" CornerRadius="12" Background="{StaticResource NuvioCardBrush}" BorderBrush="#22FFFFFF" BorderThickness="1">
                                                 <Grid>
                                                     <Image Source="{x:Bind Poster, Converter={StaticResource SafeImageSource}, ConverterParameter=170}" Stretch="UniformToFill" />

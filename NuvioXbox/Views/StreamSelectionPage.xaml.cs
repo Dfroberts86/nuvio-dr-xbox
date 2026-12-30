@@ -211,7 +211,7 @@ namespace NuvioXbox.Views
                 ApplyFilters();
                 UpdateAddonSummary();
                 StatusText.Text = _allStreams.Count > 0
-                    ? $"{_allStreams.Count} stream(s) (cached) • prioritized for {_targetDisplayLabel} output"
+                    ? $"{_allStreams.Count} stream(s) (cached) • sorted: {_targetDisplayLabel}"
                     : "No streams found.";
 
                 if (_allowAutoPlayBest && !_autoPlayTriggered)
@@ -265,7 +265,7 @@ namespace NuvioXbox.Views
                 ApplyFilters();
                 UpdateAddonSummary();
                 StatusText.Text = _allStreams.Count > 0
-                    ? $"{_allStreams.Count} stream(s) • prioritized for {_targetDisplayLabel} output"
+                    ? $"{_allStreams.Count} stream(s) • sorted: {_targetDisplayLabel}"
                     : "No streams found.";
 
                 if (_allowAutoPlayBest && !_autoPlayTriggered)
@@ -426,7 +426,7 @@ namespace NuvioXbox.Views
                 g.Streams.Count > 0
                     ? $"{g.AddonName}: {g.Streams.Count} stream(s)"
                     : $"{g.AddonName}: {g.ErrorMessage ?? "0 streams"}");
-            AddonSummaryText.Text = $"Prioritized for {_targetDisplayLabel} output  •  " + string.Join("  •  ", parts);
+            AddonSummaryText.Text = $"Sorted: {_targetDisplayLabel}  •  " + string.Join("  •  ", parts);
             AddonSummaryText.Visibility = Visibility.Visible;
         }
 
@@ -624,8 +624,14 @@ namespace NuvioXbox.Views
         private void DetectDisplayOutputTarget()
         {
             uint rawHeightPx = 0;
+            uint rawWidthPx = 0;
+            double refreshRate = 0;
             bool supportsHdr10 = false;
             bool supportsDolbyVision = false;
+            int supportedModeCount = 0;
+            int hdrModeCount = 0;
+            int dvModeCount = 0;
+            string modeSample = string.Empty;
 
             try
             {
@@ -636,11 +642,14 @@ namespace NuvioXbox.Views
                     if (currentMode != null && currentMode.ResolutionHeightInRawPixels > 0)
                     {
                         rawHeightPx = currentMode.ResolutionHeightInRawPixels;
+                        rawWidthPx = currentMode.ResolutionWidthInRawPixels;
+                        refreshRate = currentMode.RefreshRate;
                     }
 
                     var supportedModes = hdmi.GetSupportedDisplayModes();
                     if (supportedModes != null && supportedModes.Count > 0)
                     {
+                        supportedModeCount = supportedModes.Count;
                         uint targetRawHeight = rawHeightPx;
                         if (targetRawHeight == 0)
                         {
@@ -648,25 +657,44 @@ namespace NuvioXbox.Views
                             rawHeightPx = targetRawHeight;
                         }
 
+                        // Scan every supported mode for HDR capability, not
+                        // just modes at the current height: the app UI may
+                        // be running at 1080p on a 4K DV/HDR TV, and
+                        // restricting to the current height made the display
+                        // look SDR/HDR10-only, so 4K SDR streams were
+                        // prioritised over DV ones.
+                        var sample = new List<string>();
                         foreach (var mode in supportedModes)
                         {
-                            if (mode == null || mode.ResolutionHeightInRawPixels != targetRawHeight)
+                            if (mode == null)
                                 continue;
 
+                            bool modeHdr = mode.Is2086MetadataSupported
+                                           || mode.IsSmpte2084Supported
+                                           || mode.ColorSpace == HdmiDisplayColorSpace.BT2020;
                             if (mode.IsDolbyVisionLowLatencySupported)
                             {
                                 supportsDolbyVision = true;
+                                dvModeCount++;
                             }
-                            if (mode.Is2086MetadataSupported || mode.ColorSpace == HdmiDisplayColorSpace.BT2020)
+                            if (modeHdr)
                             {
                                 supportsHdr10 = true;
+                                hdrModeCount++;
+                            }
+                            if (sample.Count < 6)
+                            {
+                                sample.Add($"{mode.ResolutionWidthInRawPixels}x{mode.ResolutionHeightInRawPixels}@{mode.RefreshRate:F0}" +
+                                           $"{(modeHdr ? "/HDR" : "/SDR")}{(mode.IsDolbyVisionLowLatencySupported ? "/DV" : "")}/{mode.ColorSpace}");
                             }
                         }
+                        modeSample = string.Join(", ", sample);
                     }
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                try { Services.P2PDiagnostics.LogException("[hdr] display detection failed", ex); } catch { }
             }
 
             if (rawHeightPx == 0)
@@ -677,6 +705,7 @@ namespace NuvioXbox.Views
                     if (di != null && di.ScreenHeightInRawPixels > 0)
                     {
                         rawHeightPx = di.ScreenHeightInRawPixels;
+                        rawWidthPx = di.ScreenWidthInRawPixels;
                     }
                 }
                 catch
@@ -684,15 +713,30 @@ namespace NuvioXbox.Views
                 }
             }
 
+            // HDR/DV prioritization only applies when the user allows the
+            // player to switch the Xbox display into HDR/DV mode. With the
+            // setting off, the display stays SDR, so prefer SDR/HDR10-safe
+            // streams instead of pushing a DV-only stream.
+            bool hdrSwitchingEnabled = SettingsService.Instance.Settings.AutoSwitchHdmiHdr;
             _targetResolutionHeight = NormalizeResolutionTier(rawHeightPx);
-            _supportsDolbyVision = supportsDolbyVision;
-            _supportsHdr10 = supportsHdr10;
+            _supportsDolbyVision = hdrSwitchingEnabled && supportsDolbyVision;
+            _supportsHdr10 = hdrSwitchingEnabled && supportsHdr10;
+
+            try
+            {
+                Services.P2PDiagnostics.Log(
+                    $"[hdr] display {rawWidthPx}x{rawHeightPx}@{refreshRate:F0} modes={supportedModeCount} " +
+                    $"hdr10Modes={hdrModeCount} dvModes={dvModeCount} supportsHdr10={supportsHdr10} " +
+                    $"supportsDv={supportsDolbyVision} switching={hdrSwitchingEnabled} target={_targetResolutionHeight} " +
+                    $"sample=[{modeSample}]");
+            }
+            catch { }
 
             string resLabel = _targetResolutionHeight == 2160 ? "4K" : $"{_targetResolutionHeight}p";
             string drLabel = _supportsDolbyVision
-                ? "Dolby Vision"
-                : (_supportsHdr10 ? "HDR10" : "SDR");
-            _targetDisplayLabel = $"{resLabel} {drLabel}";
+                ? "Dolby Vision > HDR10 > SDR"
+                : "HDR10 > SDR (DV-only last)";
+            _targetDisplayLabel = $"{resLabel} first, then {drLabel}";
         }
 
         private static int NormalizeResolutionTier(uint rawHeightPx)
@@ -748,26 +792,32 @@ namespace NuvioXbox.Views
                 return 2;              // Dolby Vision-only (demoted to avoid purple/green tint)
             }
 
-            // SDR display
-            if (isSdr) return 0;       // SDR
-            if (hasHdr) return 1;      // HDR10 (including DV+HDR hybrids)
+            // Xbox reports the display as SDR (or HDR flag detection is not
+            // available). HDR10 streams still tone-map correctly in SDR mode
+            // (MediaPlayer does this automatically), so keep them first;
+            // only DV-only is risky because it can render with wrong colors.
+            if (hasHdr) return 0;      // HDR10 (including DV+HDR hybrids)
+            if (isSdr) return 1;       // SDR
             return 2;                  // Dolby Vision-only
         }
 
         private List<StreamItem> SortStreamsForDisplay(IEnumerable<StreamItem> streams)
         {
             return streams
-                .OrderBy(s => string.IsNullOrWhiteSpace(_preferredBingeGroup) ? 1
+                // Match the display resolution first; HDR/DV only breaks ties
+                // within the same resolution tier, so e.g. 1080p HDR never
+                // outranks a 4K SDR stream on a 4K display.
+                .OrderBy(s => GetResolutionBucket(s.ResolutionHeight))
+                .ThenBy(s => GetResolutionTieBreaker(s.ResolutionHeight))
+                .ThenBy(s => GetDynamicRangePriority(s))
+                .ThenBy(s => string.IsNullOrWhiteSpace(_preferredBingeGroup) ? 1
                     : (string.Equals(s.BehaviorHints?.BingeGroup, _preferredBingeGroup, StringComparison.Ordinal) ? 0 : 1))
                 .ThenBy(s => string.IsNullOrWhiteSpace(_preferredAddonName) ? 1
                     : (string.Equals(s.AddonName, _preferredAddonName, StringComparison.OrdinalIgnoreCase) ? 0 : 1))
-                .ThenBy(s => GetDynamicRangePriority(s))
                 .ThenByDescending(s => !string.IsNullOrWhiteSpace(s.PlayableHttpUrl))
                 // Seeders matter most for P2P streams: a fast 4-seed source should load
-                // before a barely-alive stream even if the latter is a higher resolution.
+                // before a barely-alive stream of the same resolution/range.
                 .ThenByDescending(s => s.SeedCount)
-                .ThenBy(s => GetResolutionBucket(s.ResolutionHeight))
-                .ThenBy(s => GetResolutionTieBreaker(s.ResolutionHeight))
                 .ToList();
         }
 

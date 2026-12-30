@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using NuvioXbox.Helpers;
 using NuvioXbox.Models;
 using NuvioXbox.Services;
 using Windows.System;
@@ -190,6 +191,22 @@ namespace NuvioXbox.Views
                     AddonBaseUrl = item.AddonBaseUrl,
                     Preview = item
                 });
+            }
+        }
+
+        private void SearchResultList_KeyDown(object sender, KeyRoutedEventArgs e)
+        {
+            if (!Helpers.TitleContextMenus.IsContextMenuKey(e.Key)) return;
+            if (Helpers.TitleContextMenus.TryShowForFocusedElement(FocusManager.GetFocusedElement() as DependencyObject))
+                e.Handled = true;
+        }
+
+        private void SearchResultCard_ContextRequested(UIElement sender, ContextRequestedEventArgs args)
+        {
+            if (sender is FrameworkElement fe && fe.DataContext is MetaPreview item)
+            {
+                Helpers.TitleContextMenus.ShowForTitle(fe, item);
+                args.Handled = true;
             }
         }
     }

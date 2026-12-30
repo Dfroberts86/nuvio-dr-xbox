@@ -1,6 +1,6 @@
 # Maintainer: Dfroberts86
 pkgname=nuvio-dr-git
-pkgver=1.9.18
+pkgver=1.9.19
 pkgrel=1
 pkgdesc="Nuvio for Linux - Stremio addon streaming client (UWP/Linux port of NuvioTV)"
 arch=('x86_64')
@@ -17,7 +17,7 @@ sha256sums=('SKIP')
 
 pkgver() {
   cd "$srcdir/nuvio-dr-xbox"
-  printf "1.9.18.r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+  printf "1.9.19.r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
 }
 
 build() {

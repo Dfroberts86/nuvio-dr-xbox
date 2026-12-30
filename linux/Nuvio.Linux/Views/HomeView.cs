@@ -17,6 +17,8 @@ public sealed class HomeView : UserControl
     private readonly StackPanel _collectionPanel = new() { Spacing = 22 };
     private readonly StackPanel _catalogPanel = new() { Spacing = 22 };
     private readonly TextBlock _status;
+    private readonly TextBlock _addonNotice = Ui.Label("", 12, false, Ui.Subtle, maxLines: 2, trim: true);
+    private bool _skeletonsShown;
     private readonly Image _heroImage = new() { Height = 220, Stretch = Stretch.UniformToFill };
     private readonly TextBlock _heroTitle;
     private readonly TextBlock _heroDesc;
@@ -63,6 +65,7 @@ public sealed class HomeView : UserControl
         _root.Children.Add(header);
         _root.Children.Add(heroBorder);
         _root.Children.Add(_status);
+        _root.Children.Add(_addonNotice);
         _root.Children.Add(_continueSection);
         _root.Children.Add(_collectionPanel);
         _root.Children.Add(_catalogPanel);
@@ -107,11 +110,24 @@ public sealed class HomeView : UserControl
             .ToList();
         if (ordered.Count == 0) return;
 
-        foreach (var collection in ordered)
+        const int maxCollections = 4;
+        const int maxFolders = 12;
+        bool overflow = ordered.Count > maxCollections || ordered.Any(c => c.Folders.Count > maxFolders);
+        if (overflow)
         {
-            _collectionPanel.Children.Add(Ui.Label(collection.Title, 20, true));
+            var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+            header.Children.Add(Ui.Label("Collections", 20, true));
+            var browse = Ui.SmallBtn("Browse all collections ›", () => _shell.ShowCollections());
+            Grid.SetColumn(browse, 1);
+            header.Children.Add(browse);
+            _collectionPanel.Children.Add(header);
+        }
+        foreach (var collection in ordered.Take(maxCollections))
+        {
+            if (!overflow) _collectionPanel.Children.Add(Ui.Label(collection.Title, 20, true));
+            else _collectionPanel.Children.Add(Ui.Label(collection.Title, 16, true, Ui.Muted));
             var row = Ui.HRow(12);
-            foreach (var folder in collection.Folders)
+            foreach (var folder in collection.Folders.Take(maxFolders))
             {
                 var capturedCollection = collection;
                 var capturedFolder = folder;
@@ -219,7 +235,24 @@ public sealed class HomeView : UserControl
         try
         {
             RefreshContinueWatching();
-            var addons = await AddonService.Instance.GetInstalledAddonsAsync(refresh);
+            var addonErrors = new System.Collections.Concurrent.ConcurrentDictionary<string, string>();
+            var addons = await AddonService.Instance.GetInstalledAddonsAsync(refresh, addonErrors);
+            if (addonErrors.Count > 0)
+            {
+                var parts = addonErrors.Take(3).Select(kv =>
+                {
+                    string name;
+                    try { name = new Uri(SettingsService.CanonicalizeAddonUrl(kv.Key)).Host; }
+                    catch { name = "Addon"; }
+                    return $"{name}: {kv.Value}";
+                });
+                _addonNotice.Text = $"{addonErrors.Count} addon(s) unavailable — " + string.Join("  ·  ", parts);
+                _addonNotice.IsVisible = true;
+            }
+            else
+            {
+                _addonNotice.IsVisible = false;
+            }
             var collections = await CollectionService.Instance.GetCollectionsAsync(refresh);
             RenderCollections(collections);
             var tasks = new List<Task<CatalogRow>>();
@@ -240,55 +273,155 @@ public sealed class HomeView : UserControl
                 }
             }
 
-            var rows = (await Task.WhenAll(tasks)).Where(r => r != null && r.Items.Count > 0).ToList();
+            // Progressive rendering: insert each catalog row as soon as it
+            // arrives (in its original order) rather than waiting for the
+            // slowest catalog/addon. Show skeleton rows while the first rows load.
             Ui.Clear(_catalogPanel);
-            if (rows.Count == 0)
+            if (tasks.Count > 0) ShowSkeletons();
+            var shownIndexes = new List<int>();
+            var heroState = new bool[1];
+            var rowTasks = new List<Task>();
+            for (int i = 0; i < tasks.Count; i++)
             {
-                _status.Text = "No catalogs found. Add a catalog addon in Addons.";
-                return;
+                int index = i;
+                rowTasks.Add(ShowCatalogRowWhenReadyAsync(tasks[index], index, shownIndexes, heroState));
             }
-            _status.IsVisible = false;
+            await Task.WhenAll(rowTasks);
 
-            MetaPreview hero = rows.SelectMany(r => r.Items)
-                .FirstOrDefault(i => !string.IsNullOrWhiteSpace(i.Background) || !string.IsNullOrWhiteSpace(i.Poster));
-            if (hero != null)
+            if (shownIndexes.Count == 0)
             {
-                _heroItem = hero;
-                _heroTitle.Text = string.IsNullOrWhiteSpace(hero.Name) ? "Featured" : hero.Name;
-                _heroDesc.Text = string.IsNullOrWhiteSpace(hero.Description) ? "Ready to stream from your Stremio addons." : hero.Description;
-                _heroImage.Source = null;
-                RemoteImages.Set(_heroImage, hero.DisplayBackdrop);
-            }
-
-            foreach (var row in rows)
-            {
-                _catalogPanel.Children.Add(Ui.Label(row.Title, 20, true));
-                var rowPanel = Ui.HRow();
-                foreach (var item in row.Items.Take(20))
+                var fallback = await AddonService.Instance.GetFallbackCatalogAddonAsync();
+                if (fallback != null)
                 {
-                    var captured = item;
-                    string sub = string.IsNullOrWhiteSpace(item.ImdbRating) ? item.ReleaseInfo : $"★ {item.ImdbRating}  {item.ReleaseInfo}";
-                    rowPanel.Children.Add(Ui.PosterCard(item.Poster, item.Name, sub, () =>
-                        _shell.ShowDetail(new DetailArgs
-                        {
-                            Id = captured.Id,
-                            Type = captured.Type,
-                            AddonBaseUrl = string.IsNullOrWhiteSpace(captured.AddonBaseUrl) ? row.AddonBaseUrl : captured.AddonBaseUrl,
-                            Preview = captured
-                        })));
+                    var fbTasks = fallback.Catalogs
+                        .Where(c => c.IsHomeRequestEligible())
+                        .Take(4)
+                        .Select(cat => FetchCatalogAsync(fallback, cat))
+                        .ToList();
+                    var fbRowTasks = new List<Task>();
+                    for (int i = 0; i < fbTasks.Count; i++)
+                    {
+                        int index = i;
+                        fbRowTasks.Add(ShowCatalogRowWhenReadyAsync(fbTasks[index], index, shownIndexes, heroState));
+                    }
+                    await Task.WhenAll(fbRowTasks);
                 }
-                _catalogPanel.Children.Add(Ui.HScroll(rowPanel));
+            }
+
+            if (shownIndexes.Count == 0)
+            {
+                Ui.Clear(_catalogPanel);
+                _skeletonsShown = false;
+                _status.IsVisible = true;
+                _status.Text = "No catalogs found. Add a catalog addon in Addons.";
+            }
+            else
+            {
+                _status.IsVisible = false;
             }
         }
         catch (Exception ex)
         {
             P2PDiagnostics.LogException("[linux] home load failed", ex);
+            _status.IsVisible = true;
             _status.Text = "Could not load catalogs: " + ex.Message;
         }
         finally
         {
             _loading = false;
         }
+    }
+
+    private async Task ShowCatalogRowWhenReadyAsync(
+        Task<CatalogRow> catalogTask, int index,
+        List<int> shownIndexes, bool[] heroState)
+    {
+        CatalogRow row = null;
+        try { row = await catalogTask; } catch { }
+        if (row == null || row.Items == null || row.Items.Count == 0) return;
+        await Dispatcher.UIThread.InvokeAsync(() =>
+            AddCatalogRowToPanel(row, index, shownIndexes, heroState));
+    }
+
+    private void ShowSkeletons()
+    {
+        _skeletonsShown = true;
+        for (int r = 0; r < 3; r++)
+        {
+            var row = new StackPanel { Spacing = 8 };
+            row.Children.Add(Ui.Skeleton(170, 22, 6));
+            var cards = new WrapPanel { Orientation = Orientation.Horizontal };
+            for (int c = 0; c < 6; c++) cards.Children.Add(Ui.Skeleton(170, 250));
+            row.Children.Add(cards);
+            _catalogPanel.Children.Add(row);
+        }
+    }
+
+    private void AddCatalogRowToPanel(
+        CatalogRow row, int index,
+        List<int> shownIndexes, bool[] heroState)
+    {
+        if (VisualRoot == null) return;
+        if (_skeletonsShown)
+        {
+            Ui.Clear(_catalogPanel);
+            _skeletonsShown = false;
+        }
+
+        int insertAt = shownIndexes.Count(i => i < index);
+        shownIndexes.Insert(insertAt, index);
+
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        var label = Ui.Label(row.Title, 20, true);
+        var seeAll = Ui.SmallBtn("See all ›", () => _shell.ShowDiscoverFor(row.AddonBaseUrl, row.CatalogId));
+        seeAll.Margin = new Thickness(0);
+        seeAll.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(label, 0);
+        Grid.SetColumn(seeAll, 1);
+        header.Children.Add(label);
+        header.Children.Add(seeAll);
+
+        var rowPanel = Ui.HRow();
+        foreach (var item in row.Items.Take(20))
+        {
+            var captured = item;
+            string sub = string.IsNullOrWhiteSpace(item.ImdbRating) ? item.ReleaseInfo : $"★ {item.ImdbRating}  {item.ReleaseInfo}";
+            rowPanel.Children.Add(Ui.PosterCard(item.Poster, item.Name, sub, () =>
+                _shell.ShowDetail(new DetailArgs
+                {
+                    Id = captured.Id,
+                    Type = captured.Type,
+                    AddonBaseUrl = string.IsNullOrWhiteSpace(captured.AddonBaseUrl) ? row.AddonBaseUrl : captured.AddonBaseUrl,
+                    Preview = captured
+                })));
+        }
+
+        int childIndex = Math.Min(_catalogPanel.Children.Count, insertAt * 2);
+        _catalogPanel.Children.Insert(childIndex, header);
+        _catalogPanel.Children.Insert(Math.Min(_catalogPanel.Children.Count, childIndex + 1), Ui.HScroll(rowPanel));
+        _status.IsVisible = false;
+
+        if (!heroState[0])
+        {
+            var hero = row.Items.FirstOrDefault(i =>
+                !string.IsNullOrWhiteSpace(i.Background) || !string.IsNullOrWhiteSpace(i.Poster));
+            if (hero != null)
+            {
+                heroState[0] = true;
+                SetHero(hero);
+            }
+        }
+    }
+
+    private void SetHero(MetaPreview hero)
+    {
+        _heroItem = hero;
+        _heroTitle.Text = string.IsNullOrWhiteSpace(hero.Name) ? "Featured" : hero.Name;
+        _heroDesc.Text = string.IsNullOrWhiteSpace(hero.Description)
+            ? "Ready to stream from your Stremio addons."
+            : hero.Description;
+        _heroImage.Source = null;
+        RemoteImages.Set(_heroImage, hero.DisplayBackdrop);
     }
 
     private static async Task<CatalogRow> FetchCatalogAsync(Addon addon, AddonCatalogDescriptor cat)

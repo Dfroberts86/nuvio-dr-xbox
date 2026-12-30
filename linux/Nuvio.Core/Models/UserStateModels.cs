@@ -143,5 +143,10 @@ namespace Nuvio.Core.Models
         public string SubtitleShadowStrength { get; set; } = "Soft";
         public DateTimeOffset LastUpdateCheckUtc { get; set; } = DateTimeOffset.MinValue;
         public string DismissedUpdateVersion { get; set; } = string.Empty;
+        // Linux desktop / mpv preferences.
+        public bool LinuxStartMpvFullscreen { get; set; } = false;
+        public double LinuxWindowWidth { get; set; } = 1366;
+        public double LinuxWindowHeight { get; set; } = 820;
+        public string LinuxWindowState { get; set; } = "Maximized";
     }
 }

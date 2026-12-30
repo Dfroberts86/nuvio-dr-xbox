@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading.Tasks;
 using NuvioXbox.Helpers;
@@ -15,9 +16,13 @@ namespace NuvioXbox.Views
     public sealed partial class HomePage : Page
     {
         private MetaPreview _heroItem;
-        private List<CatalogRow> _rows = new List<CatalogRow>();
+        private ObservableCollection<CatalogRow> _rows = new ObservableCollection<CatalogRow>();
+        private ObservableCollection<CatalogRow> _displayRows;
+        private int _rehydrateGeneration;
         private List<NuvioCollection> _collections = new List<NuvioCollection>();
         private bool _collectionsDirty;
+        private const int MaxHomeCollections = 4;
+        private const int MaxHomeFoldersPerCollection = 12;
         private BitmapImage _heroBitmap;
         private string _heroBitmapUrl;
         private bool _releasedForBackground;
@@ -102,8 +107,25 @@ namespace NuvioXbox.Views
                     .Where(c => c != null && c.Folders != null && c.Folders.Count > 0)
                     .OrderByDescending(c => c.PinToTop)
                     .ToList();
-                CollectionRowsControl.ItemsSource = ordered.Count > 0 ? ordered : null;
-                CollectionRowsControl.Visibility = ordered.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+                bool overflow = ordered.Count > MaxHomeCollections
+                    || ordered.Any(c => c.Folders.Count > MaxHomeFoldersPerCollection);
+                var preview = ordered.Take(MaxHomeCollections)
+                    .Select(c => new NuvioCollection
+                    {
+                        Id = c.Id,
+                        Title = c.Title,
+                        BackdropImageUrl = c.BackdropImageUrl,
+                        PinToTop = c.PinToTop,
+                        ShowAllTab = c.ShowAllTab,
+                        ViewMode = c.ViewMode,
+                        FocusGlowEnabled = c.FocusGlowEnabled,
+                        Folders = c.Folders.Take(MaxHomeFoldersPerCollection).ToList()
+                    })
+                    .ToList();
+                CollectionRowsControl.ItemsSource = preview.Count > 0 ? preview : null;
+                CollectionRowsControl.Visibility = preview.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+                if (AllCollectionsButton != null)
+                    AllCollectionsButton.Visibility = overflow ? Visibility.Visible : Visibility.Collapsed;
                 _collectionsDirty = false;
             }
             catch
@@ -212,16 +234,13 @@ namespace NuvioXbox.Views
                 await LoadHomeAsync(force);
                 Services.P2PDiagnostics.Log("[home] LoadHomeAsync done");
             }
-            else if (CatalogRowsControl.ItemsSource == null && (_rows.Count > 0 || _heroItem != null))
+            else if (CatalogRowsControl.ItemsSource == null)
             {
                 // The page instance is cached, but its heavy visual tree (templates,
-                // decoded bitmaps) is released on leave. Rehydrate from cached data.
-                CatalogRowsControl.ItemsSource = _rows;
-                RefreshLibraryBadges();
-                RestoreCollectionsUi();
-                if (_heroItem != null) SetHero(_heroItem);
-                Services.P2PDiagnostics.Log($"[home] rehydrated cached rows={_rows.Count} hero={_heroItem != null}");
-                Services.P2PDiagnostics.LogMemory("[home] rehydrated");
+                // decoded bitmaps) is released on leave. Rehydrate collections first,
+                // then add the cached catalog rows a few at a time so XAML/image
+                // decoding doesn't spike all at once (which crashed on return).
+                _ = RehydrateCachedHomeAsync(e.NavigationMode == NavigationMode.Back);
             }
             // Only restore the previously focused item when returning via Back;
             // sidebar/section navigation keeps the default hero focus.
@@ -230,6 +249,47 @@ namespace NuvioXbox.Views
             if (!restored)
             {
                 StartDefaultHeroFocus();
+            }
+        }
+
+        private async Task RehydrateCachedHomeAsync(bool restoreFocusOnComplete)
+        {
+            int gen = ++_rehydrateGeneration;
+            var cachedRows = _rows.ToList();
+            var displayRows = new ObservableCollection<CatalogRow>();
+            _displayRows = displayRows;
+            CatalogRowsControl.ItemsSource = displayRows;
+            RefreshLibraryBadges();
+            RestoreCollectionsUi();
+            if (_heroItem != null) SetHero(_heroItem);
+            Services.P2PDiagnostics.Log($"[home] rehydrated cached rows={cachedRows.Count} hero={_heroItem != null}");
+            Services.P2PDiagnostics.LogMemory("[home] rehydrated");
+            try
+            {
+                // Let the collections row realize and settle before streaming in
+                // the catalog rows.
+                await Task.Delay(40);
+                for (int i = 0; i < cachedRows.Count; i++)
+                {
+                    if (gen != _rehydrateGeneration || !_isActive) return;
+                    var row = cachedRows[i];
+                    if (row != null && !displayRows.Contains(row))
+                        displayRows.Add(row);
+                    if ((i & 1) == 1)
+                        await Task.Delay(35);
+                }
+                if (gen != _rehydrateGeneration || !_isActive) return;
+                Services.P2PDiagnostics.Log($"[home] staged rehydrate complete rows={displayRows.Count}");
+                if (restoreFocusOnComplete
+                    && !string.IsNullOrWhiteSpace(_focusedCatalogId)
+                    && ReferenceEquals(Windows.UI.Xaml.Input.FocusManager.GetFocusedElement(), HeroPlayButton))
+                {
+                    RestoreCatalogFocus(_focusedCatalogId);
+                }
+            }
+            catch (Exception ex)
+            {
+                Services.P2PDiagnostics.LogException("[home] staged rehydrate failed", ex);
             }
         }
 
@@ -288,6 +348,8 @@ namespace NuvioXbox.Views
             try
             {
                 if (!_isActive || _releasedForBackground) return;
+                _rehydrateGeneration++;
+                _displayRows = null;
                 CatalogRowsControl.ItemsSource = null;
                 CollectionRowsControl.ItemsSource = null;
                 ContinueWatchingList.ItemsSource = null;
@@ -319,9 +381,14 @@ namespace NuvioXbox.Views
                 RefreshContinueWatching();
                 if (CatalogRowsControl.ItemsSource == null && (_rows.Count > 0 || _heroItem != null))
                 {
-                    CatalogRowsControl.ItemsSource = _rows;
-                    RefreshLibraryBadges();
-                    if (_heroItem != null) SetHero(_heroItem);
+                    if (_rows.Count > 0)
+                    {
+                        _ = RehydrateCachedHomeAsync(restoreFocusOnComplete: true);
+                    }
+                    else if (_heroItem != null)
+                    {
+                        SetHero(_heroItem);
+                    }
                 }
                 Services.P2PDiagnostics.Log($"[home] rehydrated after resume rows={_rows.Count}");
                 Services.P2PDiagnostics.LogMemory("[home] resume rehydrated");
@@ -436,6 +503,8 @@ namespace NuvioXbox.Views
             // returns (avoids a ~450 ms re-decode each time) and dropped on background.
             try
             {
+                _rehydrateGeneration++;
+                _displayRows = null;
                 CatalogRowsControl.ItemsSource = null;
                 CollectionRowsControl.ItemsSource = null;
                 ContinueWatchingList.ItemsSource = null;
@@ -474,6 +543,8 @@ namespace NuvioXbox.Views
         private async Task LoadHomeAsync(bool forceRefresh)
         {
             int gen = ++_loadGeneration;
+            _rehydrateGeneration++;
+            _displayRows = null;
             LoadingPanel.Visibility = Visibility.Visible;
             try
             {
@@ -515,45 +586,57 @@ namespace NuvioXbox.Views
                     }
                 }
 
-                var rows = (await Task.WhenAll(catalogTasks))
-                    .Where(r => r != null && r.Items != null && r.Items.Count > 0)
-                    .ToList();
+                // Progressive rendering: show each catalog row as soon as it
+                // arrives (in its original position) instead of waiting for
+                // the slowest catalog of the slowest addon. With a multi-row
+                // addon like Ultra MAX the all-or-nothing wait was seconds.
+                _rows = new ObservableCollection<CatalogRow>();
+                if (_isActive)
+                {
+                    CatalogRowsControl.ItemsSource = _rows;
+                    ApplyCollectionsToUi();
+                }
 
-                if (rows.Count == 0)
+                var shownIndexes = new List<int>();
+                var heroState = new bool[1];
+                var rowTasks = new List<Task>();
+                for (int i = 0; i < catalogTasks.Count; i++)
+                {
+                    int index = i;
+                    rowTasks.Add(ShowHomeRowWhenReadyAsync(
+                        catalogTasks[index], index, gen, shownIndexes, heroState));
+                }
+                await Task.WhenAll(rowTasks);
+
+                if (gen != _loadGeneration) return;
+
+                if (_rows.Count == 0)
                 {
                     var fallback = await AddonService.Instance.GetFallbackCatalogAddonAsync();
-                    if (fallback != null)
+                    if (fallback != null && gen == _loadGeneration)
                     {
                         var fbTasks = fallback.Catalogs
-                .Where(c => c.IsHomeRequestEligible())
+                            .Where(c => c.IsHomeRequestEligible())
                             .Take(4)
-                            .Select(cat => FetchCatalogSafeAsync(fallback, cat));
-                        rows = (await Task.WhenAll(fbTasks))
-                            .Where(r => r != null && r.Items != null && r.Items.Count > 0)
+                            .Select(cat => FetchCatalogSafeAsync(fallback, cat))
                             .ToList();
+                        var fbShown = new List<int>();
+                        var fbRowTasks = new List<Task>();
+                        for (int i = 0; i < fbTasks.Count; i++)
+                        {
+                            int index = i;
+                            fbRowTasks.Add(ShowHomeRowWhenReadyAsync(
+                                fbTasks[index], index, gen, fbShown, heroState));
+                        }
+                        await Task.WhenAll(fbRowTasks);
                     }
                 }
 
                 if (gen != _loadGeneration) return;
 
-                _rows = rows;
-                var heroCandidate = rows.SelectMany(r => r.Items)
-                    .FirstOrDefault(i => !string.IsNullOrWhiteSpace(i.Background) || !string.IsNullOrWhiteSpace(i.Poster));
-                if (heroCandidate != null) _heroItem = heroCandidate;
-
                 if (!_isActive)
                 {
-                    // Leave finished while the fetch was in flight: keep the data for
-                    // rehydration on return, but do not realize hidden visuals now.
-                    Services.P2PDiagnostics.Log($"[home] LoadHomeAsync finished inactive; cached rows={rows.Count} for rehydrate");
-                    return;
-                }
-
-                CatalogRowsControl.ItemsSource = _rows;
-                ApplyCollectionsToUi();
-                if (heroCandidate != null)
-                {
-                    SetHero(heroCandidate);
+                    Services.P2PDiagnostics.Log($"[home] LoadHomeAsync finished inactive; cached rows={_rows.Count} for rehydrate");
                 }
             }
             catch (Exception ex)
@@ -570,6 +653,41 @@ namespace NuvioXbox.Views
                     LoadingPanel.Visibility = Visibility.Collapsed;
                 }
             }
+        }
+
+        private async Task ShowHomeRowWhenReadyAsync(
+            Task<CatalogRow> catalogTask, int index, int gen,
+            List<int> shownIndexes, bool[] heroState)
+        {
+            var row = await catalogTask;
+            if (row == null || row.Items == null || row.Items.Count == 0) return;
+            if (gen != _loadGeneration) return;
+
+            int insertAt = shownIndexes.Count(i => i < index);
+            shownIndexes.Insert(insertAt, index);
+            _rows.Insert(insertAt, row);
+            if (_displayRows != null && !ReferenceEquals(_displayRows, _rows) && !_displayRows.Contains(row))
+                _displayRows.Insert(Math.Min(insertAt, _displayRows.Count), row);
+            LoadingPanel.Visibility = Visibility.Collapsed;
+
+            if (!heroState[0])
+            {
+                var heroCandidate = row.Items.FirstOrDefault(i =>
+                    !string.IsNullOrWhiteSpace(i.Background) || !string.IsNullOrWhiteSpace(i.Poster));
+                if (heroCandidate != null)
+                {
+                    heroState[0] = true;
+                    _heroItem = heroCandidate;
+                    if (_isActive) SetHero(heroCandidate);
+                }
+            }
+
+            if (!_isActive) return;
+
+            // A load that started while Home was inactive did not bind the new
+            // collection yet; ensure the visible list tracks progressive inserts.
+            if (!ReferenceEquals(CatalogRowsControl.ItemsSource, _rows))
+                CatalogRowsControl.ItemsSource = _rows;
         }
 
         private static async Task<CatalogRow> FetchCatalogSafeAsync(Addon addon, AddonCatalogDescriptor cat)
@@ -683,6 +801,11 @@ namespace NuvioXbox.Views
             }
         }
 
+        private void AllCollectionsButton_Click(object sender, RoutedEventArgs e)
+        {
+            MainShellPage.Current?.NavigateToCollections();
+        }
+
         private void CollectionFolder_Click(object sender, ItemClickEventArgs e)
         {
             if (e.ClickedItem is NuvioCollectionFolder folder
@@ -705,6 +828,30 @@ namespace NuvioXbox.Views
             }
         }
 
+        private void HomePage_KeyDown(object sender, Windows.UI.Xaml.Input.KeyRoutedEventArgs e)
+        {
+            if (!Helpers.TitleContextMenus.IsContextMenuKey(e.Key)) return;
+            var focused = Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() as DependencyObject;
+            if ((ReferenceEquals(focused, HeroPlayButton) || ReferenceEquals(focused, HeroDetailsButton)) && _heroItem != null)
+            {
+                Helpers.TitleContextMenus.ShowForTitle(focused as FrameworkElement ?? HeroPlayButton, _heroItem);
+                e.Handled = true;
+            }
+            else if (Helpers.TitleContextMenus.TryShowForFocusedElement(focused))
+            {
+                e.Handled = true;
+            }
+        }
+
+        private void CatalogCard_ContextRequested(UIElement sender, Windows.UI.Xaml.Input.ContextRequestedEventArgs args)
+        {
+            if (sender is FrameworkElement fe && fe.DataContext is MetaPreview item)
+            {
+                Helpers.TitleContextMenus.ShowForTitle(fe, item);
+                args.Handled = true;
+            }
+        }
+
         private void ContinueWatchingCard_ContextRequested(UIElement sender, Windows.UI.Xaml.Input.ContextRequestedEventArgs args)
         {
             if (sender is FrameworkElement fe && fe.DataContext is WatchProgressItem item)
@@ -718,12 +865,9 @@ namespace NuvioXbox.Views
         {
             if (e.Key == Windows.System.VirtualKey.GamepadMenu || e.Key == Windows.System.VirtualKey.Application)
             {
-                var focused = Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() as FrameworkElement;
-                if (focused?.DataContext is WatchProgressItem item)
-                {
-                    ShowContinueWatchingMenu(focused, item);
+                var focused = Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() as DependencyObject;
+                if (Helpers.TitleContextMenus.TryShowForFocusedElement(focused))
                     e.Handled = true;
-                }
                 return;
             }
 
@@ -798,9 +942,27 @@ namespace NuvioXbox.Views
             }
         }
 
+        internal void ShowContinueWatchingMenuFor(FrameworkElement anchor, WatchProgressItem item)
+        {
+            if (!_isActive || anchor == null || item == null) return;
+            ShowContinueWatchingMenu(anchor, item);
+        }
+
         private void ShowContinueWatchingMenu(FrameworkElement anchor, WatchProgressItem item)
         {
             var flyout = new MenuFlyout();
+
+            bool inLibrary = SettingsService.Instance.IsInLibrary(item.ContentId, item.ContentType);
+            var libraryItem = new MenuFlyoutItem
+            {
+                Text = inLibrary ? "Remove from Library" : "＋  Add to Library"
+            };
+            libraryItem.Click += async (s, ev) =>
+            {
+                await Helpers.TitleContextMenus.ToggleLibraryAsync(item);
+            };
+            flyout.Items.Add(libraryItem);
+            flyout.Items.Add(new MenuFlyoutSeparator());
 
             var resumeItem = new MenuFlyoutItem { Text = "▶  Resume" };
             resumeItem.Click += (s, ev) =>
@@ -838,6 +1000,18 @@ namespace NuvioXbox.Views
                 await SettingsService.Instance.RemoveWatchProgressAsync(item.ContentId, item.VideoId);
             };
             flyout.Items.Add(removeItem);
+
+            flyout.Opened += async (s, ev) =>
+            {
+                try
+                {
+                    await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Low, () =>
+                    {
+                        try { resumeItem.Focus(FocusState.Programmatic); } catch { }
+                    });
+                }
+                catch { }
+            };
 
             flyout.ShowAt(anchor);
         }

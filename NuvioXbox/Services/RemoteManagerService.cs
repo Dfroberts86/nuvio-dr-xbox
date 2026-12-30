@@ -57,10 +57,12 @@ namespace NuvioXbox.Services
                     await listener.BindServiceNameAsync(port.ToString());
                     _listener = listener;
                     Url = "http://" + ip + ":" + port + "/" + _token + "/";
+                    try { P2PDiagnostics.Log($"[remote] listener started {ip}:{port}"); } catch { }
                     return Url;
                 }
-                catch
+                catch (Exception ex)
                 {
+                    try { P2PDiagnostics.Log($"[remote] bind failed port={port}: {ex.Message}"); } catch { }
                     listener.Dispose();
                 }
             }
@@ -71,6 +73,7 @@ namespace NuvioXbox.Services
         {
             if (_listener != null)
             {
+                try { P2PDiagnostics.Log("[remote] listener stopped"); } catch { }
                 _listener.Dispose();
                 _listener = null;
             }
@@ -187,6 +190,7 @@ namespace NuvioXbox.Services
             }
 
             string route = path.Substring(prefix.Length);
+            try { P2PDiagnostics.Log($"[remote] {method} {route}"); } catch { }
             if (method == "GET" && (route == "" || route == "/"))
             {
                 await WriteResponseAsync(socket, 200, "text/html; charset=utf-8", PageHtml);

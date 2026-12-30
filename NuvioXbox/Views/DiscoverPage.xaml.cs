@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading.Tasks;
+using NuvioXbox.Helpers;
 using NuvioXbox.Models;
 using NuvioXbox.Services;
 using Windows.UI.Xaml;
@@ -15,7 +16,7 @@ namespace NuvioXbox.Views
     {
         public Addon Addon { get; set; }
         public AddonCatalogDescriptor Catalog { get; set; }
-        public string Display => $"{Catalog.Name} ({Catalog.Type}) â€” {Addon.Name}";
+        public string Display => $"{Catalog.Name} ({Catalog.Type}) - {Addon.Name}";
         public override string ToString() => Display;
     }
 
@@ -216,6 +217,25 @@ namespace NuvioXbox.Views
                     AddonBaseUrl = item.AddonBaseUrl,
                     Preview = item
                 });
+            }
+        }
+
+        private void DiscoverGrid_KeyDown(object sender, Windows.UI.Xaml.Input.KeyRoutedEventArgs e)
+        {
+            if (!Helpers.TitleContextMenus.IsContextMenuKey(e.Key)) return;
+            if (Helpers.TitleContextMenus.TryShowForFocusedElement(
+                Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() as DependencyObject))
+            {
+                e.Handled = true;
+            }
+        }
+
+        private void DiscoverCard_ContextRequested(UIElement sender, Windows.UI.Xaml.Input.ContextRequestedEventArgs args)
+        {
+            if (sender is FrameworkElement fe && fe.DataContext is MetaPreview item)
+            {
+                Helpers.TitleContextMenus.ShowForTitle(fe, item);
+                args.Handled = true;
             }
         }
     }

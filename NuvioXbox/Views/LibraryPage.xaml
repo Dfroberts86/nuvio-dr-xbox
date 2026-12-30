@@ -28,7 +28,7 @@
             <Button x:Name="FilterAllBtn" Content="All Types" Style="{StaticResource NuvioPrimaryButtonStyle}" Click="Filter_Click" Tag="all" />
             <Button x:Name="FilterMovieBtn" Content="Movies" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="Filter_Click" Tag="movie" />
             <Button x:Name="FilterSeriesBtn" Content="Series" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="Filter_Click" Tag="series" />
-            <TextBlock Text="Press Menu or right-click a card to change its status." Foreground="{StaticResource NuvioTextMutedBrush}" FontSize="12" VerticalAlignment="Center" Margin="10,0,0,0" />
+            <TextBlock Text="Press Menu (Start) or right-click a card to mark watched or remove." Foreground="{StaticResource NuvioTextMutedBrush}" FontSize="12" VerticalAlignment="Center" Margin="10,0,0,0" />
         </StackPanel>
 
         <Grid Grid.Row="3">

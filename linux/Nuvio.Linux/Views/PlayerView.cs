@@ -49,9 +49,10 @@ public sealed class PlayerView : UserControl
         btnRow.Children.Add(backBtn);
         content.Children.Add(btnRow);
         content.Children.Add(Ui.Label(
-            "Playback is running in a separate mpv window. Click that window to use keyboard controls " +
+            "Playback runs in a separate mpv window; Nuvio minimizes while mpv is active and returns when it closes. " +
+            "Click the mpv window to use keyboard controls " +
             "(Space pause, ←/→ seek, ↑/↓ volume, f fullscreen, s subtitles, j audio, q quit).\n" +
-            "Controller on the Nuvio window: A pause · D-pad seek/volume · B exit · LB/RB ±30s · Start fullscreen.",
+            "Controller still works while minimized: A pause · D-pad seek/volume · B exit · LB/RB ±30s · Start fullscreen.",
             13, false, Ui.Subtle));
         Content = content;
 
@@ -67,6 +68,7 @@ public sealed class PlayerView : UserControl
             _mpv = new MpvController(_args.StreamUrl, startSec, _args.Title);
             _mpv.ProgressChanged += OnProgressChanged;
             _status.Text = "Playing in mpv window";
+            _shell.MinimizeForPlayer();
             _ = WaitExitAsync(_mpv);
         }
         catch (Exception ex)
@@ -192,6 +194,7 @@ public sealed class PlayerView : UserControl
         try { _mpv?.Dispose(); } catch { }
         _mpv = null;
         _shell.ActivePlayer = null;
+        _shell.RestoreAfterPlayer();
         if (_failed && _args.Stream != null)
         {
             _shell.ReturnToStreamsAndFallback(_args.Stream);

@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
@@ -17,6 +20,13 @@ namespace Nuvio.Core.Services
 
         private readonly HttpClient _http;
         private readonly ConcurrentDictionary<string, Addon> _manifestCache = new ConcurrentDictionary<string, Addon>(StringComparer.OrdinalIgnoreCase);
+        // Cap simultaneous manifest/catalog fetches so installs with many
+        // addons don't fire hundreds of requests at once.
+        private readonly SemaphoreSlim _manifestGate = new SemaphoreSlim(6);
+        private readonly SemaphoreSlim _catalogGate = new SemaphoreSlim(8);
+        private readonly ConcurrentDictionary<string, Lazy<Task<Addon>>> _manifestInFlight = new ConcurrentDictionary<string, Lazy<Task<Addon>>>(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<string, DateTime> _manifestFailures = new ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<string, string> _manifestErrors = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         private AddonService()
         {
@@ -34,12 +44,15 @@ namespace Nuvio.Core.Services
             _http.DefaultRequestHeaders.TryAddWithoutValidation("Cache-Control", "no-cache");
         }
 
-        public async Task<List<Addon>> GetInstalledAddonsAsync(bool forceRefresh = false)
+        public async Task<List<Addon>> GetInstalledAddonsAsync(
+            bool forceRefresh = false,
+            ConcurrentDictionary<string, string> errors = null)
         {
             var configs = SettingsService.Instance.Addons.ToList();
             var tasks = configs.Select(async cfg =>
             {
-                var addon = await FetchManifestAsync(cfg.Url, forceRefresh);
+                var addon = await FetchManifestAsync(cfg.Url, forceRefresh,
+                    err => { if (errors != null) errors[cfg.Url] = err; });
                 if (addon != null)
                 {
                     addon.Enabled = cfg.Enabled;
@@ -61,35 +74,172 @@ namespace Nuvio.Core.Services
                 return cached;
             }
 
-            string manifestUrl = BuildAddonUrl(baseUrl, "/manifest.json");
-            using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+            // Serve the disk-cached manifest immediately on cold launch; refresh
+            // it in the background when older than 6 hours.
+            if (!forceRefresh)
             {
+                var diskCached = await ReadManifestCacheAsync(baseUrl);
+                if (diskCached != null)
+                {
+                    _manifestCache[baseUrl] = diskCached.Addon;
+                    if (diskCached.IsStale)
+                    {
+                        var ignored = FetchManifestCoreAsync(baseUrl);
+                    }
+                    return diskCached.Addon;
+                }
+            }
+
+            // Negative-cache failures briefly so every page doesn't re-request
+            // dead/slow addons.
+            if (!forceRefresh &&
+                _manifestFailures.TryGetValue(baseUrl, out var failedAt) &&
+                (DateTime.UtcNow - failedAt) < TimeSpan.FromSeconds(60))
+            {
+                if (_manifestErrors.TryGetValue(baseUrl, out var lastError))
+                {
+                    onError?.Invoke(lastError);
+                }
+                return null;
+            }
+
+            if (!forceRefresh)
+            {
+                var inFlight = _manifestInFlight.GetOrAdd(baseUrl,
+                    key => new Lazy<Task<Addon>>(() => FetchManifestCoreAsync(key))).Value;
                 try
                 {
-                    using (var response = await _http.GetAsync(manifestUrl, cts.Token))
+                    var result = await inFlight;
+                    if (result == null && _manifestErrors.TryGetValue(baseUrl, out var coalescedError))
                     {
-                        response.EnsureSuccessStatusCode();
-                        string json = await response.Content.ReadAsStringAsync();
-                        var obj = JObject.Parse(json);
-                        var addon = ParseManifest(obj, baseUrl);
-                        _manifestCache[baseUrl] = addon;
-                        return addon;
+                        onError?.Invoke(coalescedError);
+                    }
+                    return result;
+                }
+                finally
+                {
+                    _manifestInFlight.TryRemove(baseUrl, out _);
+                }
+            }
+
+            var fetched = await FetchManifestCoreAsync(baseUrl);
+            if (fetched == null && _manifestErrors.TryGetValue(baseUrl, out var fetchError))
+            {
+                onError?.Invoke(fetchError);
+            }
+            return fetched;
+        }
+
+        private async Task<Addon> FetchManifestCoreAsync(string baseUrl)
+        {
+            string manifestUrl = BuildAddonUrl(baseUrl, "/manifest.json");
+            await _manifestGate.WaitAsync();
+            try
+            {
+                using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+                {
+                    try
+                    {
+                        using (var response = await _http.GetAsync(manifestUrl, cts.Token))
+                        {
+                            response.EnsureSuccessStatusCode();
+                            string json = await response.Content.ReadAsStringAsync();
+                            var obj = JObject.Parse(json);
+                            var addon = ParseManifest(obj, baseUrl);
+                            _manifestCache[baseUrl] = addon;
+                            _manifestFailures.TryRemove(baseUrl, out _);
+                            _manifestErrors.TryRemove(baseUrl, out _);
+                            var ignored = WriteManifestCacheAsync(baseUrl, json);
+                            return addon;
+                        }
+                    }
+                    catch (OperationCanceledException) when (cts.IsCancellationRequested)
+                    {
+                        const string reason = "timed out after 15s";
+                        P2PDiagnostics.Log($"[addon] manifest {reason} for {UrlShapeOf(baseUrl)}");
+                        _manifestFailures[baseUrl] = DateTime.UtcNow;
+                        _manifestErrors[baseUrl] = reason;
+                        return null;
+                    }
+                    catch (Exception ex)
+                    {
+                        string reason = string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message;
+                        P2PDiagnostics.Log($"[addon] manifest error for {UrlShapeOf(baseUrl)}: {ex.GetType().Name}: {reason}");
+                        _manifestFailures[baseUrl] = DateTime.UtcNow;
+                        _manifestErrors[baseUrl] = reason;
+                        return null;
                     }
                 }
-                catch (OperationCanceledException) when (cts.IsCancellationRequested)
+            }
+            finally
+            {
+                _manifestGate.Release();
+            }
+        }
+
+        private sealed class DiskCachedManifest
+        {
+            public Addon Addon;
+            public bool IsStale;
+        }
+
+        private static string ManifestCacheFileName(string baseUrl)
+        {
+            using (var sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(baseUrl.ToLowerInvariant()));
+                var sb = new StringBuilder("manifest_");
+                for (int i = 0; i < 16; i++)
                 {
-                    const string reason = "timed out after 15s";
-                    P2PDiagnostics.Log($"[addon] manifest {reason} for {UrlShapeOf(baseUrl)}");
-                    onError?.Invoke(reason);
-                    return null;
+                    sb.Append(hash[i].ToString("x2"));
                 }
-                catch (Exception ex)
+                sb.Append(".json");
+                return sb.ToString();
+            }
+        }
+
+        private static string ManifestCachePath(string baseUrl)
+            => Path.Combine(AppPaths.CacheDir, ManifestCacheFileName(baseUrl));
+
+        private async Task<DiskCachedManifest> ReadManifestCacheAsync(string baseUrl)
+        {
+            try
+            {
+                AppPaths.EnsureCreated();
+                string path = ManifestCachePath(baseUrl);
+                if (!File.Exists(path)) return null;
+                string json = await File.ReadAllTextAsync(path);
+                if (string.IsNullOrWhiteSpace(json)) return null;
+                var addon = ParseManifest(JObject.Parse(json), baseUrl);
+                bool isStale = true;
+                try
                 {
-                    string reason = string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message;
-                    P2PDiagnostics.Log($"[addon] manifest error for {UrlShapeOf(baseUrl)}: {ex.GetType().Name}: {reason}");
-                    onError?.Invoke(reason);
-                    return null;
+                    isStale = (DateTime.UtcNow - File.GetLastWriteTimeUtc(path)) > TimeSpan.FromHours(6);
                 }
+                catch
+                {
+                }
+                return new DiskCachedManifest { Addon = addon, IsStale = isStale };
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private async Task WriteManifestCacheAsync(string baseUrl, string json)
+        {
+            try
+            {
+                AppPaths.EnsureCreated();
+                string path = ManifestCachePath(baseUrl);
+                string temp = path + ".tmp";
+                await File.WriteAllTextAsync(temp, json);
+                File.Move(temp, path, overwrite: true);
+            }
+            catch
+            {
+                // Cache write failure just means a network fetch next launch.
             }
         }
 
@@ -140,7 +290,21 @@ namespace Nuvio.Core.Services
             }
 
             string url = BuildAddonUrl(addon.BaseUrl, path);
-            string json = await _http.GetStringAsync(url);
+            string json;
+            await _catalogGate.WaitAsync();
+            try
+            {
+                using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+                using (var response = await _http.GetAsync(url, cts.Token))
+                {
+                    response.EnsureSuccessStatusCode();
+                    json = await response.Content.ReadAsStringAsync();
+                }
+            }
+            finally
+            {
+                _catalogGate.Release();
+            }
             var root = JObject.Parse(json);
             var metas = root["metas"] as JArray ?? new JArray();
 
@@ -493,7 +657,13 @@ namespace Nuvio.Core.Services
                 {
                     string path = $"/subtitles/{Uri.EscapeDataString(type)}/{Uri.EscapeDataString(videoId)}.json";
                     string url = BuildAddonUrl(addon.BaseUrl, path);
-                    string json = await _http.GetStringAsync(url);
+                    string json;
+                    using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(12)))
+                    using (var response = await _http.GetAsync(url, cts.Token))
+                    {
+                        response.EnsureSuccessStatusCode();
+                        json = await response.Content.ReadAsStringAsync();
+                    }
                     var root = JObject.Parse(json);
                     var arr = root["subtitles"] as JArray ?? new JArray();
                     foreach (var token in arr)

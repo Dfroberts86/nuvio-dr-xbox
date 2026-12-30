@@ -28,6 +28,15 @@
             <Setter Property="CornerRadius" Value="24" />
             <Setter Property="FontSize" Value="14" />
         </Style>
+        <Style x:Key="PlayerTextButtonStyle" TargetType="Button" BasedOn="{StaticResource PlayerIconButtonStyle}">
+            <Setter Property="Width" Value="Auto" />
+            <Setter Property="MinWidth" Value="56" />
+            <Setter Property="Height" Value="48" />
+            <Setter Property="CornerRadius" Value="24" />
+            <Setter Property="Padding" Value="14,0" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
     </Page.Resources>
 
     <Grid>
@@ -193,13 +202,13 @@
                         <Button x:Name="AudioTracksButton" Style="{StaticResource PlayerIconButtonSmallStyle}" ToolTipService.ToolTip="Audio tracks" Click="AudioTracksButton_Click">
                             <FontIcon Glyph="&#xE767;" FontSize="20" />
                         </Button>
-                        <Button x:Name="ChaptersButton" Content="Chapters" Style="{StaticResource PlayerIconButtonSmallStyle}" FontSize="13" ToolTipService.ToolTip="Chapters" Visibility="Collapsed" Click="ChaptersButton_Click" />
+                        <Button x:Name="ChaptersButton" Content="Chapters" Style="{StaticResource PlayerTextButtonStyle}" ToolTipService.ToolTip="Chapters" Visibility="Collapsed" Click="ChaptersButton_Click" />
                         <Button x:Name="SourcesButton" Style="{StaticResource PlayerIconButtonSmallStyle}" ToolTipService.ToolTip="Sources" Click="SourcesButton_Click">
                             <FontIcon Glyph="&#xE8AB;" FontSize="20" />
                         </Button>
-                        <Button x:Name="EpisodesButton" Content="Episodes" Style="{StaticResource PlayerIconButtonSmallStyle}" FontSize="13" ToolTipService.ToolTip="Episodes" Visibility="Collapsed" Click="EpisodesButton_Click" />
-                        <Button x:Name="AspectButton" Content="Fit" Style="{StaticResource PlayerIconButtonSmallStyle}" ToolTipService.ToolTip="Aspect ratio" Click="AspectButton_Click" />
-                        <Button x:Name="EngineButton" Content="Native" Style="{StaticResource PlayerIconButtonSmallStyle}" FontSize="13" ToolTipService.ToolTip="Switch player engine" Click="EngineButton_Click" />
+                        <Button x:Name="EpisodesButton" Content="Episodes" Style="{StaticResource PlayerTextButtonStyle}" ToolTipService.ToolTip="Episodes" Visibility="Collapsed" Click="EpisodesButton_Click" />
+                        <Button x:Name="AspectButton" Content="Fit" Style="{StaticResource PlayerTextButtonStyle}" ToolTipService.ToolTip="Aspect ratio" Click="AspectButton_Click" />
+                        <Button x:Name="EngineButton" Content="Native" Style="{StaticResource PlayerTextButtonStyle}" ToolTipService.ToolTip="Switch player engine" Click="EngineButton_Click" />
                         <Button x:Name="FullscreenButton" Style="{StaticResource PlayerIconButtonSmallStyle}" ToolTipService.ToolTip="Fullscreen" Click="FullscreenButton_Click">
                             <FontIcon x:Name="FullscreenIcon" Glyph="&#xE740;" FontSize="19" />
                         </Button>

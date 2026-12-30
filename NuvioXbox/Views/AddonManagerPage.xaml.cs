@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -6,6 +7,7 @@ using NuvioXbox.Models;
 using NuvioXbox.Services;
 using QRCoder;
 using Windows.Storage.Streams;
+using Windows.System.Display;
 using Windows.UI.Core;
 using Windows.UI.Popups;
 using Windows.UI.Xaml;
@@ -30,6 +32,9 @@ namespace NuvioXbox.Views
         private bool _loading;
         private bool _reloadPending;
         private bool _pendingForceRefresh;
+        private bool _isActive;
+        private DisplayRequest _displayRequest;
+        private bool _displayRequestActive;
 
         public AddonManagerPage()
         {
@@ -39,8 +44,11 @@ namespace NuvioXbox.Views
         protected override async void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
+            _isActive = true;
             SettingsService.Instance.AddonsChanged += OnAddonsChanged;
             RemoteManagerService.Instance.PhoneConnected += OnPhoneConnected;
+            Application.Current.Resuming += OnAppResuming;
+            SetAddonDisplayRequest(true);
             await LoadAddonsAsync(false);
             await StartPhoneManagerAsync();
             if (!FocusAddonRowControl(0, "AddonEnabledToggle"))
@@ -52,9 +60,43 @@ namespace NuvioXbox.Views
         protected override void OnNavigatedFrom(NavigationEventArgs e)
         {
             base.OnNavigatedFrom(e);
+            _isActive = false;
+            Application.Current.Resuming -= OnAppResuming;
             SettingsService.Instance.AddonsChanged -= OnAddonsChanged;
             RemoteManagerService.Instance.PhoneConnected -= OnPhoneConnected;
             RemoteManagerService.Instance.Stop();
+            SetAddonDisplayRequest(false);
+        }
+
+        private void SetAddonDisplayRequest(bool active)
+        {
+            try
+            {
+                if (active && !_displayRequestActive)
+                {
+                    if (_displayRequest == null) _displayRequest = new DisplayRequest();
+                    _displayRequest.RequestActive();
+                    _displayRequestActive = true;
+                }
+                else if (!active && _displayRequestActive)
+                {
+                    _displayRequest?.RequestRelease();
+                    _displayRequestActive = false;
+                }
+            }
+            catch { }
+        }
+
+        private async void OnAppResuming(object sender, object e)
+        {
+            if (!_isActive) return;
+            await Dispatcher.RunAsync(CoreDispatcherPriority.Normal, async () =>
+            {
+                if (!_isActive) return;
+                try { P2PDiagnostics.Log("[remote] app resumed; restarting listener"); } catch { }
+                RemoteManagerService.Instance.Stop();
+                await StartPhoneManagerAsync();
+            });
         }
 
         private async void OnAddonsChanged(object sender, EventArgs e)
@@ -81,6 +123,7 @@ namespace NuvioXbox.Views
                 string url = await RemoteManagerService.Instance.StartAsync();
                 if (url == null)
                 {
+                    try { P2PDiagnostics.Log("[remote] start failed: no LAN IP or no free port 8713-8717"); } catch { }
                     QrStatusText.Text = "Could not start the phone manager. Check the Xbox network connection.";
                     return;
                 }
@@ -137,17 +180,25 @@ namespace NuvioXbox.Views
             _suppressToggles = true;
             try
             {
-                var manifests = await AddonService.Instance.GetInstalledAddonsAsync(forceRefresh);
+                var manifestErrors = new ConcurrentDictionary<string, string>();
+                var manifests = await AddonService.Instance.GetInstalledAddonsAsync(forceRefresh, manifestErrors);
                 var items = new List<AddonListItem>();
 
                 foreach (var cfg in SettingsService.Instance.Addons)
                 {
                     var m = manifests.FirstOrDefault(x => string.Equals(x.BaseUrl, cfg.Url, StringComparison.OrdinalIgnoreCase));
+                    string loadError = null;
+                    if (m == null)
+                    {
+                        manifestErrors.TryGetValue(cfg.Url, out loadError);
+                    }
                     items.Add(new AddonListItem
                     {
                         Name = m?.Name ?? "Unavailable Addon",
                         Version = m != null ? $"v{m.Version}" : string.Empty,
-                        Description = m?.Description ?? "Could not fetch manifest. Check URL or connection.",
+                        Description = m?.Description ?? (string.IsNullOrWhiteSpace(loadError)
+                            ? "Could not fetch manifest. Check URL or connection."
+                            : $"Could not fetch manifest: {loadError}"),
                         BaseUrl = cfg.Url,
                         Enabled = cfg.Enabled
                     });

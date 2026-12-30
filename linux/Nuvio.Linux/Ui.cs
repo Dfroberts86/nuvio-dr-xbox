@@ -16,6 +16,7 @@ public static class Ui
 {
     public static readonly IBrush Bg = new SolidColorBrush(Color.Parse("#0D0D0D"));
     public static readonly IBrush Panel = new SolidColorBrush(Color.Parse("#151515"));
+    public static readonly IBrush Elevated = new SolidColorBrush(Color.Parse("#1B1B1B"));
     public static readonly IBrush Card = new SolidColorBrush(Color.Parse("#1E1E1E"));
     public static readonly IBrush CardHover = new SolidColorBrush(Color.Parse("#2A2A2A"));
     public static readonly IBrush Accent = new SolidColorBrush(Color.Parse("#E53935"));
@@ -24,6 +25,76 @@ public static class Ui
     public static readonly IBrush Muted = new SolidColorBrush(Color.Parse("#B8B8B8"));
     public static readonly IBrush Subtle = new SolidColorBrush(Color.Parse("#8A8A8A"));
     public static readonly IBrush Line = new SolidColorBrush(Color.Parse("#2C2C2C"));
+
+    public static void ApplyTheme(AppThemeName theme, bool amoled = true)
+    {
+        (string accent, string dark) = theme switch
+        {
+            AppThemeName.Ocean => ("#1E88E5", "#125A9C"),
+            AppThemeName.Violet => ("#7C4DFF", "#4E2BB5"),
+            AppThemeName.Emerald => ("#00A86B", "#006B44"),
+            AppThemeName.Amber => ("#FFB300", "#A66F00"),
+            AppThemeName.Rose => ("#E91E63", "#9C1241"),
+            AppThemeName.White => ("#BDBDBD", "#7A7A7A"),
+            AppThemeName.Gold => ("#D4AF37", "#8F7420"),
+            AppThemeName.Jade => ("#00BFA5", "#007D6B"),
+            AppThemeName.ArcticBlue => ("#00B0FF", "#0077AD"),
+            AppThemeName.Graphite => ("#78909C", "#4D5E66"),
+            AppThemeName.RoseGold => ("#B76E79", "#7D464E"),
+            _ => ("#E53935", "#9A1F1D")
+        };
+        if (Accent is SolidColorBrush ab) ab.Color = Color.Parse(accent);
+        if (AccentDark is SolidColorBrush ad) ad.Color = Color.Parse(dark);
+        if (Bg is SolidColorBrush bg) bg.Color = Color.Parse(amoled ? "#0D0D0D" : "#141414");
+        if (Elevated is SolidColorBrush el) el.Color = Color.Parse(amoled ? "#1B1B1B" : "#212121");
+    }
+
+    public static Button SmallBtn(string text, Action onClick, bool primary = false)
+    {
+        var b = new Button
+        {
+            Content = text,
+            Background = primary ? Accent : Card,
+            Foreground = Brushes.White,
+            BorderBrush = primary ? Accent : Line,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(7),
+            Padding = new Thickness(8, 4),
+            Margin = new Thickness(0, 0, 5, 0),
+            FontSize = 12,
+            Cursor = new Cursor(StandardCursorType.Hand)
+        };
+        b.Click += (_, _) => onClick?.Invoke();
+        return b;
+    }
+
+    public static void DecorateCard(Button btn, Border border = null, bool transparentBackground = false)
+    {
+        if (btn == null) return;
+        void Apply(bool hot)
+        {
+            if (border != null) border.BorderBrush = hot ? Accent : Line;
+            if (!transparentBackground) btn.Background = hot ? CardHover : Card;
+            btn.BorderBrush = hot ? Accent : Line;
+        }
+        btn.PointerEntered += (_, _) => Apply(true);
+        btn.PointerExited += (_, _) => Apply(false);
+        btn.GotFocus += (_, _) => Apply(true);
+        btn.LostFocus += (_, _) => Apply(false);
+    }
+
+    public static Border Skeleton(double width, double height, double radius = 10)
+    {
+        return new Border
+        {
+            Width = width,
+            Height = height,
+            CornerRadius = new CornerRadius(radius),
+            Background = CardHover,
+            Opacity = 0.55,
+            Margin = new Thickness(0, 0, 12, 6)
+        };
+    }
 
     public static TextBlock Label(string text, double size = 14, bool bold = false, IBrush color = null,
         bool wrap = true, int maxLines = 0, bool trim = false)
@@ -99,9 +170,25 @@ public static class Ui
             Width = width,
             Height = posterHeight,
             Background = Card,
+            BorderBrush = Line,
+            BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10),
             ClipToBounds = true,
-            Child = Poster(posterUrl, width, posterHeight)
+            Child = new Grid
+            {
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = "▶",
+                        FontSize = Math.Max(18, Math.Min(42, width * 0.18)),
+                        Foreground = new SolidColorBrush(Color.Parse("#44FFFFFF")),
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    },
+                    Poster(posterUrl, width, posterHeight)
+                }
+            }
         };
         stack.Children.Add(border);
         stack.Children.Add(Label(title, 13, true, maxLines: 2, trim: true));
@@ -118,6 +205,7 @@ public static class Ui
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Cursor = new Cursor(StandardCursorType.Hand)
         };
+        DecorateCard(btn, border, transparentBackground: true);
         btn.Click += (_, _) => onClick?.Invoke();
         return btn;
     }

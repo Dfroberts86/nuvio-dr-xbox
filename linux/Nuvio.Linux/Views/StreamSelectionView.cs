@@ -13,6 +13,12 @@ public sealed class StreamSelectionView : UserControl
     private readonly StreamArgs _args;
     private readonly StackPanel _list = new() { Spacing = 8 };
     private readonly TextBlock _status = Ui.Label("", 14, false, Ui.Muted);
+    private readonly TextBlock _summary = Ui.Label("", 12, false, Ui.Subtle);
+    private readonly ComboBox _addonFilter = new() { MinWidth = 170 };
+    private readonly ComboBox _qualityFilter = new() { MinWidth = 150 };
+    private readonly ComboBox _sortCombo = new() { MinWidth = 190 };
+    private readonly Dictionary<string, string> _groupSummary = new(StringComparer.OrdinalIgnoreCase);
+    private bool _suppressFilterEvents;
     private readonly Border _resolvingOverlay;
     private readonly TextBlock _resolvingText = Ui.Label("", 15, true);
     private readonly List<StreamItem> _streams = new();
@@ -40,6 +46,22 @@ public sealed class StreamSelectionView : UserControl
         actions.Children.Add(reload);
         header.Children.Add(actions);
 
+        _suppressFilterEvents = true;
+        _addonFilter.ItemsSource = new List<string> { "All Addons" };
+        _addonFilter.SelectedIndex = 0;
+        _qualityFilter.ItemsSource = new List<string> { "All Qualities", "4K", "1440p", "1080p", "720p", "480p" };
+        _qualityFilter.SelectedIndex = 0;
+        _sortCombo.ItemsSource = new List<string> { "Best (HDR-aware)", "Seeders", "Resolution", "Direct first" };
+        _sortCombo.SelectedIndex = 0;
+        _suppressFilterEvents = false;
+        _addonFilter.SelectionChanged += (_, _) => { if (!_suppressFilterEvents) SortAndRender(); };
+        _qualityFilter.SelectionChanged += (_, _) => { if (!_suppressFilterEvents) SortAndRender(); };
+        _sortCombo.SelectionChanged += (_, _) => { if (!_suppressFilterEvents) SortAndRender(); };
+        var filterRow = Ui.HRow(10);
+        filterRow.Children.Add(_addonFilter);
+        filterRow.Children.Add(_qualityFilter);
+        filterRow.Children.Add(_sortCombo);
+
         _resolvingText.HorizontalAlignment = HorizontalAlignment.Center;
         _resolvingText.VerticalAlignment = VerticalAlignment.Center;
         _resolvingOverlay = new Border
@@ -51,8 +73,10 @@ public sealed class StreamSelectionView : UserControl
             CornerRadius = new CornerRadius(12)
         };
 
-        var content = new StackPanel { Spacing = 14, Margin = new Thickness(44, 28, 44, 44) };
+        var content = new StackPanel { Spacing = 12, Margin = new Thickness(44, 28, 44, 44) };
         content.Children.Add(header);
+        content.Children.Add(filterRow);
+        content.Children.Add(_summary);
         content.Children.Add(_status);
         content.Children.Add(_list);
         content.Children.Add(_resolvingOverlay);
@@ -74,6 +98,8 @@ public sealed class StreamSelectionView : UserControl
         var token = _loadCts.Token;
         _streams.Clear();
         _fallbackTried.Clear();
+        _groupSummary.Clear();
+        _summary.Text = "";
         Ui.Clear(_list);
         _status.Text = "Querying stream addons...";
         _autoPlayTriggered = false;
@@ -117,26 +143,124 @@ public sealed class StreamSelectionView : UserControl
     private void OnGroupArrived(AddonStreamsGroup group)
     {
         if (group == null) return;
+        string groupName = string.IsNullOrWhiteSpace(group.AddonName) ? "Addon" : group.AddonName;
         if (!group.IsSkippedNonStream && group.Streams != null)
         {
             foreach (var s in group.Streams)
             {
                 if (s == null) continue;
-                if (string.IsNullOrWhiteSpace(s.AddonName)) s.AddonName = group.AddonName;
+                if (string.IsNullOrWhiteSpace(s.AddonName)) s.AddonName = groupName;
                 if (!_streams.Any(x => StreamKey(x) == StreamKey(s))) _streams.Add(s);
             }
+            _groupSummary[groupName] = string.IsNullOrWhiteSpace(group.ErrorMessage)
+                ? $"{groupName}: {group.Streams.Count}"
+                : $"{groupName}: error ({group.ErrorMessage})";
         }
+        else if (!string.IsNullOrWhiteSpace(group.ErrorMessage))
+        {
+            _groupSummary[groupName] = $"{groupName}: error ({group.ErrorMessage})";
+        }
+
+        _suppressFilterEvents = true;
+        string currentAddon = _addonFilter.SelectedItem as string ?? "All Addons";
+        var addonNames = new List<string> { "All Addons" };
+        addonNames.AddRange(_streams.Select(s => s.AddonName)
+            .Where(n => !string.IsNullOrWhiteSpace(n)).Distinct(StringComparer.OrdinalIgnoreCase));
+        _addonFilter.ItemsSource = addonNames;
+        int idx = addonNames.FindIndex(n => string.Equals(n, currentAddon, StringComparison.OrdinalIgnoreCase));
+        _addonFilter.SelectedIndex = idx >= 0 ? idx : 0;
+        _suppressFilterEvents = false;
+        _summary.Text = _groupSummary.Count > 0 ? string.Join("  ·  ", _groupSummary.Values) : "";
         SortAndRender();
+    }
+
+    private static int DynamicRangeRank(StreamItem s)
+    {
+        if (!SettingsService.Instance.Settings.AutoSwitchHdmiHdr) return 3;
+        if (s.HasDolbyVision) return 0;
+        if (s.HasHdr10) return 1;
+        return 2;
+    }
+
+    private static int CompareBest(StreamItem a, StreamItem b)
+    {
+        int c = DynamicRangeRank(a).CompareTo(DynamicRangeRank(b));
+        if (c != 0) return c;
+        c = string.IsNullOrWhiteSpace(b.PlayableHttpUrl).CompareTo(string.IsNullOrWhiteSpace(a.PlayableHttpUrl));
+        if (c != 0) return c;
+        c = b.SeedCount.CompareTo(a.SeedCount);
+        if (c != 0) return c;
+        c = b.ResolutionHeight.CompareTo(a.ResolutionHeight);
+        if (c != 0) return c;
+        return string.Compare(a.AddonName, b.AddonName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static int CompareSeeders(StreamItem a, StreamItem b)
+    {
+        int c = b.SeedCount.CompareTo(a.SeedCount);
+        if (c != 0) return c;
+        return CompareBest(a, b);
+    }
+
+    private static int CompareResolution(StreamItem a, StreamItem b)
+    {
+        int c = b.ResolutionHeight.CompareTo(a.ResolutionHeight);
+        if (c != 0) return c;
+        return CompareBest(a, b);
+    }
+
+    private static int CompareDirect(StreamItem a, StreamItem b)
+    {
+        int c = string.IsNullOrWhiteSpace(b.PlayableHttpUrl).CompareTo(string.IsNullOrWhiteSpace(a.PlayableHttpUrl));
+        if (c != 0) return c;
+        return CompareBest(a, b);
+    }
+
+    private static bool MatchesQuality(StreamItem s, string quality)
+    {
+        if (string.IsNullOrWhiteSpace(quality) || quality == "All Qualities") return true;
+        return quality switch
+        {
+            "4K" => s.ResolutionHeight >= 2160,
+            "1440p" => s.ResolutionHeight >= 1440 && s.ResolutionHeight < 2160,
+            "1080p" => s.ResolutionHeight >= 1080 && s.ResolutionHeight < 1440,
+            "720p" => s.ResolutionHeight >= 720 && s.ResolutionHeight < 1080,
+            "480p" => s.ResolutionHeight > 0 && s.ResolutionHeight < 720,
+            _ => true
+        };
     }
 
     private void SortAndRender()
     {
-        _streams.Sort(CompareStreams);
-        Ui.Clear(_list);
-        int showing = 0;
-        foreach (var stream in _streams)
+        _streams.Sort(CompareBest);
+        string addonFilter = _addonFilter.SelectedItem as string ?? "All Addons";
+        string qualityFilter = _qualityFilter.SelectedItem as string ?? "All Qualities";
+        string sortMode = _sortCombo.SelectedItem as string ?? "Best (HDR-aware)";
+
+        var display = _streams.Where(s =>
         {
-            showing++;
+            if (addonFilter != "All Addons" && !string.Equals(s.AddonName, addonFilter, StringComparison.OrdinalIgnoreCase))
+                return false;
+            return MatchesQuality(s, qualityFilter);
+        }).ToList();
+
+        Comparison<StreamItem> comparison = sortMode switch
+        {
+            "Seeders" => CompareSeeders,
+            "Resolution" => CompareResolution,
+            "Direct first" => CompareDirect,
+            _ => CompareBest
+        };
+        display.Sort(comparison);
+
+        Ui.Clear(_list);
+        if (display.Count == 0 && _streams.Count > 0)
+        {
+            _list.Children.Add(Ui.Label("No streams match the selected filters.", 13, false, Ui.Subtle));
+            return;
+        }
+        foreach (var stream in display)
+        {
             var captured = stream;
             var info = new StackPanel { Spacing = 3 };
             string title = $"{stream.AddonName}  ·  {(stream.DisplayName ?? "").Replace("\n", " ")}";
@@ -165,21 +289,10 @@ public sealed class StreamSelectionView : UserControl
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 Margin = new Thickness(0)
             };
+            Ui.DecorateCard(btn);
             btn.Click += (_, _) => _ = LaunchStreamAsync(captured);
             _list.Children.Add(btn);
         }
-    }
-
-    private static int CompareStreams(StreamItem a, StreamItem b)
-    {
-        // Mirrors the UWP sort: direct HTTP first, then P2P by seeders, then resolution.
-        int c = string.IsNullOrWhiteSpace(b.PlayableHttpUrl).CompareTo(string.IsNullOrWhiteSpace(a.PlayableHttpUrl));
-        if (c != 0) return c;
-        c = b.SeedCount.CompareTo(a.SeedCount);
-        if (c != 0) return c;
-        c = b.ResolutionHeight.CompareTo(a.ResolutionHeight);
-        if (c != 0) return c;
-        return string.Compare(a.AddonName, b.AddonName, StringComparison.OrdinalIgnoreCase);
     }
 
     private static string StreamKey(StreamItem s)

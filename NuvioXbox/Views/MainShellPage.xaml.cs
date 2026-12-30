@@ -88,6 +88,15 @@ namespace NuvioXbox.Views
 
         private void MainShell_CoreWindowKeyDown(CoreWindow sender, KeyEventArgs e)
         {
+            // Xbox Start/Menu handling runs before the e.Handled check: XAML can
+            // pre-mark GamepadMenu as handled on Xbox before this handler runs.
+            if (e.VirtualKey == Windows.System.VirtualKey.GamepadMenu ||
+                e.VirtualKey == Windows.System.VirtualKey.Application)
+            {
+                TryHandleGlobalContextMenu(e);
+                return;
+            }
+
             if (e.Handled) return;
 
             // Focus recovery: a mouse click can leave focus on a non-navigable
@@ -179,6 +188,30 @@ namespace NuvioXbox.Views
                     e.Handled = true;
                 }
             }
+        }
+
+        private void TryHandleGlobalContextMenu(KeyEventArgs e)
+        {
+            var focusedElement = Windows.UI.Xaml.Input.FocusManager.GetFocusedElement() as DependencyObject;
+            FrameworkElement anchor = null;
+            object target = null;
+            bool resolved = Helpers.TitleContextMenus.TryResolveFocusedTarget(focusedElement, out anchor, out target);
+
+            var pageType = ContentFrame.CurrentSourcePageType;
+            bool popups = HasOpenPopups();
+            try
+            {
+                Services.P2PDiagnostics.Log(
+                    $"[input] menu key vk={e.VirtualKey} handled={e.Handled} page={pageType?.Name} " +
+                    $"focus={focusedElement?.GetType().Name} data={target?.GetType().Name} resolved={resolved} popups={popups}");
+            }
+            catch { }
+
+            if (popups || !resolved) return;
+            if (pageType == typeof(PlayerPage) || pageType == typeof(ProfilePickerPage)) return;
+
+            if (Helpers.TitleContextMenus.TryShowForFocusedElement(focusedElement))
+                e.Handled = true;
         }
 
         private bool TryHandleXboxAccelerator(Windows.System.VirtualKey vk)
@@ -596,6 +629,11 @@ namespace NuvioXbox.Views
         public void NavigateToDetail(DetailNavigationArgs args)
         {
             ContentFrame.Navigate(typeof(DetailPage), args);
+        }
+
+        public void NavigateToCollections()
+        {
+            ContentFrame.Navigate(typeof(CollectionsPage));
         }
 
         public void NavigateToFolder(string collectionId, string folderId)

@@ -100,6 +100,7 @@ public sealed class MpvController : IDisposable
             "--title=Nuvio - " + (string.IsNullOrWhiteSpace(title) ? "Player" : title),
             "--autofit=80%x80%"
         };
+        if (SettingsService.Instance.Settings.LinuxStartMpvFullscreen) args.Add("--fs");
         if (SettingsService.Instance.Settings.HardwareDecoding) args.Add("--hwdec=auto-safe");
         else args.Add("--hwdec=no");
         if (startSeconds >= 5) args.Add("--start=" + startSeconds.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture));

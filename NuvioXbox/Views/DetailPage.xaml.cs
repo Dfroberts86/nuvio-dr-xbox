@@ -268,7 +268,7 @@ namespace NuvioXbox.Views
             else
             {
                 EpisodesSection.Visibility = Visibility.Collapsed;
-                PlayPrimaryButton.Content = "▶  Play";
+                PlayPrimaryButton.Content = GetPrimaryPlayLabel();
             }
 
             if (focusEpisode != null)
@@ -356,7 +356,6 @@ namespace NuvioXbox.Views
                 if (idx < 0 || idx >= _seasonGroups.Count) idx = 0;
                 bool restoreWatchedFocus = ReferenceEquals(Windows.UI.Xaml.Input.FocusManager.GetFocusedElement(), WatchedToggleButton);
                 EpisodesList.ItemsSource = _seasonGroups[idx].ToList();
-                PlayPrimaryButton.Content = GetPrimaryPlayLabel();
                 if (restoreWatchedFocus)
                 {
                     _ = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Low, () =>
@@ -369,6 +368,7 @@ namespace NuvioXbox.Views
                     });
                 }
             }
+            PlayPrimaryButton.Content = GetPrimaryPlayLabel();
             UpdateWatchedButton();
         }
 
@@ -620,6 +620,15 @@ namespace NuvioXbox.Views
 
         private string GetPrimaryPlayLabel()
         {
+            if (_meta == null) return "▶  Play";
+            if (!_meta.IsSeries)
+            {
+                var movieProgress = SettingsService.Instance.GetProgressForEpisode(_meta.Id, _meta.Id);
+                if (movieProgress != null && !movieProgress.IsCompleted && movieProgress.PositionMs > 5000)
+                    return "▶  Resume";
+                return "▶  Play";
+            }
+
             var primary = GetPrimaryEpisode();
             if (primary == null) return "▶  Play First / Next Episode";
             var prog = SettingsService.Instance.GetProgressForEpisode(_meta.Id, primary.Id);

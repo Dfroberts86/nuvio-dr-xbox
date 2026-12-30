@@ -328,6 +328,15 @@ namespace Nuvio.Core.Services
                 System.Globalization.CultureInfo.InvariantCulture, out double value) ? (double?)value : null;
         }
 
+        public async Task<List<MetaPreview>> GetFolderSourceItemsAsync(NuvioCollectionSource source)
+        {
+            if (source == null) return new List<MetaPreview>();
+            var addons = (await AddonService.Instance.GetInstalledAddonsAsync())
+                .Where(a => a.Enabled)
+                .ToList();
+            return await FetchSourceAsync(addons, source) ?? new List<MetaPreview>();
+        }
+
         public async Task<List<MetaPreview>> GetFolderItemsAsync(NuvioCollectionFolder folder)
         {
             var result = new List<MetaPreview>();

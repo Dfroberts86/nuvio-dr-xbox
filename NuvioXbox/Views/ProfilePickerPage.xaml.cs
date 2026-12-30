@@ -1,10 +1,14 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
+using System.Net.Http;
 using System.Threading.Tasks;
 using NuvioXbox.Models;
 using NuvioXbox.Services;
 using Windows.UI;
 using Windows.System;
+using Windows.Storage.Streams;
 using Windows.UI.Core;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
@@ -20,6 +24,10 @@ namespace NuvioXbox.Views
     {
         private bool _busy;
         private readonly List<Button> _profileButtons = new List<Button>();
+        private string _lastProfileSignature;
+        private static readonly ConcurrentDictionary<string, BitmapImage> AvatarCache =
+            new ConcurrentDictionary<string, BitmapImage>(StringComparer.OrdinalIgnoreCase);
+        private static readonly HttpClient AvatarHttp = AppInfo.CreateHttpClient(TimeSpan.FromSeconds(10));
 
         public ProfilePickerPage()
         {
@@ -29,15 +37,69 @@ namespace NuvioXbox.Views
         protected override async void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
+            var account = NuvioAccountService.Instance;
+            // Decode cached avatars before the first paint so the fallback
+            // initials/colour circles don't flash before the real pictures.
+            await PreloadAvatarsAsync(account.Profiles);
             RenderProfiles();
             try
             {
-                await NuvioAccountService.Instance.PullProfilesAsync();
+                await account.PullProfilesAsync();
+                await PreloadAvatarsAsync(account.Profiles);
                 RenderProfiles();
             }
             catch
             {
                 // Cached profiles are already on screen.
+            }
+        }
+
+        private static string ProfileSignature(IEnumerable<NuvioProfile> profiles)
+        {
+            return string.Join("|", (profiles ?? Enumerable.Empty<NuvioProfile>()).Select(p =>
+                $"{p.ProfileIndex}:{p.DisplayName}:{p.AvatarUrl}:{p.AvatarColorHex}:{p.PinEnabled}"));
+        }
+
+        private static async Task PreloadAvatarsAsync(IEnumerable<NuvioProfile> profiles)
+        {
+            if (profiles == null) return;
+            var urls = profiles
+                .Select(p => p?.AvatarUrl)
+                .Where(u => !string.IsNullOrWhiteSpace(u) && !AvatarCache.ContainsKey(u))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (urls.Count == 0) return;
+            var tasks = urls.Select(LoadAvatarAsync).ToArray();
+            try { await Task.WhenAll(tasks); } catch { }
+        }
+
+        private static async Task LoadAvatarAsync(string url)
+        {
+            if (string.IsNullOrWhiteSpace(url) || AvatarCache.ContainsKey(url)) return;
+            try
+            {
+                if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return;
+                byte[] bytes = await AvatarHttp.GetByteArrayAsync(uri);
+                if (bytes == null || bytes.Length == 0) return;
+                var stream = new InMemoryRandomAccessStream();
+                using (var writer = new DataWriter(stream.GetOutputStreamAt(0)))
+                {
+                    writer.WriteBytes(bytes);
+                    await writer.StoreAsync();
+                    writer.DetachStream();
+                }
+                stream.Seek(0);
+                var bitmap = new BitmapImage
+                {
+                    DecodePixelType = DecodePixelType.Logical,
+                    DecodePixelWidth = 256
+                };
+                await bitmap.SetSourceAsync(stream);
+                AvatarCache[url] = bitmap;
+            }
+            catch
+            {
+                // Failed avatar falls back to the coloured initial circle.
             }
         }
 
@@ -79,9 +141,13 @@ namespace NuvioXbox.Views
 
         private void RenderProfiles()
         {
+            var account = NuvioAccountService.Instance;
+            string signature = ProfileSignature(account.Profiles);
+            if (_profileButtons.Count > 0 && string.Equals(signature, _lastProfileSignature, StringComparison.Ordinal))
+                return;
+            _lastProfileSignature = signature;
             ProfilesPanel.Children.Clear();
             _profileButtons.Clear();
-            var account = NuvioAccountService.Instance;
             int count = account.Profiles.Count;
             double avatarSize = count >= 7 ? 76 : (count >= 5 ? 88 : 110);
             double initialFontSize = count >= 7 ? 34 : (count >= 5 ? 40 : 48);
@@ -128,23 +194,32 @@ namespace NuvioXbox.Views
         private Button BuildProfileButton(NuvioProfile profile, double avatarSize, double initialFontSize, double nameFontSize)
         {
             var avatarGrid = new Grid { Width = avatarSize, Height = avatarSize };
-            avatarGrid.Children.Add(new Ellipse
+            BitmapImage cachedAvatar = null;
+            if (!string.IsNullOrWhiteSpace(profile.AvatarUrl))
+                AvatarCache.TryGetValue(profile.AvatarUrl, out cachedAvatar);
+
+            if (cachedAvatar == null)
             {
-                Width = avatarSize,
-                Height = avatarSize,
-                Fill = new SolidColorBrush(ParseColor(profile.AvatarColorHex))
-            });
-            avatarGrid.Children.Add(new TextBlock
-            {
-                Text = profile.Initial,
-                Foreground = new SolidColorBrush(Colors.White),
-                FontSize = initialFontSize,
-                FontWeight = Windows.UI.Text.FontWeights.Bold,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            if (!string.IsNullOrWhiteSpace(profile.AvatarUrl) &&
-                Uri.TryCreate(profile.AvatarUrl, UriKind.Absolute, out var avatarUri))
+                // Only build the fallback initials circle when the real avatar
+                // isn't available yet; preloaded/profiles with avatars skip the
+                // coloured-initial flash entirely.
+                avatarGrid.Children.Add(new Ellipse
+                {
+                    Width = avatarSize,
+                    Height = avatarSize,
+                    Fill = new SolidColorBrush(ParseColor(profile.AvatarColorHex))
+                });
+                avatarGrid.Children.Add(new TextBlock
+                {
+                    Text = profile.Initial,
+                    Foreground = new SolidColorBrush(Colors.White),
+                    FontSize = initialFontSize,
+                    FontWeight = Windows.UI.Text.FontWeights.Bold,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+            if (cachedAvatar != null)
             {
                 avatarGrid.Children.Add(new Ellipse
                 {
@@ -152,7 +227,7 @@ namespace NuvioXbox.Views
                     Height = avatarSize,
                     Fill = new ImageBrush
                     {
-                        ImageSource = new BitmapImage(avatarUri),
+                        ImageSource = cachedAvatar,
                         Stretch = Stretch.UniformToFill
                     }
                 });

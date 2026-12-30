@@ -2220,12 +2220,14 @@ namespace NuvioXbox.Views
                 });
             }
 
-            // Preferred-language subtitles first (stable order within each group),
-            // but keep "Off" pinned at the top.
+            // Preferred-language subtitles first, the rest alphabetical by
+            // language so a long list is scannable, "Off" pinned at the top.
             if (choices.Count > 1)
             {
                 var preferredFirst = choices.Skip(1)
                     .OrderByDescending(c => c.IsPreferredLanguage)
+                    .ThenBy(c => c.LanguageKey ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(c => c.Label ?? string.Empty, StringComparer.OrdinalIgnoreCase)
                     .ToList();
                 choices = new List<PlayerTrackChoice> { choices[0] };
                 choices.AddRange(preferredFirst);
@@ -3206,24 +3208,32 @@ namespace NuvioXbox.Views
                 HdmiDisplayMode bestMode = null;
                 HdmiDisplayHdrOption hdrOption = HdmiDisplayHdrOption.None;
 
+                // Same resolution as now, refresh rate closest to current.
+                Func<HdmiDisplayMode, bool> sameResolution = m =>
+                    m.ResolutionWidthInRawPixels == current.ResolutionWidthInRawPixels &&
+                    m.ResolutionHeightInRawPixels == current.ResolutionHeightInRawPixels;
+                Func<IEnumerable<HdmiDisplayMode>, HdmiDisplayMode> closestRefresh = modes =>
+                    modes.OrderBy(m => Math.Abs(m.RefreshRate - current.RefreshRate)).FirstOrDefault();
+
                 if (stream.HasDolbyVision)
                 {
-                    bestMode = supported.FirstOrDefault(m =>
-                        m.ResolutionWidthInRawPixels == current.ResolutionWidthInRawPixels &&
-                        m.ResolutionHeightInRawPixels == current.ResolutionHeightInRawPixels &&
-                        m.IsDolbyVisionLowLatencySupported);
+                    bestMode = closestRefresh(supported.Where(m =>
+                        sameResolution(m) && m.IsDolbyVisionLowLatencySupported));
                     if (bestMode != null)
                     {
                         hdrOption = HdmiDisplayHdrOption.DolbyVisionLowLatency;
                     }
                 }
 
-                if (bestMode == null && stream.HasHdr10)
+                // Fall back to HDR10 (Eotf2084) for DV streams too: many TVs
+                // support standard Dolby Vision but not low-latency DV, and a
+                // DV-only stream has HasHdr10 == false, so without this the
+                // display never switches out of SDR at all.
+                if (bestMode == null && (stream.HasHdr10 || stream.HasDolbyVision))
                 {
-                    bestMode = supported.FirstOrDefault(m =>
-                        m.ResolutionWidthInRawPixels == current.ResolutionWidthInRawPixels &&
-                        m.ResolutionHeightInRawPixels == current.ResolutionHeightInRawPixels &&
-                        (m.Is2086MetadataSupported || m.ColorSpace == HdmiDisplayColorSpace.BT2020));
+                    bestMode = closestRefresh(supported.Where(m =>
+                        sameResolution(m) &&
+                        (m.Is2086MetadataSupported || m.ColorSpace == HdmiDisplayColorSpace.BT2020)));
                     if (bestMode != null)
                     {
                         hdrOption = HdmiDisplayHdrOption.Eotf2084;
@@ -3235,10 +3245,20 @@ namespace NuvioXbox.Views
                     _originalHdmiMode = current;
                     bool switched = await hdmi.RequestSetCurrentDisplayModeAsync(bestMode, hdrOption);
                     _hdmiModeSwitched = switched;
+                    P2PDiagnostics.Log(
+                        $"[hdr] stream dv={stream.HasDolbyVision} hdr10={stream.HasHdr10} " +
+                        $"option={hdrOption} mode={bestMode.ResolutionWidthInRawPixels}x{bestMode.ResolutionHeightInRawPixels}@{bestMode.RefreshRate:0.##} switched={switched}");
+                }
+                else
+                {
+                    P2PDiagnostics.Log(
+                        $"[hdr] no HDR display mode found at {current.ResolutionWidthInRawPixels}x{current.ResolutionHeightInRawPixels} " +
+                        $"for stream dv={stream.HasDolbyVision} hdr10={stream.HasHdr10} ({supported.Count} supported modes)");
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                try { P2PDiagnostics.LogException("[hdr] HDMI HDR switch failed", ex); } catch { }
             }
         }
 

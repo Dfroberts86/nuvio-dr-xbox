@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Linq;
+using NuvioXbox.Helpers;
 using NuvioXbox.Models;
 using NuvioXbox.Services;
 using Windows.System;
@@ -137,10 +138,11 @@ namespace NuvioXbox.Views
                 return;
             }
             if (e.Key != VirtualKey.GamepadMenu && e.Key != VirtualKey.Application) return;
-            if (FocusManager.GetFocusedElement() is FrameworkElement focused &&
-                focused.DataContext is SavedLibraryItem item)
+            var focused = FocusManager.GetFocusedElement() as DependencyObject;
+            if (Helpers.TitleContextMenus.TryResolveFocusedTarget(focused, out var anchor, out var target) &&
+                target is SavedLibraryItem item)
             {
-                ShowStatusMenu(focused, item);
+                ShowStatusMenu(anchor, item);
                 e.Handled = true;
             }
         }
@@ -156,56 +158,7 @@ namespace NuvioXbox.Views
 
         private void ShowStatusMenu(FrameworkElement anchor, SavedLibraryItem item)
         {
-            var flyout = new MenuFlyout();
-            string current = LibraryStatus.Normalize(item.Status);
-
-            MenuFlyoutItem currentStatusItem = null;
-
-            void AddStatus(string status)
-            {
-                var menuItem = new MenuFlyoutItem
-                {
-                    Text = (current == status ? "âœ“  " : "     ") + LibraryStatus.Label(status)
-                };
-                if (current == status) currentStatusItem = menuItem;
-                menuItem.Click += async (s, ev) =>
-                {
-                    await SettingsService.Instance.SetLibraryStatusAsync(item, status);
-                    RefreshList();
-                };
-                flyout.Items.Add(menuItem);
-            }
-
-            AddStatus(LibraryStatus.Watchlist);
-            AddStatus(LibraryStatus.Watching);
-            AddStatus(LibraryStatus.Paused);
-            AddStatus(LibraryStatus.Dropped);
-            AddStatus(LibraryStatus.Completed);
-
-            flyout.Items.Add(new MenuFlyoutSeparator());
-
-            var removeItem = new MenuFlyoutItem { Text = "âœ•  Remove from Library" };
-            removeItem.Click += async (s, ev) =>
-            {
-                await SettingsService.Instance.ToggleLibraryAsync(item);
-                RefreshList();
-            };
-            flyout.Items.Add(removeItem);
-
-            flyout.Opened += async (s, ev) =>
-            {
-                // Land focus on the current status once the menu is attached.
-                try
-                {
-                    await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Low, () =>
-                    {
-                        currentStatusItem?.Focus(FocusState.Programmatic);
-                    });
-                }
-                catch { }
-            };
-
-            flyout.ShowAt(anchor);
+            Helpers.TitleContextMenus.ShowForLibrary(anchor, item);
         }
     }
 }

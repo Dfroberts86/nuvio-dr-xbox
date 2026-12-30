@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using Nuvio.Core.Models;
 using Nuvio.Core.Services;
 
@@ -19,21 +20,29 @@ public sealed class DetailView : UserControl
     private readonly Image _poster = new() { Width = 150, Height = 225, Stretch = Stretch.UniformToFill };
     private readonly TextBlock _title = Ui.Label("", 32, true);
     private readonly TextBlock _metaLine = Ui.Label("", 14, true, Ui.Accent);
-    private readonly TextBlock _desc = Ui.Label("", 14, false, Ui.Muted);
+    private readonly TextBlock _desc = Ui.Label("", 14, false, Ui.Muted, maxLines: 3, trim: true);
+    private readonly Button _descMore;
     private readonly TextBlock _status = Ui.Label("", 13, false, Ui.Subtle);
+    private readonly TextBlock _nextUp = Ui.Label("", 14, true, Ui.Accent);
+    private readonly TextBox _episodeFilter = new() { Watermark = "Filter episodes...", IsVisible = false, MinWidth = 280 };
     private readonly Button _playButton;
     private readonly Button _libraryButton;
     private readonly Button _watchedButton;
     private readonly StackPanel _seasonRow = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
     private readonly StackPanel _episodes = new() { Spacing = 8 };
+    private bool _descExpanded;
+    private string _pendingEpisodeFocus;
 
     public DetailView(MainWindow shell, DetailArgs args)
     {
         _shell = shell;
         _args = args;
-        _playButton = Ui.Btn("▶ Play", () => PlayPrimary(), primary: true, width: 150);
+        _playButton = Ui.Btn("▶ Play", () => PlayPrimary(), primary: true, width: 170);
         _libraryButton = Ui.Btn("+ Add to Library", () => _ = ToggleLibraryAsync(), width: 190);
         _watchedButton = Ui.Btn("Mark as Watched", () => _ = ToggleWatchedAsync(), width: 190);
+        _descMore = Ui.SmallBtn("More", () => { _descExpanded = !_descExpanded; UpdateDescription(); });
+        _descMore.IsVisible = false;
+        _episodeFilter.TextChanged += (_, _) => RenderEpisodes();
 
         var back = Ui.Btn("← Back", () => _shell.GoBack());
         var backdropBorder = new Border { Height = 240, CornerRadius = new CornerRadius(12), ClipToBounds = true, Child = _backdrop };
@@ -50,12 +59,14 @@ public sealed class DetailView : UserControl
         info.Children.Add(_metaLine);
         info.Children.Add(_title);
         info.Children.Add(_desc);
+        info.Children.Add(_descMore);
         info.Children.Add(_status);
         var buttons = Ui.HRow();
         buttons.Children.Add(_playButton);
         buttons.Children.Add(_libraryButton);
         buttons.Children.Add(_watchedButton);
         info.Children.Add(buttons);
+        info.Children.Add(_nextUp);
 
         var hero = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 20 };
         Grid.SetColumn(posterBorder, 0);
@@ -67,6 +78,7 @@ public sealed class DetailView : UserControl
         content.Children.Add(back);
         content.Children.Add(backdropBorder);
         content.Children.Add(hero);
+        content.Children.Add(_episodeFilter);
         content.Children.Add(_seasonRow);
         content.Children.Add(_episodes);
         Content = Ui.PageScroll(content);
@@ -75,10 +87,20 @@ public sealed class DetailView : UserControl
         Loaded += (_, _) => _ = LoadAsync();
     }
 
+    private void UpdateDescription()
+    {
+        var text = _desc.Text ?? string.Empty;
+        _desc.MaxLines = _descExpanded ? 0 : 3;
+        _desc.TextTrimming = _descExpanded ? TextTrimming.None : TextTrimming.CharacterEllipsis;
+        _descMore.IsVisible = text.Length > 260;
+        _descMore.Content = _descExpanded ? "Less" : "More";
+    }
+
     private void ApplyPreview(MetaPreview preview)
     {
         _title.Text = preview.Name ?? "";
         _desc.Text = preview.Description ?? "";
+        UpdateDescription();
         _metaLine.Text = BuildMetaLine(preview.Type, preview.ReleaseInfo, preview.ImdbRating, preview.Genres);
         RemoteImages.Set(_backdrop, preview.DisplayBackdrop);
         RemoteImages.Set(_poster, preview.Poster);
@@ -129,13 +151,16 @@ public sealed class DetailView : UserControl
             _status.Text = "";
             _title.Text = meta.Name ?? "";
             _desc.Text = meta.Description ?? "";
+            UpdateDescription();
             _metaLine.Text = BuildMetaLine(meta.Type, meta.ReleaseInfo, meta.ImdbRating, meta.Genres);
             RemoteImages.Set(_backdrop, meta.DisplayBackdrop);
             RemoteImages.Set(_poster, meta.Poster);
             BuildSeasons();
             UpdateButtons();
+            _episodeFilter.IsVisible = _seasons.Count > 0;
             if (!string.IsNullOrWhiteSpace(_args.FocusEpisodeId))
             {
+                _pendingEpisodeFocus = _args.FocusEpisodeId;
                 foreach (var group in _seasons)
                 {
                     if (group.Any(v => v.Id == _args.FocusEpisodeId))
@@ -147,6 +172,7 @@ public sealed class DetailView : UserControl
             }
             RenderSeasonTabs();
             RenderEpisodes();
+            Dispatcher.UIThread.Post(() => _playButton.Focus(), DispatcherPriority.Background);
         }
         catch (Exception ex)
         {
@@ -196,7 +222,18 @@ public sealed class DetailView : UserControl
         Ui.Clear(_episodes);
         var group = _seasons.FirstOrDefault(g => g.Key == _selectedSeason);
         if (group == null) return;
-        foreach (var ep in group)
+        string filter = (_episodeFilter.Text ?? string.Empty).Trim();
+        var episodes = string.IsNullOrWhiteSpace(filter)
+            ? group.ToList()
+            : group.Where(e => (e.Title ?? "").IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0
+                || (e.Overview ?? "").IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0
+                || (e.CodeLabel ?? "").IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+        if (episodes.Count == 0)
+        {
+            _episodes.Children.Add(Ui.Label("No episodes match your filter.", 13, false, Ui.Subtle));
+            return;
+        }
+        foreach (var ep in episodes)
         {
             var captured = ep;
             var prog = GetEpisodeProgress(ep);
@@ -206,9 +243,24 @@ public sealed class DetailView : UserControl
                 progress = prog.IsCompleted ? "  ✓ Watched" : $"  Resume {Ui.FormatTime(prog.PositionMs)}";
             }
             var text = new StackPanel { Spacing = 3 };
-            text.Children.Add(Ui.Label($"{ep.CodeLabel}  {ep.Title}", 15, true, maxLines: 1, trim: true));
+            text.Children.Add(Ui.Label($"{ep.CodeLabel}  {ep.Title}{progress}", 15, true, maxLines: 1, trim: true));
             if (!string.IsNullOrWhiteSpace(ep.Overview))
                 text.Children.Add(Ui.Label(ep.Overview, 12, false, Ui.Subtle, maxLines: 2, trim: true));
+            if (prog != null && !prog.IsCompleted && prog.ProgressRatio > 0.01)
+            {
+                text.Children.Add(new ProgressBar
+                {
+                    Minimum = 0,
+                    Maximum = 1,
+                    Value = Math.Min(1, Math.Max(0, prog.ProgressRatio)),
+                    Height = 5,
+                    Width = 240,
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    Foreground = Ui.Accent,
+                    Background = Ui.CardHover,
+                    Margin = new Thickness(0, 2, 0, 0)
+                });
+            }
 
             var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 14 };
             var thumb = new Border
@@ -237,8 +289,24 @@ public sealed class DetailView : UserControl
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 Margin = new Thickness(0)
             };
+            Ui.DecorateCard(btn);
             btn.Click += (_, _) => OpenStreams(captured);
+            btn.GotFocus += (_, _) => { try { btn.BringIntoView(); } catch { } };
             _episodes.Children.Add(btn);
+            if (!string.IsNullOrWhiteSpace(_pendingEpisodeFocus)
+                && string.Equals(ep.Id, _pendingEpisodeFocus, StringComparison.OrdinalIgnoreCase))
+            {
+                _pendingEpisodeFocus = null;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    try
+                    {
+                        btn.BringIntoView();
+                        btn.Focus();
+                    }
+                    catch { }
+                }, DispatcherPriority.Background);
+            }
         }
     }
 
@@ -335,7 +403,33 @@ public sealed class DetailView : UserControl
         }
         else
         {
-            _playButton.Content = "▶ Play";
+            var movieProgress = SettingsService.Instance.GetProgressForEpisode(_meta.Id, _meta.Id);
+            _playButton.Content = movieProgress != null && !movieProgress.IsCompleted && movieProgress.PositionMs > 5000
+                ? "▶ Resume"
+                : "▶ Play";
+        }
+
+        if (string.Equals(_meta.Type, "series", StringComparison.OrdinalIgnoreCase) && primary != null)
+        {
+            var p = GetEpisodeProgress(primary);
+            if (p != null && !p.IsCompleted && p.PositionMs > 5000)
+                _nextUp.Text = $"Resume {primary.CodeLabel} · {primary.Title} from {Ui.FormatTime(p.PositionMs)}";
+            else
+                _nextUp.Text = $"Next Up: {primary.CodeLabel} · {primary.Title}";
+            _nextUp.IsVisible = true;
+        }
+        else
+        {
+            var p = SettingsService.Instance.GetProgressForEpisode(_meta.Id, _meta.Id);
+            if (p != null && !p.IsCompleted && p.PositionMs > 5000)
+            {
+                _nextUp.Text = $"Resume from {Ui.FormatTime(p.PositionMs)}";
+                _nextUp.IsVisible = true;
+            }
+            else
+            {
+                _nextUp.IsVisible = false;
+            }
         }
     }
 
@@ -387,6 +481,7 @@ public sealed class DetailView : UserControl
                 AddonBaseUrl = _meta.AddonBaseUrl
             });
             UpdateButtons();
+            _shell.ShowToast(SettingsService.Instance.IsInLibrary(_meta.Id, _meta.Type) ? "Added to Library" : "Removed from Library");
         }
         catch (Exception ex)
         {
@@ -402,6 +497,7 @@ public sealed class DetailView : UserControl
             await SettingsService.Instance.SetContentWatchedAsync(_meta, !IsFullyWatched());
             RenderEpisodes();
             UpdateButtons();
+            _shell.ShowToast(IsFullyWatched() ? "Marked watched" : "Marked unwatched");
         }
         catch (Exception ex)
         {

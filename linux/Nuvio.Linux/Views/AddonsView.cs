@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -8,6 +9,7 @@ namespace Nuvio.Linux;
 
 public sealed class AddonsView : UserControl
 {
+    private readonly MainWindow _shell;
     private readonly StackPanel _list = new() { Spacing = 10 };
     private readonly TextBox _urlBox = new() { Watermark = "https://addon.example/manifest.json", MinWidth = 520 };
     private readonly TextBlock _status = Ui.Label("", 14, false, Ui.Muted);
@@ -15,8 +17,9 @@ public sealed class AddonsView : UserControl
 
     public AddonsView(MainWindow shell)
     {
+        _shell = shell;
         var addBtn = Ui.Btn("Add Addon", () => _ = AddAsync(), primary: true);
-        var refreshBtn = Ui.Btn("Refresh", () => _ = RefreshAsync());
+        var refreshBtn = Ui.Btn("Refresh", () => _ = RefreshAsync(forceRefresh: true));
         var row = Ui.HRow();
         row.Children.Add(_urlBox);
         row.Children.Add(addBtn);
@@ -39,6 +42,16 @@ public sealed class AddonsView : UserControl
         _status.Text = "Adding addon...";
         try
         {
+            string manifestError = null;
+            var manifest = await AddonService.Instance.FetchManifestAsync(
+                url, forceRefresh: true, onError: err => manifestError = err);
+            if (manifest == null)
+            {
+                _status.Text = "Could not fetch manifest: " +
+                    (string.IsNullOrWhiteSpace(manifestError) ? "invalid URL or no response" : manifestError);
+                return;
+            }
+
             bool ok = await SettingsService.Instance.AddAddonAsync(url);
             if (!ok)
             {
@@ -47,6 +60,7 @@ public sealed class AddonsView : UserControl
             }
             _urlBox.Text = "";
             _status.Text = "Addon added.";
+            _shell.ShowToast($"Addon added: {manifest.Name}");
             await RefreshAsync();
         }
         catch (Exception ex)
@@ -55,27 +69,45 @@ public sealed class AddonsView : UserControl
         }
     }
 
-    private async Task RefreshAsync()
+    private async Task RefreshAsync(bool forceRefresh = false)
     {
         if (_loading) return;
         _loading = true;
         try
         {
             var configs = SettingsService.Instance.Addons.ToList();
+            var manifestErrors = new ConcurrentDictionary<string, string>();
+            var manifests = await AddonService.Instance.GetInstalledAddonsAsync(forceRefresh, manifestErrors);
             Ui.Clear(_list);
             _status.Text = configs.Count == 0 ? "No addons configured. Paste an addon URL above." : $"{configs.Count} addon(s)";
             foreach (var cfg in configs)
             {
                 var captured = cfg;
-                Addon manifest = null;
-                try { manifest = await AddonService.Instance.FetchManifestAsync(captured.Url); } catch { }
+                string canonical = SettingsService.CanonicalizeAddonUrl(captured.Url);
+                var manifest = manifests.FirstOrDefault(m =>
+                    string.Equals(m.BaseUrl, canonical, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(m.BaseUrl, captured.Url, StringComparison.OrdinalIgnoreCase));
+                string loadError = null;
+                if (manifest == null)
+                    manifestErrors.TryGetValue(captured.Url, out loadError);
+
                 string title = manifest?.Name;
                 if (string.IsNullOrWhiteSpace(title))
                 {
                     try { title = new Uri(captured.Url).Host; } catch { title = captured.Url; }
                 }
-                string detail = string.IsNullOrWhiteSpace(manifest?.Description) ? captured.Url : manifest.Description;
-                if (detail.Length > 160) detail = detail.Substring(0, 160) + "...";
+                string detail;
+                if (manifest != null)
+                {
+                    detail = string.IsNullOrWhiteSpace(manifest.Description) ? captured.Url : manifest.Description;
+                }
+                else
+                {
+                    detail = string.IsNullOrWhiteSpace(loadError)
+                        ? captured.Url
+                        : "Could not fetch manifest: " + loadError;
+                }
+                if (detail.Length > 200) detail = detail.Substring(0, 200) + "...";
 
                 var info = new StackPanel { Spacing = 2 };
                 info.Children.Add(Ui.Label(title, 16, true, maxLines: 1, trim: true));
@@ -111,6 +143,7 @@ public sealed class AddonsView : UserControl
         var item = SettingsService.Instance.Addons.FirstOrDefault(a => a.Url == url);
         if (item == null) return;
         await SettingsService.Instance.SetAddonEnabledAsync(url, !item.Enabled);
+        _shell.ShowToast(item.Enabled ? "Addon enabled" : "Addon disabled");
         await RefreshAsync();
     }
 
@@ -123,6 +156,7 @@ public sealed class AddonsView : UserControl
     private async Task RemoveAsync(string url)
     {
         await SettingsService.Instance.RemoveAddonAsync(url);
+        _shell.ShowToast("Addon removed");
         await RefreshAsync();
     }
 }

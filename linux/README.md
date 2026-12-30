@@ -83,13 +83,19 @@ controllers.
 
 ## Notes / current limitations
 
-- Playback is external mpv rather than embedded video; the Nuvio window stays
-  behind if mpv is fullscreen. This is deliberate for reliability across
+- Playback is external mpv rather than embedded video; the Nuvio window
+  minimizes while mpv is active and restores automatically when playback ends
+  or falls back to another source. This is deliberate for reliability across
   X11/Wayland and hardware decoding.
 - Chapter-based Skip Intro/Auto-Skip Outro are not wired into the Linux mpv
   player yet (UWP has them); planned as a follow-up using mpv's `chapter-list`
   IPC property.
 - Linux uses the panel's native HDR support via mpv/KDE; tone-mapping depends
   on the mpv build and desktop compositor.
-- The Windows UWP project (`NuvioXbox`) is untouched and remains the Xbox/PC
-  build target.
+- The Windows UWP project (`NuvioXbox`) remains the Xbox/PC build target.
+- UI includes the Xbox-style floating sidebar, progressive Home rows, searchable
+  Discover catalog picker, stream filters/sorting, Library tabs/actions, detail
+  episode tools, collection source tabs, theme picker and toasts.
+- mpv starts in a separate window; Nuvio minimizes while playback is active and
+  restores when mpv exits. Optional desktop media-key/MPRIS support works if
+  `mpv-mpris` is installed (mpv loads user scripts normally).

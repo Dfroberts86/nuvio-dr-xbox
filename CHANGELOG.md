@@ -2,6 +2,17 @@
 
 All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file.
 
+## [1.9.19] - 2026-12-29
+
+### Fixed
+- **HDR/Dolby Vision not switching (issue #3)**: a DV-only stream on a TV without low-latency DV support never switched the display out of SDR, because the HDR10 fallback only ran for streams also labelled HDR10. DV streams now fall back to HDR10 (Eotf2084) switching, the chosen mode prefers the refresh rate closest to current, and the outcome is logged. Stream sorting also now detects DV/HDR10 capability across all supported display modes instead of only modes at the current UI height, so 4K SDR is no longer prioritised over DV on a 4K HDR TV running the UI at 1080p; HDR/DV stream prioritisation is only applied when the Auto-Switch Xbox TV Mode to HDR / Dolby Vision setting is enabled.
+- **100+ addons crashing/slow and not loading (issue #2)**: manifest fetches are capped at 6 concurrent (was all at once), concurrent requests for the same manifest are coalesced, failures are negative-cached for 60s instead of being re-requested by every page, catalog fetches are capped at 8 concurrent with a 15s timeout, and the Addons page now shows the actual manifest error (timeout/HTTP) instead of a generic message.
+- **Home screen addon rows appearing slowly**: Home waited for every catalog of every addon before showing anything, and addon manifests were re-fetched over the network on every cold launch before catalogs could even start. Manifests are now disk-cached (served immediately, refreshed in the background when older than 6 hours) and catalog rows render progressively as each one arrives, in their original order.
+- **Subtitles (issue #1 follow-up)**: the 40-item cap was already removed in 1.9.17; non-preferred subtitles are now sorted alphabetically by language after the preferred group, and each subtitle addon gets a 12s timeout so one hung addon can't delay all external subtitles.
+- **Linux port parity**: ported addon manifest/catalog concurrency limits, disk manifest cache, negative caching, progressive Home rows, addon manifest error details, add-addon validation, and the 12s subtitle-addon timeout to the Linux/CachyOS client.
+- **Linux mpv window behavior**: the Nuvio window now minimizes while external mpv playback is active and restores automatically when mpv exits or falls back to another stream.
+- **Linux UI pass**: Xbox-style compact floating sidebar (expands on focus/hover, profile avatar/profile cycling, fullscreen hides rail), persistent window size/state, bottom controller hint bar, toast notifications, focus/hover card styling and poster placeholders; Discover searchable/filterable catalog picker with genre filter, pagination and "See all" deep links from Home; Stream Selection addon/quality/sort filters, HDR-aware sorting (when "Prefer HDR / Dolby Vision Streams" is on), addon result summary and hover/focus cards; Home skeleton loading, unavailable-addon notice and row counts; Library status tabs/sort/quick actions; Search debounce, progressive per-addon results and clear history; Detail episode filter, progress bars, Next Up/Resume line, collapsible synopsis, season/episode focus handling; Collections source tabs/counts/breadcrumb; mpv start-fullscreen option; Appearance theme picker, profile switcher, Trakt sign-in UI and clear Continue Watching in Settings. Linux MPRIS/media-key support works when the user installs `mpv-mpris` (external mpv loads user scripts normally).
+
 ## [1.9.18] - 2026-12-28
 
 ### Added

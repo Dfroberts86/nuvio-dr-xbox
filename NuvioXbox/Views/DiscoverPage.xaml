@@ -26,7 +26,8 @@
                 x:Name="DiscoverGrid"
                 SelectionMode="None"
                 IsItemClickEnabled="True"
-                ItemClick="DiscoverGrid_ItemClick">
+                ItemClick="DiscoverGrid_ItemClick"
+                KeyDown="DiscoverGrid_KeyDown">
                 <GridView.ItemContainerStyle>
                     <Style TargetType="GridViewItem">
                         <Setter Property="Margin" Value="0,0,14,18" />
@@ -35,7 +36,7 @@
                 </GridView.ItemContainerStyle>
                 <GridView.ItemTemplate>
                     <DataTemplate x:DataType="models:MetaPreview">
-                        <StackPanel Width="170" Spacing="8">
+                        <StackPanel Width="170" Spacing="8" ContextRequested="DiscoverCard_ContextRequested">
                             <Border Width="170" Height="250" CornerRadius="12" Background="{StaticResource NuvioCardBrush}">
                                 <Grid>
                                     <Image Source="{x:Bind Poster, Converter={StaticResource SafeImageSource}, ConverterParameter=170}" Stretch="UniformToFill" />
