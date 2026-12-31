@@ -2,6 +2,16 @@
 
 All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file.
 
+## [1.9.20.3] - 2026-12-30
+
+### Fixed
+- **P2P stream ordering** now ranks seeder count immediately after display resolution matching (before HDR/DV, direct/preferred checks) so healthy high-seed torrents are prioritized within the matching resolution tier. Failed peer diagnostics now log full peer `IP:port` URIs.
+
+## [1.9.20.2] - 2026-12-30
+
+### Improved
+- **P2P peer discovery/throughput (Xbox and Linux)**: enabled port forwarding and local peer discovery, raised connection limits to 200 connections / 80 half-open dials, added 12 more public trackers, widened the streaming look-ahead after the first media chunk, added peer connect/disconnect/failure diagnostics, and changed the live speed readout to a real-time 0.5-second delta instead of MonoTorrent's 12-second rolling average.
+
 ## [1.9.20.1] - 2026-12-30
 
 ### Fixed

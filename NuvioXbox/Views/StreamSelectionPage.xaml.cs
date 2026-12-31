@@ -836,20 +836,18 @@ namespace NuvioXbox.Views
         private List<StreamItem> SortStreamsForDisplay(IEnumerable<StreamItem> streams)
         {
             return streams
-                // Match the display resolution first; HDR/DV only breaks ties
-                // within the same resolution tier, so e.g. 1080p HDR never
-                // outranks a 4K SDR stream on a 4K display.
+                // Match the display resolution first; then prefer the stream
+                // with the most seeders (P2P health), then HDR/DV and other
+                // tie-breakers within that resolution tier.
                 .OrderBy(s => GetResolutionBucket(s.ResolutionHeight))
                 .ThenBy(s => GetResolutionTieBreaker(s.ResolutionHeight))
+                .ThenByDescending(s => s.SeedCount)
                 .ThenBy(s => GetDynamicRangePriority(s))
                 .ThenBy(s => string.IsNullOrWhiteSpace(_preferredBingeGroup) ? 1
                     : (string.Equals(s.BehaviorHints?.BingeGroup, _preferredBingeGroup, StringComparison.Ordinal) ? 0 : 1))
                 .ThenBy(s => string.IsNullOrWhiteSpace(_preferredAddonName) ? 1
                     : (string.Equals(s.AddonName, _preferredAddonName, StringComparison.OrdinalIgnoreCase) ? 0 : 1))
                 .ThenByDescending(s => !string.IsNullOrWhiteSpace(s.PlayableHttpUrl))
-                // Seeders matter most for P2P streams: a fast 4-seed source should load
-                // before a barely-alive stream of the same resolution/range.
-                .ThenByDescending(s => s.SeedCount)
                 .ToList();
         }
 

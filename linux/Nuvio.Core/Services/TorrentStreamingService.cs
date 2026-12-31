@@ -33,7 +33,17 @@ namespace Nuvio.Core.Services
             "udp://tracker.qu.ax:6969/announce",
             "udp://tracker.bitsearch.to:1337/announce",
             "udp://opentracker.io:6969/announce",
-            "udp://tracker.filemail.com:6969/announce"
+            "udp://tracker.filemail.com:6969/announce",
+            "udp://tracker.bittor.pw:1337/announce",
+            "udp://tracker-udp.gbitt.info:80/announce",
+            "udp://tracker.theoks.net:6969/announce",
+            "udp://tracker2.dler.org:80/announce",
+            "udp://tracker.dler.com:6969/announce",
+            "udp://tracker.ololosh.space:6969/announce",
+            "http://tracker.openbittorrent.com:80/announce",
+            "udp://tracker1.bt.moack.co.kr:80/announce",
+            "udp://tracker.0x7c0.com:6969/announce",
+            "udp://tracker.srv00.com:6969/announce"
         };
 
         private static readonly HashSet<string> VideoExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -77,6 +87,11 @@ namespace Nuvio.Core.Services
         private long _httpBytesServed;
         private CancellationTokenSource _firstByteWaitCts;
         private int _sessionGeneration;
+        private int _throughputWindowExpanded;
+        private readonly object _liveSpeedLock = new object();
+        private readonly System.Diagnostics.Stopwatch _liveSpeedClock = new System.Diagnostics.Stopwatch();
+        private long _liveLastBytes;
+        private double _liveSpeedBytesPerSec;
         private const int StreamingHighPriorityPieces = 2;
         private const int StreamingLowPriorityPieces = 4;
         // First-byte timeout is tiered: fast fail when there are no peers, give
@@ -213,6 +228,16 @@ namespace Nuvio.Core.Services
             !string.IsNullOrWhiteSpace(url) &&
             url.StartsWith("http://127.0.0.1:", StringComparison.OrdinalIgnoreCase);
 
+        private void ResetLiveSpeedMeter()
+        {
+            lock (_liveSpeedLock)
+            {
+                _liveSpeedBytesPerSec = 0;
+                _liveLastBytes = 0;
+                _liveSpeedClock.Reset();
+            }
+        }
+
         public string GetLiveStatsSummary()
         {
             var mgr = _manager;
@@ -220,7 +245,27 @@ namespace Nuvio.Core.Services
             try
             {
                 int peers = mgr.OpenConnections;
-                double downMb = mgr.Monitor.DownloadSpeed / (1024.0 * 1024.0);
+                long totalBytes = mgr.Monitor.DataBytesDownloaded + mgr.Monitor.ProtocolBytesDownloaded;
+                double bytesPerSec;
+                lock (_liveSpeedLock)
+                {
+                    if (!_liveSpeedClock.IsRunning)
+                    {
+                        _liveSpeedClock.Restart();
+                        _liveLastBytes = totalBytes;
+                    }
+                    else if (_liveSpeedClock.ElapsedMilliseconds >= 500)
+                    {
+                        double seconds = _liveSpeedClock.Elapsed.TotalSeconds;
+                        long delta = totalBytes - _liveLastBytes;
+                        if (delta < 0) delta = 0;
+                        _liveSpeedBytesPerSec = delta / seconds;
+                        _liveLastBytes = totalBytes;
+                        _liveSpeedClock.Restart();
+                    }
+                    bytesPerSec = _liveSpeedBytesPerSec;
+                }
+                double downMb = bytesPerSec / (1024.0 * 1024.0);
                 return $"{peers} peers • {downMb:F1} MB/s";
             }
             catch
@@ -239,6 +284,8 @@ namespace Nuvio.Core.Services
 
             _activeHash = (streamItem.EffectiveInfoHash ?? string.Empty).Trim().ToUpperInvariant();
             _startupClock.Restart();
+            ResetLiveSpeedMeter();
+            Interlocked.Exchange(ref _throughputWindowExpanded, 0);
             LogStage($"start hash={ShortHash(_activeHash)} fileIdx={streamItem.EffectiveFileIdx?.ToString() ?? "auto"} name=\"{streamItem.DisplayName}\"");
             P2PDiagnostics.Log($"--- new P2P session {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss} ---");
 
@@ -358,6 +405,7 @@ namespace Nuvio.Core.Services
                     }
                 }
 
+                AttachPeerDiagnostics(_manager);
                 TuneStreamingRequester(_manager, metaDiag);
                 LogStage($"pieceLength={_manager.PieceLength} bytes, peers={_manager.OpenConnections}");
 
@@ -486,11 +534,11 @@ namespace Nuvio.Core.Services
             {
                 CacheDirectory = cacheDir,
                 DiskCacheBytes = 32 * 1024 * 1024, // 32 MB RAM cache for smooth 1080p read-ahead
-                MaximumConnections = 100,
-                MaximumHalfOpenConnections = 40, // Dial peers faster during initial startup
+                MaximumConnections = 200,
+                MaximumHalfOpenConnections = 80, // Dial peers faster during initial startup
                 ConnectionTimeout = TimeSpan.FromSeconds(7), // Replace dead peers quicker
-                AllowPortForwarding = false,
-                AllowLocalPeerDiscovery = false,
+                AllowPortForwarding = true,
+                AllowLocalPeerDiscovery = true,
                 MaximumUploadSpeed = 256 * 1024 // Keep bandwidth & CPU focused on downloading
             }.ToSettings();
 
@@ -643,7 +691,7 @@ namespace Nuvio.Core.Services
         /// 120 MB+ window and delays the very first piece VLC needs. Narrowing
         /// the window makes piece 0 finish as fast as possible.
         /// </summary>
-        private static void TuneStreamingRequester(TorrentManager manager, Action<string> diagnostics = null)
+        private static void TuneStreamingRequester(TorrentManager manager, Action<string> diagnostics = null, bool expandForThroughput = false)
         {
             try
             {
@@ -677,18 +725,33 @@ namespace Nuvio.Core.Services
                     return;
                 }
 
-                // Scale the look-ahead with piece size: large-piece torrents stay narrow
-                // (2 high pieces) so piece 0 finishes quickly, while small-piece torrents
-                // get more pieces in flight (up to 6 high / 12 low) for higher throughput.
+                // Startup: narrow look-ahead so piece 0 arrives quickly.
+                // After the first media chunk reaches the player: widen the
+                // window again so limited swarm bandwidth can pull many pieces
+                // in parallel for smooth sustained playback.
                 int highCount = StreamingHighPriorityPieces;
                 int lowCount = StreamingLowPriorityPieces;
                 long pieceLength = 0;
                 try { pieceLength = manager?.PieceLength ?? 0; } catch { }
                 if (pieceLength > 0)
                 {
-                    double targetHighPieces = Math.Ceiling((8.0 * 1024 * 1024) / pieceLength);
-                    highCount = Math.Max(2, Math.Min(6, (int)targetHighPieces));
-                    lowCount = Math.Max(4, Math.Min(12, highCount * 2));
+                    if (expandForThroughput)
+                    {
+                        double targetHighPieces = Math.Ceiling((16.0 * 1024 * 1024) / pieceLength);
+                        highCount = Math.Max(4, Math.Min(15, (int)targetHighPieces));
+                        lowCount = Math.Max(8, Math.Min(30, highCount * 2));
+                    }
+                    else
+                    {
+                        double targetHighPieces = Math.Ceiling((8.0 * 1024 * 1024) / pieceLength);
+                        highCount = Math.Max(2, Math.Min(6, (int)targetHighPieces));
+                        lowCount = Math.Max(4, Math.Min(12, highCount * 2));
+                    }
+                }
+                else if (expandForThroughput)
+                {
+                    highCount = 15;
+                    lowCount = 30;
                 }
 
                 highProp.SetValue(requester, highCount);
@@ -700,11 +763,70 @@ namespace Nuvio.Core.Services
                 object high = null, low = null;
                 try { high = highProp.GetValue(requester); } catch { }
                 try { low = type.GetProperty("LowPriorityCount", flags)?.GetValue(requester); } catch { }
-                diagnostics?.Invoke($"streaming window: high={high} low={low} pieces (pieceLength={pieceLength})");
+                diagnostics?.Invoke($"streaming window: {(expandForThroughput ? "throughput" : "startup")} high={high} low={low} pieces (pieceLength={pieceLength})");
             }
             catch (Exception ex)
             {
                 diagnostics?.Invoke("streaming window tuning failed: " + ex.Message);
+            }
+        }
+
+        private void ExpandStreamingWindowForThroughput()
+        {
+            if (Interlocked.Exchange(ref _throughputWindowExpanded, 1) != 0) return;
+            try
+            {
+                var mgr = _manager;
+                if (mgr == null) return;
+                TuneStreamingRequester(mgr, null, expandForThroughput: true);
+                LogStage($"streaming window expanded for throughput ({GetLiveStatsSummary()})");
+            }
+            catch
+            {
+            }
+        }
+
+        private void AttachPeerDiagnostics(TorrentManager manager)
+        {
+            if (manager == null) return;
+            try
+            {
+                int connected = 0;
+                int failed = 0;
+                int disconnected = 0;
+                manager.PeerConnected += (s, e) =>
+                {
+                    int n = Interlocked.Increment(ref connected);
+                    if (n <= 10 || n % 10 == 0)
+                        LogStage($"peer connected #{n} total={manager.OpenConnections}");
+                };
+                manager.PeerDisconnected += (s, e) =>
+                {
+                    int n = Interlocked.Increment(ref disconnected);
+                    if (n <= 5 || n % 10 == 0)
+                        LogStage($"peer disconnected #{n} total={manager.OpenConnections}");
+                };
+                manager.ConnectionAttemptFailed += (s, e) =>
+                {
+                    int n = Interlocked.Increment(ref failed);
+                    if (n <= 8 || n % 25 == 0)
+                    {
+                        string uri = string.Empty;
+                        try { uri = e?.Peer?.ConnectionUri?.ToString() ?? string.Empty; } catch { }
+                        LogStage($"peer connect failed #{n} reason={e?.Reason} peer={uri}");
+                    }
+                };
+                manager.PeersFound += (s, e) =>
+                {
+                    try
+                    {
+                        LogStage($"peers found new={e?.NewPeers ?? 0} existing={e?.ExistingPeers ?? 0} available={manager.Peers?.Available ?? 0}");
+                    }
+                    catch { }
+                };
+            }
+            catch
+            {
             }
         }
 
@@ -951,6 +1073,7 @@ namespace Nuvio.Core.Services
                             {
                                 LogStage($"first media chunk ({read} bytes) delivered to player at {_startupClock.ElapsedMilliseconds} ms (peers={_manager?.OpenConnections ?? 0}, {GetLiveStatsSummary()})");
                                 try { _firstByteWaitCts?.Cancel(); } catch { }
+                                ExpandStreamingWindowForThroughput();
                             }
                             Interlocked.Add(ref _httpBytesServed, read);
 

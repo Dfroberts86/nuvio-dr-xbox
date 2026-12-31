@@ -6,7 +6,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>Nuvio.Core</AssemblyName>
     <RootNamespace>Nuvio.Core</RootNamespace>
-    <Version>1.9.20.1</Version>
+    <Version>1.9.20.3</Version>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="MonoTorrent" Version="2.0.7" />
