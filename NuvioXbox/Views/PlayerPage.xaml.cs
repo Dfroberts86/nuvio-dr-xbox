@@ -7,6 +7,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using LibVLCSharp.Platforms.Windows;
 using LibVLCSharp.Shared;
@@ -144,6 +145,11 @@ namespace NuvioXbox.Views
         private readonly HashSet<string> _nativeAppliedExternalSubUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly List<IMediaCue> _activeNativeCues = new List<IMediaCue>();
         private List<NuvioXbox.Models.SubtitleTrack> _externalSubtitles = new List<NuvioXbox.Models.SubtitleTrack>();
+        private CancellationTokenSource _autoSyncCts;
+        private int _subtitleEditGeneration;
+        private string _activeExternalSubtitleUrl = string.Empty;
+        private string _activeExternalSubtitlePath = string.Empty;
+        private List<SubtitleAutoSync.Cue> _activeExternalSubtitleCues = new List<SubtitleAutoSync.Cue>();
 
         public PlayerPage()
         {
