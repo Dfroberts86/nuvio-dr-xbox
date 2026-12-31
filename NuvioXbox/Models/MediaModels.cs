@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
-using NuvioXbox.Helpers;
+using Nuvio.Helpers;
 
 namespace NuvioXbox.Models
 {

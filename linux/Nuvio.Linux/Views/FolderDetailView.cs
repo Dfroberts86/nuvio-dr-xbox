@@ -22,6 +22,7 @@ public sealed class FolderDetailView : UserControl
     private string _collectionTitle = "";
     private int _activeTab = -1;
     private bool _loading;
+    private int _folderRenderLimit = 96;
 
     public FolderDetailView(MainWindow shell, string collectionId, string folderId, string folderTitle = null)
     {
@@ -106,6 +107,7 @@ public sealed class FolderDetailView : UserControl
     {
         if (_folder == null || _loading) return;
         _activeTab = index;
+        _folderRenderLimit = 96;
         RenderTabs();
         if (_cache.TryGetValue(index, out var cached))
         {
@@ -160,7 +162,8 @@ public sealed class FolderDetailView : UserControl
         _status.IsVisible = false;
         _summary.Text = $"{_collectionTitle}  ·  {_folder.Title}  ·  {items.Count} item(s)";
         var grid = new WrapPanel { Orientation = Orientation.Horizontal };
-        foreach (var item in items.Take(240))
+        var visible = items.Take(_folderRenderLimit).ToList();
+        foreach (var item in visible)
         {
             var captured = item;
             string sub = string.IsNullOrWhiteSpace(item.ImdbRating) ? item.ReleaseInfo : $"{item.ImdbRating}  {item.ReleaseInfo}";
@@ -176,5 +179,16 @@ public sealed class FolderDetailView : UserControl
             grid.Children.Add(card);
         }
         _itemsPanel.Children.Add(grid);
+        if (visible.Count < items.Count)
+        {
+            var capturedItems = items;
+            var more = Ui.Btn($"Show more titles ({visible.Count} of {items.Count})", () =>
+            {
+                _folderRenderLimit += 96;
+                RenderItems(capturedItems);
+            }, width: 300);
+            more.HorizontalAlignment = HorizontalAlignment.Left;
+            _itemsPanel.Children.Add(more);
+        }
     }
 }

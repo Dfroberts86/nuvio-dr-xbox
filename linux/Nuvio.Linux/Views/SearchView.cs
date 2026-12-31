@@ -29,6 +29,7 @@ public sealed class SearchView : UserControl
     private readonly List<SearchSource> _sources = new();
     private int _finishedSources;
     private int _errorSources;
+    private bool _searchRenderScheduled;
 
     public SearchView(MainWindow shell)
     {
@@ -120,6 +121,7 @@ public sealed class SearchView : UserControl
         }
         _searchCts?.Cancel();
         _searchCts = new CancellationTokenSource();
+        var searchToken = _searchCts.Token;
         int gen = ++_generation;
         _status.IsVisible = true;
         _status.Text = "Searching...";
@@ -149,38 +151,11 @@ public sealed class SearchView : UserControl
             var tasks = new List<Task>();
             for (int i = 0; i < _sources.Count; i++)
             {
-                int index = i;
-                var source = _sources[index];
-                tasks.Add(Task.Run(async () =>
-                {
-                    try
-                    {
-                        var row = await AddonService.Instance.GetCatalogAsync(source.Addon, source.Catalog, 0,
-                            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["search"] = query });
-                        if (gen != _generation) return;
-                        await Dispatcher.UIThread.InvokeAsync(() =>
-                        {
-                            if (gen != _generation) return;
-                            _resultSlots[index] = row;
-                            _finishedSources++;
-                            RenderResults(query);
-                        });
-                    }
-                    catch
-                    {
-                        if (gen != _generation) return;
-                        await Dispatcher.UIThread.InvokeAsync(() =>
-                        {
-                            if (gen != _generation) return;
-                            _errorSources++;
-                            _finishedSources++;
-                            RenderResults(query);
-                        });
-                    }
-                }));
+                tasks.Add(RunSearchSourceAsync(_sources[i], i, query, gen, searchToken));
             }
             await Task.WhenAll(tasks);
             if (gen != _generation) return;
+            RenderResults(query);
             if (_resultSlots.All(r => r == null || r.Items.Count == 0))
             {
                 _status.Text = $"No results found for \"{query}\"" + (_errorSources > 0 ? $" ({_errorSources} source(s) failed)" : "") + ".";
@@ -197,6 +172,49 @@ public sealed class SearchView : UserControl
                 _status.Text = "Search failed: " + ex.Message;
             }
         }
+    }
+
+    private async Task RunSearchSourceAsync(SearchSource source, int index, string query, int gen, CancellationToken token)
+    {
+        try
+        {
+            var row = await AddonService.Instance.GetCatalogAsync(source.Addon, source.Catalog, 0,
+                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["search"] = query }, token);
+            if (gen != _generation || token.IsCancellationRequested) return;
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (gen != _generation) return;
+                _resultSlots[index] = row;
+                _finishedSources++;
+                ScheduleRenderResults(query);
+            });
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch
+        {
+            if (gen != _generation || token.IsCancellationRequested) return;
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (gen != _generation) return;
+                _errorSources++;
+                _finishedSources++;
+                ScheduleRenderResults(query);
+            });
+        }
+    }
+
+    private void ScheduleRenderResults(string query)
+    {
+        if (_searchRenderScheduled) return;
+        _searchRenderScheduled = true;
+        _ = Dispatcher.UIThread.InvokeAsync(async () =>
+        {
+            await Task.Delay(250);
+            _searchRenderScheduled = false;
+            RenderResults(query);
+        });
     }
 
     private void RenderResults(string query)

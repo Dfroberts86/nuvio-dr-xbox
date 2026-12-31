@@ -202,13 +202,11 @@ namespace Nuvio.Core.Services
             ActiveProfileIndex = 1;
             ProfilePickedThisRun = false;
 
-            var values = global::Nuvio.Core.Services.LocalSettings.Values;
-            values.Remove("nuvio.accessToken");
-            values.Remove("nuvio.refreshToken");
-            values.Remove("nuvio.expiresAtMs");
-            values.Remove("nuvio.email");
-            values.Remove("nuvio.profiles");
-            values.Remove("nuvio.activeProfile");
+            global::Nuvio.Core.Services.LocalStore.RemoveMany(new[]
+            {
+                "nuvio.accessToken", "nuvio.refreshToken", "nuvio.expiresAtMs",
+                "nuvio.email", "nuvio.profiles", "nuvio.activeProfile"
+            });
 
             await SettingsService.Instance.SwitchProfileAsync(1);
             AccountChanged?.Invoke(this, EventArgs.Empty);
@@ -238,11 +236,13 @@ namespace Nuvio.Core.Services
             _expiresAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + expiresIn * 1000;
             _email = (data["user"] as JObject)?.Value<string>("email") ?? _email;
 
-            var values = global::Nuvio.Core.Services.LocalSettings.Values;
-            values["nuvio.accessToken"] = _accessToken;
-            values["nuvio.refreshToken"] = _refreshToken;
-            values["nuvio.expiresAtMs"] = _expiresAtMs;
-            values["nuvio.email"] = _email;
+            global::Nuvio.Core.Services.LocalStore.SetMany(new Dictionary<string, object>
+            {
+                ["nuvio.accessToken"] = _accessToken,
+                ["nuvio.refreshToken"] = _refreshToken,
+                ["nuvio.expiresAtMs"] = _expiresAtMs,
+                ["nuvio.email"] = _email
+            });
         }
 
         private async Task<string> AccessTokenAsync()
@@ -272,9 +272,10 @@ namespace Nuvio.Core.Services
                 // Refresh token rejected: session is gone, sign in again.
                 _accessToken = null;
                 _refreshToken = null;
-                var values = global::Nuvio.Core.Services.LocalSettings.Values;
-                values.Remove("nuvio.accessToken");
-                values.Remove("nuvio.refreshToken");
+                global::Nuvio.Core.Services.LocalStore.RemoveMany(new[]
+                {
+                    "nuvio.accessToken", "nuvio.refreshToken"
+                });
                 AccountChanged?.Invoke(this, EventArgs.Empty);
                 throw;
             }

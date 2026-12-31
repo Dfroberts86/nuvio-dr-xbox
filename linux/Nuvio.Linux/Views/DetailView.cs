@@ -33,6 +33,7 @@ public sealed class DetailView : UserControl
     private readonly StackPanel _seasonRow = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
     private readonly StackPanel _episodes = new() { Spacing = 8 };
     private bool _descExpanded;
+    private int _episodeRenderLimit = 60;
     private string _pendingEpisodeFocus;
 
     public DetailView(MainWindow shell, DetailArgs args)
@@ -44,7 +45,7 @@ public sealed class DetailView : UserControl
         _watchedButton = Ui.Btn("Mark as Watched", () => _ = ToggleWatchedAsync(), width: 190);
         _descMore = Ui.SmallBtn("More", () => { _descExpanded = !_descExpanded; UpdateDescription(); });
         _descMore.IsVisible = false;
-        _episodeFilter.TextChanged += (_, _) => RenderEpisodes();
+        _episodeFilter.TextChanged += (_, _) => { _episodeRenderLimit = 60; RenderEpisodes(); };
 
         var back = Ui.Btn("← Back", () => _shell.GoBack());
         var backdropBorder = _backdrop;
@@ -105,7 +106,7 @@ public sealed class DetailView : UserControl
         UpdateDescription();
         _metaLine.Text = BuildMetaLine(preview.Type, preview.ReleaseInfo, preview.ImdbRating, preview.Genres);
         _backdrop.SetImage(preview.DisplayBackdrop);
-        RemoteImages.Set(_poster, preview.Poster);
+        RemoteImages.Set(_poster, preview.Poster, 600);
     }
 
     private static string BuildMetaLine(string type, string releaseInfo, string imdbRating, IEnumerable<string> genres)
@@ -157,7 +158,7 @@ public sealed class DetailView : UserControl
             UpdateDescription();
             _metaLine.Text = BuildMetaLine(meta.Type, meta.ReleaseInfo, meta.ImdbRating, meta.Genres);
             _backdrop.SetImage(meta.DisplayBackdrop);
-            RemoteImages.Set(_poster, meta.Poster);
+            RemoteImages.Set(_poster, meta.Poster, 600);
             BuildSeasons();
             UpdateButtons();
             _episodeFilter.IsVisible = _seasons.Count > 0;
@@ -213,6 +214,7 @@ public sealed class DetailView : UserControl
             var btn = Ui.Btn($"Season {key}", () =>
             {
                 _selectedSeason = key;
+                _episodeRenderLimit = 60;
                 RenderSeasonTabs();
                 RenderEpisodes();
             }, primary: selected);
@@ -237,7 +239,14 @@ public sealed class DetailView : UserControl
             _episodes.Children.Add(Ui.Label("No episodes match your filter.", 13, false, Ui.Subtle));
             return;
         }
-        foreach (var ep in episodes)
+        // Keep the visual tree bounded for long seasons; the rest load on demand.
+        if (!string.IsNullOrWhiteSpace(_pendingEpisodeFocus))
+        {
+            int focusIdx = episodes.FindIndex(e => string.Equals(e.Id, _pendingEpisodeFocus, StringComparison.OrdinalIgnoreCase));
+            if (focusIdx >= _episodeRenderLimit) _episodeRenderLimit = focusIdx + 1;
+        }
+        var visibleEpisodes = episodes.Take(_episodeRenderLimit).ToList();
+        foreach (var ep in visibleEpisodes)
         {
             var captured = ep;
             var prog = GetEpisodeProgress(ep);
@@ -313,6 +322,16 @@ public sealed class DetailView : UserControl
                     catch { }
                 }, DispatcherPriority.Background);
             }
+        }
+        if (visibleEpisodes.Count < episodes.Count)
+        {
+            var more = Ui.Btn($"Show more episodes ({visibleEpisodes.Count} of {episodes.Count})", () =>
+            {
+                _episodeRenderLimit += 60;
+                RenderEpisodes();
+            }, width: 280);
+            more.HorizontalAlignment = HorizontalAlignment.Left;
+            _episodes.Children.Add(more);
         }
     }
 

@@ -24,6 +24,8 @@ namespace Nuvio.Core.Services
         private List<NuvioCollection> _collections = new List<NuvioCollection>();
         private int _loadedProfile = -1;
         private bool _pulledThisProfile;
+        private int _pulledProfile = -1;
+        private DateTime _lastSuccessfulPullUtc = DateTime.MinValue;
         private DateTime _lastPullAttemptUtc = DateTime.MinValue;
 
         public event EventHandler CollectionsChanged;
@@ -81,6 +83,11 @@ namespace Nuvio.Core.Services
             try
             {
                 int profile = ActiveProfile();
+                if (_pulledThisProfile && _pulledProfile == profile &&
+                    (DateTime.UtcNow - _lastSuccessfulPullUtc) < TimeSpan.FromSeconds(60))
+                {
+                    return true;
+                }
                 JArray raw = await NuvioAccountService.Instance.PullCollectionsRawAsync(profile);
                 if (raw == null) return false;
 
@@ -93,6 +100,8 @@ namespace Nuvio.Core.Services
                     _collections = parsed;
                     _loadedProfile = profile;
                     _pulledThisProfile = true;
+                    _pulledProfile = profile;
+                    _lastSuccessfulPullUtc = DateTime.UtcNow;
                     await WriteCollectionsAsync(FileNameFor(profile), parsed);
                 }
                 finally
@@ -126,7 +135,6 @@ namespace Nuvio.Core.Services
             try
             {
                 _loadedProfile = -1;
-                _pulledThisProfile = false;
                 _lastPullAttemptUtc = DateTime.MinValue;
             }
             finally
@@ -462,7 +470,7 @@ namespace Nuvio.Core.Services
             try
             {
                 AppPaths.EnsureCreated();
-                string json = JsonConvert.SerializeObject(collections ?? new List<NuvioCollection>(), Formatting.Indented);
+                string json = await Task.Run(() => JsonConvert.SerializeObject(collections ?? new List<NuvioCollection>(), Formatting.None));
                 string path = FilePathFor(fileName);
                 string temp = path + ".tmp";
                 await File.WriteAllTextAsync(temp, json);

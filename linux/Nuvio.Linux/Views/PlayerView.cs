@@ -115,6 +115,7 @@ public sealed class PlayerView : UserControl
     private List<PanelChoice> _episodeChoices = new();
     private string _activeExternalSubUrl;
     private long _lastSaveTickMs;
+    private long _lastDisplayedSecond = -1;
     private long _lastToggleTickMs;
     private long _pausedAtMs;
     private long _durationMs;
@@ -2499,6 +2500,7 @@ public sealed class PlayerView : UserControl
         if (dur > 0 && pos > 0)
         {
             await SaveProgressAsync(ended, explicitPosMs: pos, explicitDurMs: dur);
+            try { await SettingsService.Instance.FlushPendingProgressPushAsync(); } catch { }
             double pct = Math.Min(100.0, Math.Max(0.0, (double)pos / dur * 100.0));
             int threshold = SettingsService.Instance.Settings.TraktCompletionThresholdPercent;
             if (threshold < 50 || threshold > 99) threshold = 85;
@@ -2666,22 +2668,27 @@ public sealed class PlayerView : UserControl
 
             if (len > 0)
             {
-                _seekSlider.IsEnabled = true;
-                _seekSlider.Maximum = len;
-                if (!_seeking)
+                long posSecond = pos / 1000;
+                if (posSecond != _lastDisplayedSecond)
                 {
-                    _updatingSlider = true;
-                    _seekSlider.Value = Math.Min(len, pos);
-                    _updatingSlider = false;
+                    _lastDisplayedSecond = posSecond;
+                    _seekSlider.IsEnabled = true;
+                    _seekSlider.Maximum = len;
+                    if (!_seeking)
+                    {
+                        _updatingSlider = true;
+                        _seekSlider.Value = Math.Min(len, pos);
+                        _updatingSlider = false;
+                    }
+                    _positionText.Text = Ui.FormatTime(pos);
+                    _durationText.Text = Ui.FormatTime(len);
                 }
-                _positionText.Text = Ui.FormatTime(pos);
-                _durationText.Text = Ui.FormatTime(len);
 
                 UpdateUpNext(pos, len);
                 UpdateSkipIntro(pos);
 
                 long now = Environment.TickCount64;
-                if (now - _lastSaveTickMs >= 15000)
+                if (now - _lastSaveTickMs >= 30000)
                 {
                     _lastSaveTickMs = now;
                     _ = SaveProgressAsync(ended: false, explicitPosMs: pos, explicitDurMs: len);

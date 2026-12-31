@@ -91,7 +91,7 @@ public static class GamepadService
             catch
             {
             }
-            Thread.Sleep(40);
+            Thread.Sleep(controller == IntPtr.Zero ? 250 : 40);
         }
     }
 

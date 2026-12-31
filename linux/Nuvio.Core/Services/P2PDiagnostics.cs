@@ -1,19 +1,32 @@
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Nuvio.Core.Services
 {
-    /// <summary>Portable diagnostics log used by the Linux/desktop port.</summary>
+    /// <summary>
+    /// Portable diagnostics log for the Linux/desktop port. Logging is queued
+    /// to a single background writer so callers (often the UI thread) never
+    /// block on disk I/O; the queue is bounded and drops excess lines.
+    /// </summary>
     public static class P2PDiagnostics
     {
-        private static readonly object _lock = new object();
         private const long MaxLogBytes = 2 * 1024 * 1024;
+        private const int MaxQueuedLines = 10000;
         private static volatile bool _verboseImageLog;
         private static Timer _imageBurstTimer;
         private static int _imageBurstGeneration;
+        private static readonly Process _currentProcess = Process.GetCurrentProcess();
+
+        private static readonly ConcurrentQueue<string> _queue = new ConcurrentQueue<string>();
+        private static readonly SemaphoreSlim _signal = new SemaphoreSlim(0);
+        private static int _queuedLines;
+        private static int _writerStarted;
 
         public static bool VerboseImageLog
         {
@@ -26,37 +39,81 @@ namespace Nuvio.Core.Services
         public static void Log(string message)
         {
             if (string.IsNullOrWhiteSpace(message)) return;
+#if DEBUG
+            Debug.WriteLine("[Nuvio] " + message);
+#endif
+            if (Interlocked.Increment(ref _queuedLines) > MaxQueuedLines)
+            {
+                Interlocked.Decrement(ref _queuedLines);
+                return;
+            }
+            _queue.Enqueue($"{DateTimeOffset.Now:HH:mm:ss.fff} {message}");
+            EnsureWriter();
+            try { _signal.Release(); } catch { }
+        }
+
+        private static void EnsureWriter()
+        {
+            if (Interlocked.Exchange(ref _writerStarted, 1) == 0)
+            {
+                _ = Task.Run(WriterLoopAsync);
+            }
+        }
+
+        private static async Task WriterLoopAsync()
+        {
+            try { AppPaths.EnsureCreated(); } catch { }
+            var batch = new List<string>(256);
+            while (true)
+            {
+                await _signal.WaitAsync().ConfigureAwait(false);
+                batch.Clear();
+                string line;
+                while (batch.Count < 500 && _queue.TryDequeue(out line))
+                {
+                    batch.Add(line);
+                    Interlocked.Decrement(ref _queuedLines);
+                }
+                // Drain excess wakeups raised while we were writing.
+                while (_signal.Wait(0)) { }
+                if (batch.Count == 0) continue;
+                try
+                {
+                    WriteBatch(batch);
+                }
+                catch
+                {
+                }
+            }
+        }
+
+        private static void WriteBatch(List<string> batch)
+        {
+            string path = LogPath;
+            var text = new StringBuilder();
+            foreach (var line in batch) text.Append(line).Append(Environment.NewLine);
+            string payload = text.ToString();
             try
             {
-                AppPaths.EnsureCreated();
-                string path = LogPath;
-                lock (_lock)
+                var info = new FileInfo(path);
+                if (info.Exists && info.Length + payload.Length > MaxLogBytes)
                 {
+                    string old = path + ".old";
                     try
                     {
-                        var info = new FileInfo(path);
-                        if (info.Exists && info.Length > MaxLogBytes)
-                        {
-                            string old = path + ".old";
-                            try
-                            {
-                                if (File.Exists(old)) File.Delete(old);
-                                File.Move(path, old);
-                            }
-                            catch
-                            {
-                                try { File.Delete(path); } catch { }
-                            }
-                        }
+                        if (File.Exists(old)) File.Delete(old);
+                        File.Move(path, old);
                     }
-                    catch { }
-                    File.AppendAllText(path, $"{DateTimeOffset.Now:HH:mm:ss.fff} {message}{Environment.NewLine}", Encoding.UTF8);
+                    catch
+                    {
+                        try { File.Delete(path); } catch { }
+                    }
                 }
             }
             catch
             {
             }
-            Debug.WriteLine("[Nuvio] " + message);
+            File.AppendAllText(path, payload, Encoding.UTF8);
         }
 
         public static void LogMemory(string tag)
@@ -64,7 +121,7 @@ namespace Nuvio.Core.Services
             try
             {
                 long gc = GC.GetTotalMemory(false);
-                long ws = Process.GetCurrentProcess().WorkingSet64;
+                long ws = _currentProcess.WorkingSet64;
                 Log($"[mem] {tag} managed={gc / (1024 * 1024)}MB workingSet={ws / (1024 * 1024)}MB");
             }
             catch
@@ -87,6 +144,7 @@ namespace Nuvio.Core.Services
 
         public static void LogImageEvent(string tag, string url, bool opened, int pixelWidth, int pixelHeight, long elapsedMs, string error)
         {
+            if (!_verboseImageLog) return;
             string clean = string.IsNullOrEmpty(url) ? "(null)" : url;
             int q = clean.IndexOf('?');
             if (q >= 0) clean = clean.Substring(0, q);
@@ -123,19 +181,21 @@ namespace Nuvio.Core.Services
         {
             LogMemory($"{tag} heartbeat start");
             var start = DateTime.UtcNow;
-            System.Threading.Tasks.Task.Run(async () =>
+            _ = Task.Run(async () =>
             {
                 try
                 {
                     while (true)
                     {
-                        await System.Threading.Tasks.Task.Delay(intervalMs);
+                        await Task.Delay(intervalMs).ConfigureAwait(false);
                         long ms = (long)(DateTime.UtcNow - start).TotalMilliseconds;
                         LogMemory($"{tag} hb t={ms}");
                         if (ms >= durationMs) break;
                     }
                 }
-                catch { }
+                catch
+                {
+                }
             });
         }
 
@@ -143,7 +203,7 @@ namespace Nuvio.Core.Services
         {
             try
             {
-                long ws = Process.GetCurrentProcess().WorkingSet64;
+                long ws = _currentProcess.WorkingSet64;
                 if (ws > 700L * 1024 * 1024)
                 {
                     GC.Collect();

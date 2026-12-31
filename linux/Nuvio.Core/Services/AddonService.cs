@@ -28,6 +28,35 @@ namespace Nuvio.Core.Services
         private readonly ConcurrentDictionary<string, DateTime> _manifestFailures = new ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentDictionary<string, string> _manifestErrors = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private static readonly TimeSpan ManifestFailureTtl = TimeSpan.FromMinutes(15);
+        private static readonly TimeSpan CatalogCacheTtl = TimeSpan.FromMinutes(3);
+        private static readonly TimeSpan MetaCacheTtl = TimeSpan.FromMinutes(10);
+
+        private sealed class CatalogCacheEntry
+        {
+            public CatalogRow Row;
+            public DateTime CachedAtUtc;
+        }
+
+        private sealed class MetaCacheEntry
+        {
+            public Meta Meta;
+            public DateTime CachedAtUtc;
+        }
+
+        private readonly ConcurrentDictionary<string, CatalogCacheEntry> _catalogCache =
+            new ConcurrentDictionary<string, CatalogCacheEntry>(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<string, Lazy<Task<CatalogRow>>> _catalogInFlight =
+            new ConcurrentDictionary<string, Lazy<Task<CatalogRow>>>(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<string, MetaCacheEntry> _metaCache =
+            new ConcurrentDictionary<string, MetaCacheEntry>(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<string, Lazy<Task<Meta>>> _metaInFlight =
+            new ConcurrentDictionary<string, Lazy<Task<Meta>>>(StringComparer.OrdinalIgnoreCase);
+
+        public void ClearResponseCaches()
+        {
+            _catalogCache.Clear();
+            _metaCache.Clear();
+        }
 
         private AddonService()
         {
@@ -49,6 +78,7 @@ namespace Nuvio.Core.Services
             bool forceRefresh = false,
             ConcurrentDictionary<string, string> errors = null)
         {
+            if (forceRefresh) ClearResponseCaches();
             var configs = SettingsService.Instance.Addons.ToList();
             var tasks = configs.Select(async cfg =>
             {
@@ -336,7 +366,59 @@ namespace Nuvio.Core.Services
             Addon addon,
             AddonCatalogDescriptor catalog,
             int skip = 0,
-            Dictionary<string, string> extraArgs = null)
+            Dictionary<string, string> extraArgs = null,
+            CancellationToken cancellationToken = default)
+        {
+            if (addon == null || catalog == null) return null;
+
+            var cacheArgs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (catalog.GetRequiredExtraDefaults() != null)
+            {
+                foreach (var kv in catalog.GetRequiredExtraDefaults()) cacheArgs[kv.Key] = kv.Value;
+            }
+            if (extraArgs != null)
+            {
+                foreach (var kv in extraArgs) cacheArgs[kv.Key] = kv.Value;
+            }
+            if (skip > 0 && !cacheArgs.ContainsKey("skip")) cacheArgs["skip"] = skip.ToString();
+            string cacheKey = addon.BaseUrl + "|" + catalog.Type + "|" + catalog.Id + "|" + skip + "|" +
+                string.Join("&", cacheArgs.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+                    .Select(kv => kv.Key + "=" + kv.Value));
+
+            bool cancellable = cancellationToken.CanBeCanceled;
+            if (!cancellable)
+            {
+                if (_catalogCache.TryGetValue(cacheKey, out var hit) &&
+                    (DateTime.UtcNow - hit.CachedAtUtc) < CatalogCacheTtl)
+                {
+                    return hit.Row;
+                }
+                var lazy = _catalogInFlight.GetOrAdd(cacheKey, _ => new Lazy<Task<CatalogRow>>(
+                    () => GetCatalogCoreAsync(addon, catalog, skip, extraArgs, CancellationToken.None),
+                    LazyThreadSafetyMode.ExecutionAndPublication));
+                try
+                {
+                    var row = await lazy.Value.ConfigureAwait(false);
+                    if (row != null)
+                        _catalogCache[cacheKey] = new CatalogCacheEntry { Row = row, CachedAtUtc = DateTime.UtcNow };
+                    return row;
+                }
+                finally
+                {
+                    ((IDictionary<string, Lazy<Task<CatalogRow>>>)_catalogInFlight)
+                        .Remove(new KeyValuePair<string, Lazy<Task<CatalogRow>>>(cacheKey, lazy));
+                }
+            }
+
+            return await GetCatalogCoreAsync(addon, catalog, skip, extraArgs, cancellationToken).ConfigureAwait(false);
+        }
+
+        private async Task<CatalogRow> GetCatalogCoreAsync(
+            Addon addon,
+            AddonCatalogDescriptor catalog,
+            int skip,
+            Dictionary<string, string> extraArgs,
+            CancellationToken cancellationToken)
         {
             var args = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             // Required catalog extras with defaults must be sent or the addon returns
@@ -370,20 +452,29 @@ namespace Nuvio.Core.Services
 
             string url = BuildAddonUrl(addon.BaseUrl, path);
             string json;
-            await _catalogGate.WaitAsync();
+            await _catalogGate.WaitAsync().ConfigureAwait(false);
             try
             {
-                using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
-                using (var response = await _http.GetAsync(url, cts.Token))
+                using (var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
                 {
-                    response.EnsureSuccessStatusCode();
-                    json = await response.Content.ReadAsStringAsync();
+                    cts.CancelAfter(TimeSpan.FromSeconds(15));
+                    using (var response = await _http.GetAsync(url, cts.Token).ConfigureAwait(false))
+                    {
+                        response.EnsureSuccessStatusCode();
+                        json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    }
                 }
             }
             finally
             {
                 _catalogGate.Release();
             }
+
+            return await Task.Run(() => ParseCatalogJson(json, addon, catalog)).ConfigureAwait(false);
+        }
+
+        private static CatalogRow ParseCatalogJson(string json, Addon addon, AddonCatalogDescriptor catalog)
+        {
             var root = JObject.Parse(json);
             var metas = root["metas"] as JArray ?? new JArray();
 
@@ -426,9 +517,41 @@ namespace Nuvio.Core.Services
             };
         }
 
-        public async Task<Meta> GetMetaAsync(string type, string id, string preferredAddonBaseUrl = null)
+        public async Task<Meta> GetMetaAsync(string type, string id, string preferredAddonBaseUrl = null, CancellationToken cancellationToken = default)
         {
-            var addons = await GetInstalledAddonsAsync();
+            bool cancellable = cancellationToken.CanBeCanceled;
+            string cacheKey = type + "|" + id + "|" + (preferredAddonBaseUrl ?? string.Empty);
+            if (!cancellable)
+            {
+                if (_metaCache.TryGetValue(cacheKey, out var hit) &&
+                    (DateTime.UtcNow - hit.CachedAtUtc) < MetaCacheTtl)
+                {
+                    return hit.Meta;
+                }
+                var lazy = _metaInFlight.GetOrAdd(cacheKey, _ => new Lazy<Task<Meta>>(
+                    () => GetMetaCoreAsync(type, id, preferredAddonBaseUrl, CancellationToken.None),
+                    LazyThreadSafetyMode.ExecutionAndPublication));
+                try
+                {
+                    var meta = await lazy.Value.ConfigureAwait(false);
+                    bool expectEpisodes = string.Equals(type, "series", StringComparison.OrdinalIgnoreCase);
+                    if (meta != null && (!expectEpisodes || meta.Videos.Count > 0))
+                        _metaCache[cacheKey] = new MetaCacheEntry { Meta = meta, CachedAtUtc = DateTime.UtcNow };
+                    return meta;
+                }
+                finally
+                {
+                    ((IDictionary<string, Lazy<Task<Meta>>>)_metaInFlight)
+                        .Remove(new KeyValuePair<string, Lazy<Task<Meta>>>(cacheKey, lazy));
+                }
+            }
+
+            return await GetMetaCoreAsync(type, id, preferredAddonBaseUrl, cancellationToken).ConfigureAwait(false);
+        }
+
+        private async Task<Meta> GetMetaCoreAsync(string type, string id, string preferredAddonBaseUrl, CancellationToken cancellationToken)
+        {
+            var addons = await GetInstalledAddonsAsync().ConfigureAwait(false);
             var candidates = addons
                 .Where(a => a.Enabled && a.SupportsResource("meta", type, id))
                 .OrderByDescending(a => string.Equals(a.BaseUrl, preferredAddonBaseUrl, StringComparison.OrdinalIgnoreCase))
@@ -436,7 +559,7 @@ namespace Nuvio.Core.Services
 
             if (candidates.Count == 0 && !string.IsNullOrWhiteSpace(preferredAddonBaseUrl))
             {
-                var pref = await FetchManifestAsync(preferredAddonBaseUrl);
+                var pref = await FetchManifestAsync(preferredAddonBaseUrl).ConfigureAwait(false);
                 if (pref != null) candidates.Add(pref);
             }
 
@@ -445,15 +568,26 @@ namespace Nuvio.Core.Services
 
             foreach (var addon in candidates)
             {
+                if (cancellationToken.IsCancellationRequested) return bestMeta;
                 try
                 {
                     string path = $"/meta/{Uri.EscapeDataString(type)}/{Uri.EscapeDataString(id)}.json";
                     string url = BuildAddonUrl(addon.BaseUrl, path);
-                    string json = await _http.GetStringAsync(url);
+                    string json;
+                    using (var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+                    {
+                        cts.CancelAfter(TimeSpan.FromSeconds(12));
+                        using (var response = await _http.GetAsync(url, cts.Token).ConfigureAwait(false))
+                        {
+                            response.EnsureSuccessStatusCode();
+                            json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        }
+                    }
                     var root = JObject.Parse(json);
                     if (root["meta"] is JObject m)
                     {
-                        var parsed = ParseMeta(m, type, addon.BaseUrl);
+                        var captured = m;
+                        var parsed = await Task.Run(() => ParseMeta(captured, type, addon.BaseUrl)).ConfigureAwait(false);
                         if (bestMeta == null)
                         {
                             bestMeta = parsed;
@@ -468,6 +602,10 @@ namespace Nuvio.Core.Services
                             return bestMeta;
                         }
                     }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    return bestMeta;
                 }
                 catch
                 {
@@ -505,7 +643,7 @@ namespace Nuvio.Core.Services
                 try
                 {
                     string manifestError = null;
-                    var addon = await FetchManifestAsync(cfg.Url, forceRefresh: forceRefreshManifests, onError: err => manifestError = err);
+                    var addon = await FetchManifestAsync(cfg.Url, forceRefresh: forceRefreshManifests, onError: err => manifestError = err).ConfigureAwait(false);
                     if (addon == null)
                     {
                         string shape = UrlShapeOf(SettingsService.CanonicalizeAddonUrl(cfg.Url));
@@ -546,21 +684,26 @@ namespace Nuvio.Core.Services
                     using (var addonCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
                     {
                         addonCts.CancelAfter(TimeSpan.FromSeconds(18));
-                        using (var response = await _http.GetAsync(url, addonCts.Token))
+                        using (var response = await _http.GetAsync(url, addonCts.Token).ConfigureAwait(false))
                         {
                             statusCode = (int)response.StatusCode;
-                            json = await response.Content.ReadAsStringAsync();
+                            json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                         }
                     }
 
-                    var root = JObject.Parse(json);
-                    var arr = root["streams"] as JArray ?? new JArray();
-
-                    foreach (var token in arr)
+                    var parsedStreams = await Task.Run(() =>
                     {
-                        if (!(token is JObject s)) continue;
-                        group.Streams.Add(ParseStream(s, addon));
-                    }
+                        var parsed = new List<StreamItem>();
+                        var root = JObject.Parse(json);
+                        var arr = root["streams"] as JArray ?? new JArray();
+                        foreach (var token in arr)
+                        {
+                            if (!(token is JObject s)) continue;
+                            parsed.Add(ParseStream(s, addon));
+                        }
+                        return parsed;
+                    }).ConfigureAwait(false);
+                    group.Streams.AddRange(parsedStreams);
 
                     // Parity with NuvioTV: if /stream returned 0 results and the addon
                     // supports meta for this type/id, try inline streams from /meta.
@@ -608,7 +751,7 @@ namespace Nuvio.Core.Services
                 return group;
             });
 
-            var results = await Task.WhenAll(tasks);
+            var results = await Task.WhenAll(tasks).ConfigureAwait(false);
             return results.ToList();
         }
 
@@ -748,21 +891,26 @@ namespace Nuvio.Core.Services
                         response.EnsureSuccessStatusCode();
                         json = await response.Content.ReadAsStringAsync();
                     }
-                    var root = JObject.Parse(json);
-                    var arr = root["subtitles"] as JArray ?? new JArray();
-                    foreach (var token in arr)
+                    list = await Task.Run(() =>
                     {
-                        if (!(token is JObject sub)) continue;
-                        string subUrl = sub.Value<string>("url");
-                        if (string.IsNullOrWhiteSpace(subUrl)) continue;
-                        list.Add(new SubtitleTrack
+                        var parsed = new List<SubtitleTrack>();
+                        var root = JObject.Parse(json);
+                        var arr = root["subtitles"] as JArray ?? new JArray();
+                        foreach (var token in arr)
                         {
-                            Id = sub.Value<string>("id"),
-                            Url = subUrl,
-                            Lang = sub.Value<string>("lang") ?? sub.Value<string>("language") ?? "und",
-                            AddonName = addon.Name
-                        });
-                    }
+                            if (!(token is JObject sub)) continue;
+                            string subUrl = sub.Value<string>("url");
+                            if (string.IsNullOrWhiteSpace(subUrl)) continue;
+                            parsed.Add(new SubtitleTrack
+                            {
+                                Id = sub.Value<string>("id"),
+                                Url = subUrl,
+                                Lang = sub.Value<string>("lang") ?? sub.Value<string>("language") ?? "und",
+                                AddonName = addon.Name
+                            });
+                        }
+                        return parsed;
+                    }).ConfigureAwait(false);
                 }
                 catch
                 {

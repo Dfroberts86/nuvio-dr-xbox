@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -446,7 +447,7 @@ namespace Nuvio.Core.Services
                     {
                         warmupTimeoutCts.CancelAfter(TimeSpan.FromMilliseconds(WarmupTimeoutMs));
                         _mediaStream.Seek(0, SeekOrigin.Begin);
-                        byte[] warmBuf = new byte[256 * 1024];
+                        byte[] warmBuf = ArrayPool<byte>.Shared.Rent(256 * 1024);
                         long warmed = 0;
                         long lastUiTick = 0;
                         var warmupSw = System.Diagnostics.Stopwatch.StartNew();
@@ -476,6 +477,10 @@ namespace Nuvio.Core.Services
                         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                         {
                             // Warmup timed out before hitting the target: proceed to launch player so VLC takes over buffering.
+                        }
+                        finally
+                        {
+                            try { ArrayPool<byte>.Shared.Return(warmBuf); } catch { }
                         }
                         LogStage($"warmup finished {warmed}/{warmupTargetBytes} bytes in {warmupSw.ElapsedMilliseconds} ms (peers={_manager?.OpenConnections ?? 0}, {GetLiveStatsSummary()})");
                         _mediaStream.Seek(0, SeekOrigin.Begin);
@@ -1045,6 +1050,7 @@ namespace Nuvio.Core.Services
 
                     if (!probeLockTaken)
                         await sessionReadLock.WaitAsync(ct);
+                    byte[] buffer = ArrayPool<byte>.Shared.Rent(256 * 1024);
                     try
                     {
                         if (Volatile.Read(ref _sessionGeneration) != sessionGeneration) return;
@@ -1060,7 +1066,6 @@ namespace Nuvio.Core.Services
                             media.Seek(start, SeekOrigin.Begin);
                         }
 
-                        byte[] buffer = new byte[256 * 1024];
                         long remaining = contentLength;
                         while (remaining > 0 && !ct.IsCancellationRequested)
                         {
@@ -1093,6 +1098,7 @@ namespace Nuvio.Core.Services
                     }
                     finally
                     {
+                        try { ArrayPool<byte>.Shared.Return(buffer); } catch { }
                         sessionReadLock.Release();
                     }
                 }
@@ -1113,24 +1119,35 @@ namespace Nuvio.Core.Services
         private static async Task<string> ReadHttpHeaderBlockAsync(Stream stream)
         {
             var ms = new MemoryStream();
-            byte[] buf = new byte[1];
-            int matchState = 0;
-            const int maxBytes = 16384;
-
-            while (ms.Length < maxBytes)
+            byte[] buf = ArrayPool<byte>.Shared.Rent(4096);
+            try
             {
-                int read = await stream.ReadAsync(buf, 0, 1);
-                if (read <= 0) break;
-                byte b = buf[0];
-                ms.WriteByte(b);
-
-                if ((matchState == 0 || matchState == 2) && b == '\r') matchState++;
-                else if ((matchState == 1 || matchState == 3) && b == '\n') matchState++;
-                else matchState = (b == '\r') ? 1 : 0;
-
-                if (matchState == 4) break;
+                const int maxBytes = 16384;
+                while (ms.Length < maxBytes)
+                {
+                    int toRead = (int)Math.Min(buf.Length, maxBytes - ms.Length);
+                    int read = await stream.ReadAsync(buf, 0, toRead).ConfigureAwait(false);
+                    if (read <= 0) break;
+                    ms.Write(buf, 0, read);
+                    byte[] data = ms.ToArray();
+                    bool terminated = false;
+                    for (int i = 0; i + 3 < data.Length; i++)
+                    {
+                        if (data[i] == (byte)'\r' && data[i + 1] == (byte)'\n' &&
+                            data[i + 2] == (byte)'\r' && data[i + 3] == (byte)'\n')
+                        {
+                            terminated = true;
+                            break;
+                        }
+                    }
+                    if (terminated) break;
+                }
+                return Encoding.ASCII.GetString(ms.ToArray());
             }
-            return Encoding.ASCII.GetString(ms.ToArray());
+            finally
+            {
+                try { ArrayPool<byte>.Shared.Return(buf); } catch { }
+            }
         }
 
         private static bool TryLoadCachedTorrent(string hash, out Torrent torrent, Action<string> diagnostics = null)

@@ -157,7 +157,8 @@ public static class Ui
             Height = height,
             Stretch = Stretch.UniformToFill
         };
-        RemoteImages.Set(img, url);
+        int decodeWidth = (int)Math.Min(720, Math.Max(64, Math.Ceiling(width * 2)));
+        RemoteImages.SetLazy(img, url, decodeWidth);
         return img;
     }
 
@@ -302,35 +303,117 @@ public static class Ui
 public static class RemoteImages
 {
     private static readonly HttpClient Http = AppInfo.CreateHttpClient(TimeSpan.FromSeconds(20));
-    private static readonly ConcurrentDictionary<string, Task<Bitmap>> Cache = new();
-    private static readonly ConcurrentDictionary<string, Bitmap> Done = new();
+    private static readonly ConcurrentDictionary<string, Lazy<Task<Bitmap>>> InFlight = new();
+    private const long MaxCacheBytes = 96L * 1024 * 1024;
+    private const int MaxCacheEntries = 400;
+    private static readonly object CacheLock = new object();
+    private static readonly Dictionary<string, CacheEntry> Done = new Dictionary<string, CacheEntry>(StringComparer.Ordinal);
+    private static readonly LinkedList<string> LruOrder = new LinkedList<string>();
+    private static long _cacheBytes;
 
-    public static void Set(Image img, string url)
+    private sealed class CacheEntry
+    {
+        public Bitmap Bitmap;
+        public long Bytes;
+        public LinkedListNode<string> Node;
+    }
+
+    private sealed class ImageHolder
+    {
+        public int Generation;
+        public string Url;
+        public int TargetWidth;
+        public bool Subscribed;
+        public bool LoadStarted;
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Image, ImageHolder> Holders =
+        new System.Runtime.CompilerServices.ConditionalWeakTable<Image, ImageHolder>();
+
+    private static string CacheKey(string url, int targetWidth)
+        => targetWidth > 0 ? url + "|" + targetWidth : url;
+
+    public static void Set(Image img, string url, int targetWidth = 0)
     {
         if (img == null) return;
         string clean = ImageUrlHelper.SanitizeHttpUrl(url);
+        var holder = Holders.GetOrCreateValue(img);
+        int gen = Interlocked.Increment(ref holder.Generation);
+        holder.Url = clean;
+        holder.TargetWidth = targetWidth;
+        holder.LoadStarted = false;
         if (clean == null)
         {
             img.Source = null;
             return;
         }
-        if (Done.TryGetValue(clean, out var existing))
+        if (TryGetCached(clean, targetWidth, out var existing))
         {
             img.Source = existing;
+            holder.LoadStarted = true;
             return;
         }
-        _ = SetAsync(img, clean);
+        _ = SetAsync(img, clean, targetWidth, gen);
     }
 
-    private static async Task SetAsync(Image img, string url)
+    /// <summary>Defers download/decode until the image is near the viewport.</summary>
+    public static void SetLazy(Image img, string url, int targetWidth = 0)
+    {
+        if (img == null) return;
+        string clean = ImageUrlHelper.SanitizeHttpUrl(url);
+        var holder = Holders.GetOrCreateValue(img);
+        int gen = Interlocked.Increment(ref holder.Generation);
+        holder.Url = clean;
+        holder.TargetWidth = targetWidth;
+        holder.LoadStarted = false;
+        img.Source = null;
+        if (clean == null) return;
+        if (!holder.Subscribed)
+        {
+            holder.Subscribed = true;
+            img.AttachedToVisualTree += (_, _) => TryLoadLazy(img);
+            img.EffectiveViewportChanged += (_, _) => TryLoadLazy(img);
+        }
+        TryLoadLazy(img);
+    }
+
+    private static void TryLoadLazy(Image img)
+    {
+        var holder = Holders.GetOrCreateValue(img);
+        if (holder.LoadStarted || string.IsNullOrWhiteSpace(holder.Url)) return;
+        try
+        {
+            var top = TopLevel.GetTopLevel(img);
+            if (top == null) return;
+            if (img.Bounds.Width <= 0 || img.Bounds.Height <= 0) return;
+            var origin = img.TranslatePoint(new Point(0, 0), top);
+            if (origin == null) return;
+            var rect = new Rect(origin.Value.X - 240, origin.Value.Y - 240,
+                img.Bounds.Width + 480, img.Bounds.Height + 480);
+            var viewport = new Rect(0, 0, top.ClientSize.Width, top.ClientSize.Height);
+            if (!rect.Intersects(viewport)) return;
+            holder.LoadStarted = true;
+            _ = SetAsync(img, holder.Url, holder.TargetWidth, holder.Generation);
+        }
+        catch
+        {
+        }
+    }
+
+    private static async Task SetAsync(Image img, string url, int targetWidth, int gen)
     {
         try
         {
-            var bmp = await LoadAsync(url);
+            var bmp = await LoadAsync(url, targetWidth).ConfigureAwait(false);
             if (bmp == null) return;
             Dispatcher.UIThread.Post(() =>
             {
-                try { img.Source = bmp; } catch { }
+                try
+                {
+                    var holder = Holders.GetOrCreateValue(img);
+                    if (holder.Generation == gen) img.Source = bmp;
+                }
+                catch { }
             });
         }
         catch
@@ -338,34 +421,109 @@ public static class RemoteImages
         }
     }
 
-    public static async Task<Bitmap> LoadAsync(string url)
+    private static bool TryGetCached(string clean, int targetWidth, out Bitmap bmp)
+    {
+        lock (CacheLock)
+        {
+            if (Done.TryGetValue(CacheKey(clean, targetWidth), out var entry))
+            {
+                LruOrder.Remove(entry.Node);
+                entry.Node = LruOrder.AddLast(CacheKey(clean, targetWidth));
+                bmp = entry.Bitmap;
+                return true;
+            }
+        }
+        bmp = null;
+        return false;
+    }
+
+    public static async Task<Bitmap> LoadAsync(string url, int targetWidth = 0)
     {
         string clean = ImageUrlHelper.SanitizeHttpUrl(url);
         if (clean == null) return null;
-        if (Done.TryGetValue(clean, out var existing)) return existing;
+        if (TryGetCached(clean, targetWidth, out var existing)) return existing;
+        string key = CacheKey(clean, targetWidth);
+        var lazy = InFlight.GetOrAdd(key, _ => new Lazy<Task<Bitmap>>(
+            () => LoadCoreAsync(clean, targetWidth), LazyThreadSafetyMode.ExecutionAndPublication));
         try
         {
-            var task = Cache.GetOrAdd(clean, LoadCoreAsync);
-            var bmp = await task;
+            var bmp = await lazy.Value.ConfigureAwait(false);
             if (bmp == null) return null;
-            if (Done.Count > 400) Done.Clear();
-            Done[clean] = bmp;
+            AddToCache(key, bmp);
             return bmp;
         }
         catch
         {
             return null;
         }
+        finally
+        {
+            ((IDictionary<string, Lazy<Task<Bitmap>>>)InFlight).Remove(new KeyValuePair<string, Lazy<Task<Bitmap>>>(key, lazy));
+        }
     }
 
-    private static async Task<Bitmap> LoadCoreAsync(string url)
+    private static void AddToCache(string key, Bitmap bmp)
+    {
+        long bytes = EstimateBytes(bmp);
+        lock (CacheLock)
+        {
+            if (Done.TryGetValue(key, out var old))
+            {
+                LruOrder.Remove(old.Node);
+                _cacheBytes -= old.Bytes;
+                Done.Remove(key);
+            }
+            while (Done.Count >= MaxCacheEntries || (_cacheBytes + bytes > MaxCacheBytes && Done.Count > 0))
+            {
+                var first = LruOrder.First;
+                if (first == null) break;
+                string evictKey = first.Value;
+                LruOrder.RemoveFirst();
+                if (Done.TryGetValue(evictKey, out var evicted))
+                {
+                    _cacheBytes -= evicted.Bytes;
+                    Done.Remove(evictKey);
+                }
+            }
+            var node = LruOrder.AddLast(key);
+            Done[key] = new CacheEntry { Bitmap = bmp, Bytes = bytes, Node = node };
+            _cacheBytes += bytes;
+        }
+    }
+
+    private static long EstimateBytes(Bitmap bmp)
     {
         try
         {
-            byte[] bytes = await Http.GetByteArrayAsync(url);
+            return (long)bmp.PixelSize.Width * bmp.PixelSize.Height * 4L;
+        }
+        catch
+        {
+            return 1024 * 1024;
+        }
+    }
+
+    private static async Task<Bitmap> LoadCoreAsync(string url, int targetWidth)
+    {
+        try
+        {
+            byte[] bytes = await Http.GetByteArrayAsync(url).ConfigureAwait(false);
             if (bytes == null || bytes.Length == 0) return null;
             using var ms = new MemoryStream(bytes);
-            return new Bitmap(ms);
+            var bmp = new Bitmap(ms);
+            if (targetWidth > 0 && bmp.PixelSize.Width > targetWidth)
+            {
+                int targetHeight = Math.Max(1, (int)Math.Round(targetWidth * (double)bmp.PixelSize.Height / bmp.PixelSize.Width));
+                try
+                {
+                    var scaled = bmp.CreateScaledBitmap(new Avalonia.PixelSize(targetWidth, targetHeight));
+                    if (scaled != null) return scaled;
+                }
+                catch
+                {
+                }
+            }
+            return bmp;
         }
         catch
         {
@@ -417,8 +575,8 @@ public sealed class BackdropBanner : UserControl
         _ambient.Source = null;
         _image.Source = null;
         if (string.IsNullOrWhiteSpace(url)) return;
-        RemoteImages.Set(_ambient, url);
-        RemoteImages.Set(_image, url);
+        RemoteImages.Set(_ambient, url, 640);
+        RemoteImages.Set(_image, url, 1600);
     }
 }
 
@@ -475,7 +633,7 @@ public sealed class AvatarBadge : UserControl
 
     private async Task LoadAsync(int version, string url)
     {
-        Bitmap bmp = await RemoteImages.LoadAsync(url);
+        Bitmap bmp = await RemoteImages.LoadAsync(url, 128);
         if (bmp == null || version != _version) return;
         Dispatcher.UIThread.Post(() =>
         {

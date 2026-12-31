@@ -15,6 +15,7 @@ public sealed class LibraryView : UserControl
     private readonly ComboBox _sortCombo = new() { MinWidth = 170 };
     private string _filter = "All";
     private static string _lastFilter = "All";
+    private int _libraryRenderLimit = 120;
 
     private static readonly (string Key, string Label)[] Filters =
     {
@@ -37,7 +38,7 @@ public sealed class LibraryView : UserControl
         titleStack.Children.Add(Ui.Label("Your saved movies and series", 14, false, Ui.Muted));
         _sortCombo.ItemsSource = new List<string> { "Recently added", "Title (A–Z)", "Status" };
         _sortCombo.SelectedIndex = 0;
-        _sortCombo.SelectionChanged += (_, _) => Refresh();
+        _sortCombo.SelectionChanged += (_, _) => { _libraryRenderLimit = 120; Refresh(); };
         Grid.SetColumn(titleStack, 0);
         Grid.SetColumn(_sortCombo, 1);
         _sortCombo.VerticalAlignment = VerticalAlignment.Center;
@@ -78,6 +79,7 @@ public sealed class LibraryView : UserControl
             {
                 _filter = key;
                 _lastFilter = key;
+                _libraryRenderLimit = 120;
                 Refresh();
             }, primary: selected);
             _tabs.Children.Add(btn);
@@ -106,7 +108,8 @@ public sealed class LibraryView : UserControl
                 : "No titles in this status.")
             : $"{list.Count} title(s)";
 
-        foreach (var item in list)
+        var visible = list.Take(_libraryRenderLimit).ToList();
+        foreach (var item in visible)
         {
             var captured = item;
             var stack = new StackPanel { Width = 170, Spacing = 0, Margin = new Thickness(0, 0, 8, 14) };
@@ -138,6 +141,16 @@ public sealed class LibraryView : UserControl
             }));
             stack.Children.Add(actions);
             _grid.Children.Add(stack);
+        }
+        if (visible.Count < list.Count)
+        {
+            var more = Ui.Btn($"Show more titles ({visible.Count} of {list.Count})", () =>
+            {
+                _libraryRenderLimit += 120;
+                Refresh();
+            });
+            more.HorizontalAlignment = HorizontalAlignment.Left;
+            _grid.Children.Add(more);
         }
     }
 }

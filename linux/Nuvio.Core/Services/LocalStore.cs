@@ -51,7 +51,7 @@ namespace Nuvio.Core.Services
             try
             {
                 AppPaths.EnsureCreated();
-                string json = JsonConvert.SerializeObject(_values, Formatting.Indented);
+                string json = JsonConvert.SerializeObject(_values, Formatting.None);
                 string temp = FilePath + ".tmp";
                 File.WriteAllText(temp, json);
                 File.Move(temp, FilePath, overwrite: true);
@@ -102,6 +102,42 @@ namespace Nuvio.Core.Services
                 else { stored.Kind = "string"; stored.Value = value.ToString(); }
                 _values[key] = stored;
                 Save();
+            }
+        }
+
+        public static void SetMany(System.Collections.Generic.IDictionary<string, object> values)
+        {
+            if (values == null || values.Count == 0) return;
+            lock (Lock)
+            {
+                EnsureLoaded();
+                foreach (var kv in values)
+                {
+                    if (string.IsNullOrEmpty(kv.Key)) continue;
+                    if (kv.Value == null) { _values.Remove(kv.Key); continue; }
+                    var stored = new StoredValue();
+                    if (kv.Value is long l) { stored.Kind = "long"; stored.Value = l.ToString(CultureInfo.InvariantCulture); }
+                    else if (kv.Value is int i) { stored.Kind = "int"; stored.Value = i.ToString(CultureInfo.InvariantCulture); }
+                    else if (kv.Value is bool b) { stored.Kind = "bool"; stored.Value = b ? "true" : "false"; }
+                    else { stored.Kind = "string"; stored.Value = kv.Value.ToString(); }
+                    _values[kv.Key] = stored;
+                }
+                Save();
+            }
+        }
+
+        public static void RemoveMany(IEnumerable<string> keys)
+        {
+            if (keys == null) return;
+            lock (Lock)
+            {
+                EnsureLoaded();
+                bool changed = false;
+                foreach (var key in keys)
+                {
+                    if (!string.IsNullOrEmpty(key) && _values.Remove(key)) changed = true;
+                }
+                if (changed) Save();
             }
         }
 

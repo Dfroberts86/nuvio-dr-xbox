@@ -100,6 +100,7 @@ namespace NuvioXbox.Views
         private bool _subtitlePreferenceApplied;
         private bool _scrobbledStart;
         private long _lastProgressSaveTickMs;
+        private long _lastDisplayedSecond = -1;
         private long _lastPointerWakeTickMs;
         private long _pausedAtMs;
         private const long LongPauseResyncThresholdMs = 20000;
@@ -2005,13 +2006,18 @@ namespace NuvioXbox.Views
                 long lenMs = GetCurrentDurationMs();
                 if (lenMs > 0 && timeMs >= 0)
                 {
-                    _updatingSlider = true;
-                    SeekSlider.Maximum = lenMs;
-                    SeekSlider.Value = Math.Min(lenMs, timeMs);
-                    _updatingSlider = false;
+                    long posSecond = timeMs / 1000;
+                    if (posSecond != _lastDisplayedSecond)
+                    {
+                        _lastDisplayedSecond = posSecond;
+                        _updatingSlider = true;
+                        SeekSlider.Maximum = lenMs;
+                        SeekSlider.Value = Math.Min(lenMs, timeMs);
+                        _updatingSlider = false;
 
-                    PositionText.Text = FormatTime(timeMs);
-                    DurationText.Text = FormatTime(lenMs);
+                        PositionText.Text = FormatTime(timeMs);
+                        DurationText.Text = FormatTime(lenMs);
+                    }
 
                     long nowMs = Environment.TickCount;
                     if (Math.Abs(nowMs - _lastProgressSaveTickMs) >= 30000)
@@ -2080,6 +2086,7 @@ namespace NuvioXbox.Views
 
             if (isStopping)
             {
+                try { await SettingsService.Instance.FlushPendingProgressPushAsync(); } catch { }
                 double pct = (double)pos / dur * 100.0;
                 int threshold = SettingsService.Instance.Settings.TraktCompletionThresholdPercent;
                 if (threshold < 50 || threshold > 99) threshold = 85;

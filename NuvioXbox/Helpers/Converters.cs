@@ -24,10 +24,11 @@ namespace NuvioXbox.Helpers
 
     public sealed class SafeImageSourceConverter : IValueConverter
     {
-        private const int MaxCachedTiles = 32;
+        private const int MaxCachedTiles = 160;
         private static readonly object _cacheLock = new object();
         private static readonly Dictionary<string, BitmapImage> _tileCache = new Dictionary<string, BitmapImage>(StringComparer.Ordinal);
-        private static readonly Queue<string> _tileOrder = new Queue<string>();
+        private static readonly Dictionary<string, LinkedListNode<string>> _tileNodes = new Dictionary<string, LinkedListNode<string>>(StringComparer.Ordinal);
+        private static readonly LinkedList<string> _tileOrder = new LinkedList<string>();
 
         /// <summary>
         /// Drops cached tile bitmaps (called when leaving a page or on background
@@ -40,6 +41,7 @@ namespace NuvioXbox.Helpers
                 lock (_cacheLock)
                 {
                     _tileCache.Clear();
+                    _tileNodes.Clear();
                     _tileOrder.Clear();
                 }
             }
@@ -64,6 +66,11 @@ namespace NuvioXbox.Helpers
                 {
                     if (_tileCache.TryGetValue(cacheKey, out var cached))
                     {
+                        if (_tileNodes.TryGetValue(cacheKey, out var node))
+                        {
+                            _tileOrder.Remove(node);
+                            _tileNodes[cacheKey] = _tileOrder.AddLast(cacheKey);
+                        }
                         return cached;
                     }
                 }
@@ -98,10 +105,12 @@ namespace NuvioXbox.Helpers
                     if (!_tileCache.ContainsKey(cacheKey))
                     {
                         _tileCache[cacheKey] = bmp;
-                        _tileOrder.Enqueue(cacheKey);
+                        _tileNodes[cacheKey] = _tileOrder.AddLast(cacheKey);
                         while (_tileOrder.Count > MaxCachedTiles)
                         {
-                            string evict = _tileOrder.Dequeue();
+                            string evict = _tileOrder.First.Value;
+                            _tileOrder.RemoveFirst();
+                            _tileNodes.Remove(evict);
                             _tileCache.Remove(evict);
                         }
                     }

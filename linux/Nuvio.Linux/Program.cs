@@ -11,7 +11,10 @@ internal static class Program
     }
 
     public static AppBuilder BuildAvaloniaApp()
-        => AppBuilder.Configure<App>()
-            .UsePlatformDetect()
-            .LogToTrace();
+    {
+        var builder = AppBuilder.Configure<App>().UsePlatformDetect();
+        if (!string.IsNullOrWhiteSpace(System.Environment.GetEnvironmentVariable("NUVIO_TRACE")))
+            builder = builder.LogToTrace();
+        return builder;
+    }
 }

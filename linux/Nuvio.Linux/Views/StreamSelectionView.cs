@@ -22,6 +22,47 @@ public sealed class StreamSelectionView : UserControl
     private readonly Border _resolvingOverlay;
     private readonly TextBlock _resolvingText = Ui.Label("", 15, true);
     private readonly List<StreamItem> _streams = new();
+    private readonly HashSet<string> _streamKeys = new(StringComparer.OrdinalIgnoreCase);
+    private bool _renderScheduled;
+
+    private static readonly Dictionary<string, (DateTime CachedAtUtc, List<AddonStreamsGroup> Groups)> StreamCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly object StreamCacheLock = new object();
+    private static readonly TimeSpan StreamCacheTtl = TimeSpan.FromMinutes(5);
+
+    private static bool TryGetCachedStreams(string contentType, string videoId, out List<AddonStreamsGroup> groups)
+    {
+        lock (StreamCacheLock)
+        {
+            if (StreamCache.TryGetValue(contentType + "|" + videoId, out var hit) &&
+                (DateTime.UtcNow - hit.CachedAtUtc) < StreamCacheTtl)
+            {
+                groups = hit.Groups;
+                return true;
+            }
+        }
+        groups = null;
+        return false;
+    }
+
+    private static void CacheStreams(string contentType, string videoId, List<AddonStreamsGroup> groups)
+    {
+        lock (StreamCacheLock)
+        {
+            StreamCache[contentType + "|" + videoId] = (DateTime.UtcNow, groups);
+        }
+    }
+
+    private void ScheduleSortAndRender()
+    {
+        if (_renderScheduled) return;
+        _renderScheduled = true;
+        _ = Dispatcher.UIThread.InvokeAsync(async () =>
+        {
+            await Task.Delay(200);
+            _renderScheduled = false;
+            SortAndRender();
+        });
+    }
     private readonly HashSet<string> _fallbackTried = new(StringComparer.OrdinalIgnoreCase);
     private bool _isResolving;
     private bool _allowAutoPlayBest;
@@ -155,6 +196,7 @@ public sealed class StreamSelectionView : UserControl
         _loadCts = new CancellationTokenSource();
         var token = _loadCts.Token;
         _streams.Clear();
+        _streamKeys.Clear();
         _fallbackTried.Clear();
         _groupSummary.Clear();
         _summary.Text = "";
@@ -165,14 +207,23 @@ public sealed class StreamSelectionView : UserControl
 
         try
         {
-            var groups = await AddonService.Instance.GetStreamsProgressiveAsync(
-                _args.ContentType,
-                _args.VideoId,
-                group => Dispatcher.UIThread.Post(() => OnGroupArrived(group)),
-                forceRefreshManifests,
-                token);
-            if (token.IsCancellationRequested) return;
-            foreach (var g in groups) OnGroupArrived(g);
+            if (!forceRefreshManifests && TryGetCachedStreams(_args.ContentType, _args.VideoId, out var cachedGroups))
+            {
+                foreach (var g in cachedGroups) OnGroupArrived(g);
+            }
+            else
+            {
+                var groups = await AddonService.Instance.GetStreamsProgressiveAsync(
+                    _args.ContentType,
+                    _args.VideoId,
+                    group => Dispatcher.UIThread.Post(() => OnGroupArrived(group)),
+                    forceRefreshManifests,
+                    token);
+                if (token.IsCancellationRequested) return;
+                // The progressive callback has already delivered every group;
+                // do not process the returned list a second time.
+                if (_streams.Count > 0) CacheStreams(_args.ContentType, _args.VideoId, groups);
+            }
 
             // Make sure all streams are shown and sorted with the latest list.
             SortAndRender();
@@ -213,7 +264,7 @@ public sealed class StreamSelectionView : UserControl
             {
                 if (s == null) continue;
                 if (string.IsNullOrWhiteSpace(s.AddonName)) s.AddonName = groupName;
-                if (!_streams.Any(x => StreamKey(x) == StreamKey(s))) _streams.Add(s);
+                if (_streamKeys.Add(StreamKey(s))) _streams.Add(s);
             }
             _groupSummary[groupName] = string.IsNullOrWhiteSpace(group.ErrorMessage)
                 ? $"{groupName}: {group.Streams.Count}"
@@ -243,7 +294,7 @@ public sealed class StreamSelectionView : UserControl
         int errorAddons = _groupSummary.Values.Count(v => v.Contains("error", StringComparison.OrdinalIgnoreCase));
         if (errorAddons > 0) summaryParts.Add($"{errorAddons} addon(s) errored/timed out");
         _summary.Text = summaryParts.Count > 0 ? string.Join("  ·  ", summaryParts) : "";
-        SortAndRender();
+        ScheduleSortAndRender();
     }
 
     private int GetResolutionBucket(int streamHeight)

@@ -32,6 +32,10 @@ public sealed class HomeView : UserControl
     private readonly Button _refresh;
     private MetaPreview _heroItem;
     private bool _loading;
+    private readonly Dictionary<int, CatalogRow> _pendingCatalogRows = new();
+    private readonly List<int> _renderedCatalogIndexes = new();
+    private int _catalogRenderLimit = 10;
+    private Button _showMoreCatalogButton;
 
     public HomeView(MainWindow shell)
     {
@@ -365,6 +369,10 @@ public sealed class HomeView : UserControl
             // arrives (in its original order) rather than waiting for the
             // slowest catalog/addon. Show skeleton rows while the first rows load.
             Ui.Clear(_catalogPanel);
+            _pendingCatalogRows.Clear();
+            _renderedCatalogIndexes.Clear();
+            _catalogRenderLimit = 10;
+            _showMoreCatalogButton = null;
             if (tasks.Count > 0) ShowSkeletons();
             var shownIndexes = new List<int>();
             var heroState = new bool[1];
@@ -456,42 +464,6 @@ public sealed class HomeView : UserControl
             _skeletonsShown = false;
         }
 
-        int insertAt = shownIndexes.Count(i => i < index);
-        shownIndexes.Insert(insertAt, index);
-
-        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        var label = Ui.Label(row.Title, 21, true);
-        var seeAll = Ui.SmallBtn("See all ›", () => _shell.ShowDiscoverFor(row.AddonBaseUrl, row.CatalogId));
-        seeAll.Margin = new Thickness(0);
-        seeAll.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(label, 0);
-        Grid.SetColumn(seeAll, 1);
-        header.Children.Add(label);
-        header.Children.Add(seeAll);
-
-        var rowPanel = Ui.HRow();
-        foreach (var item in row.Items.Take(20))
-        {
-            var captured = item;
-            if (string.IsNullOrWhiteSpace(captured.AddonBaseUrl)) captured.AddonBaseUrl = row.AddonBaseUrl;
-            string sub = string.IsNullOrWhiteSpace(item.ImdbRating) ? item.ReleaseInfo : $"★ {item.ImdbRating}  {item.ReleaseInfo}";
-            var card = Ui.PosterCard(item.Poster, item.Name, sub, () =>
-                _shell.ShowDetail(new DetailArgs
-                {
-                    Id = captured.Id,
-                    Type = captured.Type,
-                    AddonBaseUrl = string.IsNullOrWhiteSpace(captured.AddonBaseUrl) ? row.AddonBaseUrl : captured.AddonBaseUrl,
-                    Preview = captured
-                }));
-            TitleContextMenus.AttachTitle(card, captured);
-            rowPanel.Children.Add(card);
-        }
-
-        int childIndex = Math.Min(_catalogPanel.Children.Count, insertAt * 2);
-        _catalogPanel.Children.Insert(childIndex, header);
-        _catalogPanel.Children.Insert(Math.Min(_catalogPanel.Children.Count, childIndex + 1), Ui.HScroll(rowPanel));
-        _status.IsVisible = false;
-
         if (!heroState[0])
         {
             var hero = row.Items.FirstOrDefault(i =>
@@ -501,6 +473,85 @@ public sealed class HomeView : UserControl
                 heroState[0] = true;
                 SetHero(hero);
             }
+        }
+
+        _pendingCatalogRows[index] = row;
+        PromoteCatalogRows(shownIndexes);
+    }
+
+    private void PromoteCatalogRows(List<int> shownIndexes)
+    {
+        while (_renderedCatalogIndexes.Count < _catalogRenderLimit && _pendingCatalogRows.Count > 0)
+        {
+            int index = int.MaxValue;
+            foreach (var k in _pendingCatalogRows.Keys) if (k < index) index = k;
+            var row = _pendingCatalogRows[index];
+            _pendingCatalogRows.Remove(index);
+
+            int insertAt = _renderedCatalogIndexes.Count(i => i < index);
+            _renderedCatalogIndexes.Insert(insertAt, index);
+            if (!shownIndexes.Contains(index)) shownIndexes.Insert(shownIndexes.Count(i => i < index), index);
+
+            var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+            var label = Ui.Label(row.Title, 21, true);
+            var seeAll = Ui.SmallBtn("See all \u203a", () => _shell.ShowDiscoverFor(row.AddonBaseUrl, row.CatalogId));
+            seeAll.Margin = new Thickness(0);
+            seeAll.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(label, 0);
+            Grid.SetColumn(seeAll, 1);
+            header.Children.Add(label);
+            header.Children.Add(seeAll);
+
+            var rowPanel = Ui.HRow();
+            foreach (var item in row.Items.Take(20))
+            {
+                var captured = item;
+                if (string.IsNullOrWhiteSpace(captured.AddonBaseUrl)) captured.AddonBaseUrl = row.AddonBaseUrl;
+                string sub = string.IsNullOrWhiteSpace(item.ImdbRating) ? item.ReleaseInfo : $"\u2605 {item.ImdbRating}  {item.ReleaseInfo}";
+                var card = Ui.PosterCard(item.Poster, item.Name, sub, () =>
+                    _shell.ShowDetail(new DetailArgs
+                    {
+                        Id = captured.Id,
+                        Type = captured.Type,
+                        AddonBaseUrl = string.IsNullOrWhiteSpace(captured.AddonBaseUrl) ? row.AddonBaseUrl : captured.AddonBaseUrl,
+                        Preview = captured
+                    }));
+                TitleContextMenus.AttachTitle(card, captured);
+                rowPanel.Children.Add(card);
+            }
+
+            int childIndex = Math.Min(_catalogPanel.Children.Count, insertAt * 2);
+            _catalogPanel.Children.Insert(childIndex, header);
+            _catalogPanel.Children.Insert(Math.Min(_catalogPanel.Children.Count, childIndex + 1), Ui.HScroll(rowPanel));
+            _status.IsVisible = false;
+        }
+        UpdateShowMoreCatalogButton(shownIndexes);
+    }
+
+    private void UpdateShowMoreCatalogButton(List<int> shownIndexes)
+    {
+        if (_pendingCatalogRows.Count > 0)
+        {
+            if (_showMoreCatalogButton == null)
+            {
+                _showMoreCatalogButton = Ui.Btn($"Show more rows ({_pendingCatalogRows.Count} more)", () =>
+                {
+                    _catalogRenderLimit += 10;
+                    PromoteCatalogRows(shownIndexes);
+                }, width: 240);
+                _showMoreCatalogButton.HorizontalAlignment = HorizontalAlignment.Left;
+            }
+            else
+            {
+                _catalogPanel.Children.Remove(_showMoreCatalogButton);
+                _showMoreCatalogButton.Content = $"Show more rows ({_pendingCatalogRows.Count} more)";
+            }
+            _catalogPanel.Children.Add(_showMoreCatalogButton);
+        }
+        else if (_showMoreCatalogButton != null)
+        {
+            _catalogPanel.Children.Remove(_showMoreCatalogButton);
+            _showMoreCatalogButton = null;
         }
     }
 
@@ -546,7 +597,7 @@ public sealed class HomeView : UserControl
         {
         }
         _heroImage.Source = null;
-        RemoteImages.Set(_heroImage, hero.DisplayBackdrop);
+        RemoteImages.Set(_heroImage, hero.DisplayBackdrop, 1920);
     }
 
     private async Task LoadHeroLogoAsync(MetaPreview hero)
@@ -554,7 +605,7 @@ public sealed class HomeView : UserControl
         if (hero == null || string.IsNullOrWhiteSpace(hero.Logo)) return;
         try
         {
-            var bmp = await RemoteImages.LoadAsync(hero.Logo);
+            var bmp = await RemoteImages.LoadAsync(hero.Logo, 800);
             Dispatcher.UIThread.Post(() =>
             {
                 if (bmp == null || !ReferenceEquals(_heroItem, hero)) return;

@@ -78,6 +78,16 @@ namespace NuvioXbox.Views
         private bool _focusedStreams;
         private bool _allowAutoPlayBest;
         private bool _autoPlayTriggered;
+        private bool _filterScheduled;
+
+        private async void ScheduleApplyFilters()
+        {
+            if (_filterScheduled) return;
+            _filterScheduled = true;
+            await Task.Delay(200);
+            _filterScheduled = false;
+            ApplyFilters();
+        }
         private int _targetResolutionHeight = 1080;
         private bool _supportsHdr10;
         private bool _supportsDolbyVision;
@@ -341,7 +351,7 @@ namespace NuvioXbox.Views
                         AddonFilterCombo.SelectedIndex = idx >= 0 ? idx : 0;
                         _suppressFilters = false;
 
-                        ApplyFilters();
+                        ScheduleApplyFilters();
 
                         // Start fetching .torrent metadata as soon as a group arrives, so a
                         // stream selected from the first results can skip the slow BEP-9

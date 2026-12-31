@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using NuvioXbox.Helpers;
 using NuvioXbox.Models;
@@ -16,6 +17,8 @@ namespace NuvioXbox.Views
     {
         private string _lastQuery = string.Empty;
         private List<CatalogRow> _rows;
+        private CancellationTokenSource _searchCts;
+        private int _searchGeneration;
 
         public SearchPage()
         {
@@ -119,6 +122,10 @@ namespace NuvioXbox.Views
             string query = SearchBox.Text?.Trim();
             if (string.IsNullOrWhiteSpace(query)) return;
             _lastQuery = query;
+            try { _searchCts?.Cancel(); } catch { }
+            _searchCts = new CancellationTokenSource();
+            var searchToken = _searchCts.Token;
+            int gen = ++_searchGeneration;
 
             SearchRowsControl.ItemsSource = null;
             RecentSearchesPanel.Visibility = Visibility.Collapsed;
@@ -133,13 +140,14 @@ namespace NuvioXbox.Views
                 {
                     foreach (var cat in addon.Catalogs.Where(c => c.SupportsSearch))
                     {
-                        tasks.Add(SearchCatalogSafeAsync(addon, cat, query));
+                        tasks.Add(SearchCatalogSafeAsync(addon, cat, query, searchToken));
                     }
                 }
 
                 var rows = (await Task.WhenAll(tasks))
                     .Where(r => r != null && r.Items.Count > 0)
                     .ToList();
+                if (gen != _searchGeneration || searchToken.IsCancellationRequested) return;
 
                 SearchRowsControl.ItemsSource = rows;
                 _rows = rows;
@@ -166,11 +174,12 @@ namespace NuvioXbox.Views
             }
             finally
             {
-                SearchLoadingPanel.Visibility = Visibility.Collapsed;
+                if (gen == _searchGeneration)
+                    SearchLoadingPanel.Visibility = Visibility.Collapsed;
             }
         }
 
-        private static async Task<CatalogRow> SearchCatalogSafeAsync(Addon addon, AddonCatalogDescriptor cat, string query)
+        private static async Task<CatalogRow> SearchCatalogSafeAsync(Addon addon, AddonCatalogDescriptor cat, string query, CancellationToken token)
         {
             try
             {
@@ -178,7 +187,8 @@ namespace NuvioXbox.Views
                     addon,
                     cat,
                     0,
-                    new Dictionary<string, string> { { "search", query } });
+                    new Dictionary<string, string> { { "search", query } },
+                    token);
             }
             catch
             {

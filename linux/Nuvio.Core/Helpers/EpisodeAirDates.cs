@@ -2,7 +2,7 @@ using System;
 using System.Globalization;
 using System.Text.RegularExpressions;
 
-namespace Nuvio.Core.Helpers
+namespace Nuvio.Helpers
 {
     /// <summary>
     /// Parses and formats episode release/air dates from addon metadata.

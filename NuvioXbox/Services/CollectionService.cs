@@ -25,6 +25,8 @@ namespace NuvioXbox.Services
         private List<NuvioCollection> _collections = new List<NuvioCollection>();
         private int _loadedProfile = -1;
         private bool _pulledThisProfile;
+        private int _pulledProfile = -1;
+        private DateTime _lastSuccessfulPullUtc = DateTime.MinValue;
         private DateTime _lastPullAttemptUtc = DateTime.MinValue;
 
         public event EventHandler CollectionsChanged;
@@ -84,6 +86,11 @@ namespace NuvioXbox.Services
             try
             {
                 int profile = ActiveProfile();
+                if (_pulledThisProfile && _pulledProfile == profile &&
+                    (DateTime.UtcNow - _lastSuccessfulPullUtc) < TimeSpan.FromSeconds(60))
+                {
+                    return true;
+                }
                 JArray raw = await NuvioAccountService.Instance.PullCollectionsRawAsync(profile);
                 if (raw == null) return false;
 
@@ -99,6 +106,8 @@ namespace NuvioXbox.Services
                     _collections = parsed;
                     _loadedProfile = profile;
                     _pulledThisProfile = true;
+                    _pulledProfile = profile;
+                    _lastSuccessfulPullUtc = DateTime.UtcNow;
                     await WriteCollectionsAsync(FileNameFor(profile), parsed);
                 }
                 finally
@@ -133,7 +142,6 @@ namespace NuvioXbox.Services
             try
             {
                 _loadedProfile = -1;
-                _pulledThisProfile = false;
                 _lastPullAttemptUtc = DateTime.MinValue;
             }
             finally
@@ -481,7 +489,7 @@ namespace NuvioXbox.Services
             try
             {
                 var folder = ApplicationData.Current.LocalFolder;
-                string json = JsonConvert.SerializeObject(collections ?? new List<NuvioCollection>(), Formatting.Indented);
+                string json = await Task.Run(() => JsonConvert.SerializeObject(collections ?? new List<NuvioCollection>(), Formatting.None));
                 string tempName = fileName + ".tmp";
                 var tempFile = await folder.CreateFileAsync(tempName, CreationCollisionOption.ReplaceExisting);
                 await FileIO.WriteTextAsync(tempFile, json);

@@ -77,7 +77,7 @@ namespace Nuvio.Core.Services
                     ["language"] = language,
                     ["page"] = "1"
                 };
-                var root = await TmdbGetAsync("/list/" + source.TmdbId.Value, query, apiKey);
+                var root = await TmdbGetAsync("/list/" + source.TmdbId.Value, query, apiKey).ConfigureAwait(false);
                 if (root?["items"] is JArray items)
                 {
                     foreach (JObject item in items.OfType<JObject>())
@@ -90,7 +90,7 @@ namespace Nuvio.Core.Services
             {
                 if (!source.TmdbId.HasValue) return null;
                 var query = new Dictionary<string, string> { ["language"] = language };
-                var root = await TmdbGetAsync("/collection/" + source.TmdbId.Value, query, apiKey);
+                var root = await TmdbGetAsync("/collection/" + source.TmdbId.Value, query, apiKey).ConfigureAwait(false);
                 if (root?["parts"] is JArray parts)
                 {
                     foreach (JObject item in parts.OfType<JObject>())
@@ -103,7 +103,7 @@ namespace Nuvio.Core.Services
             {
                 if (!source.TmdbId.HasValue) return null;
                 var query = new Dictionary<string, string> { ["language"] = language };
-                var root = await TmdbGetAsync("/person/" + source.TmdbId.Value + "/combined_credits", query, apiKey);
+                var root = await TmdbGetAsync("/person/" + source.TmdbId.Value + "/combined_credits", query, apiKey).ConfigureAwait(false);
                 var list = type == "DIRECTOR" ? root?["crew"] as JArray : root?["cast"] as JArray;
                 string wantedMedia = NormalizeMediaType(source.MediaType);
                 if (list != null)
@@ -124,7 +124,7 @@ namespace Nuvio.Core.Services
             else if (type == "COMPANY" || type == "NETWORK" || type == "DISCOVER")
             {
                 var query = BuildTmdbDiscoverQuery(source, type, media, language);
-                var root = await TmdbGetAsync("/discover/" + media, query, apiKey);
+                var root = await TmdbGetAsync("/discover/" + media, query, apiKey).ConfigureAwait(false);
                 if (root?["results"] is JArray results)
                 {
                     foreach (JObject item in results.OfType<JObject>())
@@ -356,7 +356,7 @@ namespace Nuvio.Core.Services
                 if (bearer) req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
                 using (var resp = await Http.SendAsync(req))
                 {
-                    string text = await resp.Content.ReadAsStringAsync();
+                    string text = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
                     if (!resp.IsSuccessStatusCode)
                     {
                         Log($"[collections] tmdb {path} HTTP {(int)resp.StatusCode}");
@@ -390,18 +390,18 @@ namespace Nuvio.Core.Services
                 + "/items/" + type + "?" + query;
 
             string token = SettingsService.Instance.Settings.TraktAccessToken?.Trim();
-            TraktResponse response = await TraktGetAsync(publicPath, clientId, null);
+            TraktResponse response = await TraktGetAsync(publicPath, clientId, null).ConfigureAwait(false);
             if (!response.Ok && !string.IsNullOrWhiteSpace(token))
             {
-                response = await TraktGetAsync(publicPath, clientId, token);
+                response = await TraktGetAsync(publicPath, clientId, token).ConfigureAwait(false);
                 if (!response.Ok && response.Status != 401)
-                    response = await TraktGetAsync(userPath, clientId, token);
+                    response = await TraktGetAsync(userPath, clientId, token).ConfigureAwait(false);
                 if (!response.Ok && response.Status == 401 && await TraktService.Instance.RefreshAccessTokenAsync())
                 {
                     token = SettingsService.Instance.Settings.TraktAccessToken?.Trim();
-                    response = await TraktGetAsync(publicPath, clientId, token);
+                    response = await TraktGetAsync(publicPath, clientId, token).ConfigureAwait(false);
                     if (!response.Ok)
-                        response = await TraktGetAsync(userPath, clientId, token);
+                        response = await TraktGetAsync(userPath, clientId, token).ConfigureAwait(false);
                 }
             }
             if (!response.Ok)
