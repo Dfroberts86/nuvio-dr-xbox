@@ -330,6 +330,24 @@ public static class RemoteImages
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Image, ImageHolder> Holders =
         new System.Runtime.CompilerServices.ConditionalWeakTable<Image, ImageHolder>();
 
+    private static readonly HashSet<Image> PendingLazy = new HashSet<Image>();
+    private static DispatcherTimer _lazyTimer;
+
+    private static void EnsureLazyTimer()
+    {
+        if (_lazyTimer != null) return;
+        _lazyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        _lazyTimer.Tick += (_, _) =>
+        {
+            try
+            {
+                foreach (var pending in PendingLazy.ToList()) TryLoadLazy(pending);
+                if (PendingLazy.Count == 0) _lazyTimer.Stop();
+            }
+            catch { }
+        };
+    }
+
     private static string CacheKey(string url, int targetWidth)
         => targetWidth > 0 ? url + "|" + targetWidth : url;
 
@@ -371,28 +389,45 @@ public static class RemoteImages
         if (!holder.Subscribed)
         {
             holder.Subscribed = true;
-            img.AttachedToVisualTree += (_, _) => TryLoadLazy(img);
+            img.AttachedToVisualTree += (_, _) => { PendingLazy.Add(img); EnsureLazyTimer(); _lazyTimer.Start(); TryLoadLazy(img); };
+            img.DetachedFromVisualTree += (_, _) => PendingLazy.Remove(img);
             img.EffectiveViewportChanged += (_, _) => TryLoadLazy(img);
         }
+        PendingLazy.Add(img);
+        EnsureLazyTimer();
+        _lazyTimer.Start();
         TryLoadLazy(img);
     }
 
     private static void TryLoadLazy(Image img)
     {
         var holder = Holders.GetOrCreateValue(img);
-        if (holder.LoadStarted || string.IsNullOrWhiteSpace(holder.Url)) return;
+        if (holder.LoadStarted || string.IsNullOrWhiteSpace(holder.Url))
+        {
+            PendingLazy.Remove(img);
+            return;
+        }
         try
         {
             var top = TopLevel.GetTopLevel(img);
             if (top == null) return;
-            if (img.Bounds.Width <= 0 || img.Bounds.Height <= 0) return;
+            // An Image with no Source yet arranges to 0x0 (centered in its cell),
+            // so fall back to explicit/DesiredSize for the visibility estimate.
+            double w = img.Bounds.Width > 0 ? img.Bounds.Width
+                : (img.Width > 0 ? img.Width : img.DesiredSize.Width);
+            double h = img.Bounds.Height > 0 ? img.Bounds.Height
+                : (img.Height > 0 ? img.Height : img.DesiredSize.Height);
+            if (w <= 0 || h <= 0) return;
             var origin = img.TranslatePoint(new Point(0, 0), top);
             if (origin == null) return;
-            var rect = new Rect(origin.Value.X - 240, origin.Value.Y - 240,
-                img.Bounds.Width + 480, img.Bounds.Height + 480);
+            // When Bounds is the zero-size centered rect, origin is the cell center.
+            double cx = img.Bounds.Width > 0 ? origin.Value.X : origin.Value.X - w / 2;
+            double cy = img.Bounds.Height > 0 ? origin.Value.Y : origin.Value.Y - h / 2;
+            var rect = new Rect(cx - 240, cy - 240, w + 480, h + 480);
             var viewport = new Rect(0, 0, top.ClientSize.Width, top.ClientSize.Height);
             if (!rect.Intersects(viewport)) return;
             holder.LoadStarted = true;
+            PendingLazy.Remove(img);
             _ = SetAsync(img, holder.Url, holder.TargetWidth, holder.Generation);
         }
         catch
@@ -517,7 +552,11 @@ public static class RemoteImages
                 try
                 {
                     var scaled = bmp.CreateScaledBitmap(new Avalonia.PixelSize(targetWidth, targetHeight));
-                    if (scaled != null) return scaled;
+                    if (scaled != null)
+                    {
+                        try { bmp.Dispose(); } catch { }
+                        return scaled;
+                    }
                 }
                 catch
                 {
