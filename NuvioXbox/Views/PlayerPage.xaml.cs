@@ -48,6 +48,12 @@ namespace NuvioXbox.Views
         public VideoEpisode Episode { get; set; }
     }
 
+    public sealed class DownloadedSubtitleFile
+    {
+        public string UriString { get; set; }
+        public string LocalPath { get; set; }
+    }
+
     public sealed partial class PlayerPage : Page
     {
         private PlayerNavigationArgs _args;
