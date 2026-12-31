@@ -7,7 +7,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>nuvio</AssemblyName>
     <RootNamespace>Nuvio.Linux</RootNamespace>
-    <Version>1.9.20.3</Version>
+    <Version>1.9.21</Version>
     <RollForward>Major</RollForward>
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
   </PropertyGroup>
@@ -15,6 +15,17 @@
     <PackageReference Include="Avalonia" Version="11.3.24" />
     <PackageReference Include="Avalonia.Desktop" Version="11.3.24" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.24" />
+    <PackageReference Include="QRCoder" Version="1.9.0" />
     <ProjectReference Include="..\Nuvio.Core\Nuvio.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="../../NuvioXbox/Assets/app_logo_mark.png" Link="Assets/app_logo_mark.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="../../NuvioXbox/Assets/app_logo_wordmark.png" Link="Assets/app_logo_wordmark.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
   </ItemGroup>
 </Project>

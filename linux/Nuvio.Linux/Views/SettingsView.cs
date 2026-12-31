@@ -2,8 +2,11 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using Nuvio.Core.Models;
 using Nuvio.Core.Services;
+using QRCoder;
 
 namespace Nuvio.Linux;
 
@@ -25,7 +28,17 @@ public sealed class SettingsView : UserControl
     private readonly TextBlock _accountStatus = Ui.Label("", 14, false, Ui.Muted);
     private readonly TextBlock _accountDetail = Ui.Label("", 13, false, Ui.Subtle);
     private readonly StackPanel _profilesPanel = new() { Spacing = 6 };
+    private Border _signInCard;
+    private Button _signInButton;
+    private Button _signOutButton;
+    private Button _syncButton;
+    private readonly Image _qrImage = new() { Width = 232, Height = 232, Stretch = Stretch.Uniform };
+    private readonly TextBlock _signInLink = Ui.Label("", 16, true, Ui.TextBrush);
+    private readonly TextBlock _signInCode = Ui.Label("", 42, true, Ui.Accent);
+    private readonly TextBlock _signInStatus = Ui.Label("Starting sign-in...", 13, false, Ui.Subtle);
     private readonly ComboBox _themeCombo = new() { MinWidth = 220 };
+    private Button _checkUpdatesButton;
+    private TextBlock _updateStatus;
     private readonly ComboBox _streamAddonLimitCombo = new() { MinWidth = 220 };
     private readonly ComboBox _homeCatalogLimitCombo = new() { MinWidth = 220 };
     private readonly TextBox _tmdbKeyBox = new() { Watermark = "TMDB API key (v3) or Read Access Token (v4)", PasswordChar = '*' };
@@ -37,6 +50,9 @@ public sealed class SettingsView : UserControl
     private readonly Dictionary<string, StackPanel> _panels = new();
     private string _activeCategory = "Account";
     private bool _signingIn;
+    private bool _loaded;
+    private CancellationTokenSource _signInCts;
+    private int _signInGeneration;
     private string _pendingTraktDeviceCode;
     private bool _suppressThemeEvent;
 
@@ -126,11 +142,26 @@ public sealed class SettingsView : UserControl
         SelectCategory(Categories.Any(c => c.Key == initialCategory) ? initialCategory : "Account");
         Loaded += (_, _) =>
         {
+            _loaded = true;
             BuildToggles();
             RefreshAccount();
             LoadIntegrationKeys();
             SelectCategory(_activeCategory);
         };
+        Unloaded += (_, _) =>
+        {
+            CancelSignIn();
+            NuvioAccountService.Instance.AccountChanged -= OnAccountChanged;
+        };
+        NuvioAccountService.Instance.AccountChanged += OnAccountChanged;
+    }
+
+    private void OnAccountChanged(object sender, EventArgs e)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_loaded) RefreshAccount();
+        });
     }
 
     private Button RailButton(string label, string key)
@@ -177,6 +208,20 @@ public sealed class SettingsView : UserControl
 
         Ui.Clear(_content);
         if (_panels.TryGetValue(_activeCategory, out var panelToAdd)) _content.Children.Add(panelToAdd);
+
+        if (_loaded)
+        {
+            if (_activeCategory == "Account")
+            {
+                RefreshAccount();
+                if (!NuvioAccountService.Instance.IsSignedIn && !_signingIn)
+                    _ = StartSignInAsync();
+            }
+            else
+            {
+                CancelSignIn();
+            }
+        }
     }
 
     private void BuildAccountPanel()
@@ -184,14 +229,70 @@ public sealed class SettingsView : UserControl
         _accountPanel.Children.Add(Ui.Label("Nuvio Account", 18, true));
         _accountPanel.Children.Add(_accountStatus);
         _accountPanel.Children.Add(_accountDetail);
+        _accountPanel.Children.Add(BuildSignInCard());
         var buttons = Ui.HRow();
-        buttons.Children.Add(Ui.Btn("Sign in with Nuvio (device code)", () => _ = StartSignInAsync(), primary: true));
-        buttons.Children.Add(Ui.Btn("Sign out", () => _ = SignOutAsync()));
-        buttons.Children.Add(Ui.Btn("Sync now", () => _ = SyncAsync()));
+        _signInButton = Ui.Btn("Sign in with QR code", () => _ = StartSignInAsync(), primary: true);
+        _signOutButton = Ui.Btn("Sign out", () => _ = SignOutAsync());
+        _syncButton = Ui.Btn("Sync now", () => _ = SyncAsync());
+        buttons.Children.Add(_signInButton);
+        buttons.Children.Add(_signOutButton);
+        buttons.Children.Add(_syncButton);
         _accountPanel.Children.Add(buttons);
         _accountPanel.Children.Add(Ui.Label("Profiles", 16, true));
         _accountPanel.Children.Add(_profilesPanel);
         _accountPanel.Children.Add(Ui.Label("Profiles, addons, collections and watch progress sync through your Nuvio account.", 13, false, Ui.Subtle));
+    }
+
+    private Border BuildSignInCard()
+    {
+        _qrImage.HorizontalAlignment = HorizontalAlignment.Left;
+        _qrImage.VerticalAlignment = VerticalAlignment.Top;
+        var qrBorder = new Border
+        {
+            Background = Brushes.White,
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(12),
+            Child = _qrImage,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top
+        };
+
+        var textCol = new StackPanel { Spacing = 8, MaxWidth = 560 };
+        textCol.Children.Add(Ui.Label("Sign in with your phone", 18, true));
+        textCol.Children.Add(Ui.Label(
+            "Scan the QR code, or open the link below and enter the code. Your profiles, addons, collections and watch progress will sync to this PC.",
+            13, false, Ui.Muted));
+        textCol.Children.Add(_signInLink);
+        textCol.Children.Add(_signInCode);
+        textCol.Children.Add(_signInStatus);
+        textCol.Children.Add(Ui.Btn("Get a new code", () => _ = StartSignInAsync(), width: 160));
+
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 24 };
+        Grid.SetColumn(qrBorder, 0);
+        Grid.SetColumn(textCol, 1);
+        grid.Children.Add(qrBorder);
+        grid.Children.Add(textCol);
+
+        _signInCard = Ui.Box(grid, Ui.Panel, new Thickness(20), 14, new Thickness(0, 4, 0, 8), Ui.Line);
+        _signInCard.IsVisible = false;
+        return _signInCard;
+    }
+
+    private static Bitmap CreateQrBitmap(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        try
+        {
+            using var generator = new QRCodeGenerator();
+            using var qrData = generator.CreateQrCode(text, QRCodeGenerator.ECCLevel.M);
+            byte[] png = new PngByteQRCode(qrData).GetGraphic(12);
+            using var stream = new MemoryStream(png);
+            return new Bitmap(stream);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private void BuildAppearancePanel()
@@ -306,11 +407,70 @@ public sealed class SettingsView : UserControl
 
     private void BuildAboutPanel()
     {
+        var wordmark = AppAssets.Wordmark;
+        if (wordmark != null)
+        {
+            _aboutPanel.Children.Add(new Image
+            {
+                Source = wordmark,
+                Height = 46,
+                Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 0, 0, 4)
+            });
+        }
         _aboutPanel.Children.Add(Ui.Label("About", 18, true));
         _aboutPanel.Children.Add(Ui.Label(
             $"Nuvio DR for Linux {AppInfo.Version}\n" +
             "Unofficial UWP/Linux port of NuvioTV by NuvioMedia (Android TV). GPL-3.0 — see LICENSE in the repository.",
             13, false, Ui.Subtle));
+        _checkUpdatesButton = Ui.Btn("Check for Updates", () => _ = CheckUpdatesAsync(), width: 180);
+        _checkUpdatesButton.HorizontalAlignment = HorizontalAlignment.Left;
+        _aboutPanel.Children.Add(_checkUpdatesButton);
+        _updateStatus = Ui.Label("", 13, false, Ui.Subtle);
+        var settings = SettingsService.Instance.Settings;
+        if (settings.LastUpdateCheckUtc != DateTimeOffset.MinValue)
+            _updateStatus.Text = $"Last checked for updates: {settings.LastUpdateCheckUtc.ToLocalTime():g}.";
+        _aboutPanel.Children.Add(_updateStatus);
+    }
+
+    private async Task CheckUpdatesAsync()
+    {
+        if (_checkUpdatesButton == null) return;
+        _checkUpdatesButton.IsEnabled = false;
+        if (_updateStatus != null) _updateStatus.Text = "Checking GitHub for the latest release…";
+        try
+        {
+            var info = await UpdateService.CheckAsync();
+            var settings = SettingsService.Instance.Settings;
+            settings.LastUpdateCheckUtc = DateTimeOffset.UtcNow;
+            await SettingsService.Instance.SaveSettingsAsync();
+
+            if (info != null && info.IsUpdateAvailable)
+            {
+                if (_updateStatus != null)
+                    _updateStatus.Text = $"Update available: {info.LatestVersionText} (you have {UpdateService.CurrentVersionText}).";
+                await _shell.ShowUpdateDialogAsync(info);
+            }
+            else if (info != null && !string.IsNullOrEmpty(info.LatestVersionText))
+            {
+                if (_updateStatus != null)
+                    _updateStatus.Text = $"You're up to date. Latest release: {info.LatestVersionText} · This build: {UpdateService.CurrentVersionText}.";
+            }
+            else if (_updateStatus != null)
+            {
+                _updateStatus.Text = "Couldn't check for updates. Check your connection and try again.";
+            }
+        }
+        catch
+        {
+            if (_updateStatus != null)
+                _updateStatus.Text = "Couldn't check for updates. Check your connection and try again.";
+        }
+        finally
+        {
+            if (_checkUpdatesButton != null) _checkUpdatesButton.IsEnabled = true;
+        }
     }
 
     private void LoadIntegrationKeys()
@@ -409,31 +569,61 @@ public sealed class SettingsView : UserControl
 
     private void AddToggle(string label, bool value, Action<bool> setter)
     {
-        Button button = null;
-        button = Ui.Btn($"{label}: {(value ? "On" : "Off")}", () =>
+        var text = Ui.Label(label, 14, true);
+        var toggle = new ToggleSwitch
         {
-            bool next = !(button.Content?.ToString()?.EndsWith("On") ?? false);
+            IsChecked = value,
+            OnContent = "On",
+            OffContent = "Off",
+            MinWidth = 0,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(12, 0, 0, 0)
+        };
+        toggle.IsCheckedChanged += async (_, _) =>
+        {
+            bool next = toggle.IsChecked == true;
             setter(next);
-            button.Content = $"{label}: {(next ? "On" : "Off")}";
-            _ = SettingsService.Instance.SaveSettingsAsync();
+            try { await SettingsService.Instance.SaveSettingsAsync(); } catch { }
+        };
+
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        Grid.SetColumn(text, 0);
+        Grid.SetColumn(toggle, 1);
+        row.Children.Add(text);
+        row.Children.Add(toggle);
+
+        _toggles.Children.Add(new Border
+        {
+            Width = 520,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Background = Ui.Card,
+            BorderBrush = Ui.Line,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(14, 8),
+            Child = row
         });
-        button.HorizontalAlignment = HorizontalAlignment.Stretch;
-        button.HorizontalContentAlignment = HorizontalAlignment.Left;
-        _toggles.Children.Add(button);
     }
 
     private void RefreshAccount()
     {
         var account = NuvioAccountService.Instance;
-        if (account.IsSignedIn)
+        bool signedIn = account.IsSignedIn;
+        if (_signInCard != null) _signInCard.IsVisible = !signedIn;
+        if (_signInButton != null) _signInButton.IsVisible = !signedIn;
+        if (_signOutButton != null) _signOutButton.IsVisible = signedIn;
+        if (_syncButton != null) _syncButton.IsVisible = signedIn;
+        if (signedIn)
         {
+            _qrImage.Source = null;
             _accountStatus.Text = $"Signed in{(string.IsNullOrWhiteSpace(account.Email) ? "" : " as " + account.Email)}";
             _accountDetail.Text = $"{account.Profiles.Count} profile(s); active profile {account.ActiveProfileIndex}.";
         }
         else
         {
             _accountStatus.Text = "Not signed in";
-            _accountDetail.Text = "Sign in to sync profiles, addons, collections and watch progress across devices.";
+            _accountDetail.Text = "Scan the QR code with your phone, or use the link and code below.";
         }
         Ui.Clear(_profilesPanel);
         if (account.IsSignedIn && account.Profiles.Count > 0)
@@ -443,7 +633,25 @@ public sealed class SettingsView : UserControl
             {
                 var captured = profile;
                 bool active = profile.ProfileIndex == account.ActiveProfileIndex;
-                row.Children.Add(Ui.Btn((active ? "● " : "") + profile.DisplayName, async () =>
+                var badge = new AvatarBadge(26, 12, Ui.Panel);
+                badge.Set(profile.Initial, profile.AvatarColorHex, profile.AvatarUrl, Ui.Accent);
+                var content = Ui.HRow(8);
+                content.Children.Add(badge);
+                content.Children.Add(Ui.Label((active ? "● " : "") + profile.DisplayName, 13, true, Brushes.White, wrap: false, maxLines: 1, trim: true));
+                var btn = new Button
+                {
+                    Content = content,
+                    Background = active ? Ui.Accent : Ui.Card,
+                    Foreground = Brushes.White,
+                    BorderBrush = active ? Ui.Accent : Ui.Line,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(10, 6),
+                    Margin = new Thickness(0, 0, 8, 8),
+                    Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand),
+                    VerticalContentAlignment = VerticalAlignment.Center
+                };
+                btn.Click += async (_, _) =>
                 {
                     try
                     {
@@ -455,33 +663,71 @@ public sealed class SettingsView : UserControl
                     {
                         _shell.ShowToast("Profile switch failed: " + ex.Message);
                     }
-                }, primary: active));
+                };
+                row.Children.Add(btn);
             }
             _profilesPanel.Children.Add(row);
         }
     }
 
+    private void CancelSignIn()
+    {
+        _signInGeneration++;
+        _signingIn = false;
+        try { _signInCts?.Cancel(); } catch { }
+        try { _signInCts?.Dispose(); } catch { }
+        _signInCts = null;
+    }
+
     private async Task StartSignInAsync()
     {
-        if (_signingIn) return;
+        if (NuvioAccountService.Instance.IsSignedIn) return;
+        CancelSignIn();
+        int generation = _signInGeneration;
+        var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        _signInCts = cts;
         _signingIn = true;
         try
         {
+            _signInCard.IsVisible = true;
+            _qrImage.Source = null;
+            _signInLink.Text = "";
+            _signInCode.Text = "";
+            _signInStatus.Text = "Starting sign-in...";
+
             var info = await NuvioAccountService.Instance.StartDeviceLoginAsync();
-            _accountStatus.Text = $"Go to {info.VerificationUrl} and enter code {info.UserCode}";
-            _accountDetail.Text = $"Or open {info.LinkUrl}";
-            using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+            if (generation != _signInGeneration) return;
+
+            string qrTarget = !string.IsNullOrWhiteSpace(info.VerificationUrl)
+                ? info.VerificationUrl
+                : info.LinkUrl;
+            _qrImage.Source = CreateQrBitmap(qrTarget);
+            _signInLink.Text = info.LinkUrl;
+            _signInCode.Text = info.UserCode;
+            _signInStatus.Text = "Waiting for approval on your phone...";
+
             await NuvioAccountService.Instance.WaitForDeviceLoginAsync(cts.Token);
-            _accountStatus.Text = "Signed in.";
+            if (generation != _signInGeneration) return;
+
+            _signInStatus.Text = "Signed in.";
             RefreshAccount();
+            _shell.ShowToast("Signed in to Nuvio");
+        }
+        catch (OperationCanceledException)
+        {
         }
         catch (Exception ex)
         {
-            _accountStatus.Text = "Sign-in failed: " + ex.Message;
+            if (generation == _signInGeneration)
+                _signInStatus.Text = "Sign-in failed: " + ex.Message;
         }
         finally
         {
-            _signingIn = false;
+            if (generation == _signInGeneration)
+            {
+                _signingIn = false;
+                if (ReferenceEquals(_signInCts, cts)) _signInCts = null;
+            }
         }
     }
 
@@ -489,6 +735,8 @@ public sealed class SettingsView : UserControl
     {
         try { await NuvioAccountService.Instance.SignOutAsync(); } catch { }
         RefreshAccount();
+        if (!NuvioAccountService.Instance.IsSignedIn && _activeCategory == "Account")
+            _ = StartSignInAsync();
     }
 
     private async Task SyncAsync()

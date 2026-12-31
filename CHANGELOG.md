@@ -2,6 +2,19 @@
 
 All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file.
 
+## [1.9.21] - 2026-12-30
+
+### Added
+- **Linux in-app updater**: Settings → About now has **Check for Updates**, and Home automatically checks GitHub once every 24 hours and shows an update prompt with the latest release notes. **Update Now** downloads the Linux package, verifies its SHA-256 checksum, installs it and restarts Nuvio. GitHub Actions now publishes `Nuvio-Linux-x64.tar.gz` and its `.sha256` with each tagged release.
+- **Linux Nuvio QR sign-in**: the Account page now shows a QR code, sign-in link, one-time code and **Get a new code**, matching the Xbox device-code flow.
+- **Linux profile pictures and startup sync**: profile avatars now display in the sidebar and Settings, and profiles, addons, watch progress and collections refresh on launch.
+- **Linux Xbox branding**: the original Nuvio DR mark/wordmark is used for the window and taskbar icon, sidebar branding, About page and installed desktop icon.
+
+### Fixed
+- **Linux Playback settings**: controls are now real toggle switches in compact left-aligned rows instead of full-width On/Off buttons.
+- **Linux Home hero**: matches the Xbox full-bleed hero layout with gradient scrim, metadata line and bottom-left actions.
+- **Linux sidebar profile**: shows the active profile's name next to its avatar.
+
 ## [1.9.20.3] - 2026-12-30
 
 ### Fixed

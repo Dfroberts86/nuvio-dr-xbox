@@ -14,10 +14,11 @@ if ! command -v mpv >/dev/null 2>&1; then
   exit 1
 fi
 
-PREFIX="${XDG_DATA_HOME:-$HOME/.local/share}/nuvio"
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+PREFIX="$DATA_HOME/nuvio"
 BIN_DIR="$HOME/.local/bin"
-APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-ICON_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
+APP_DIR="$DATA_HOME/applications"
+ICON_DIR="$DATA_HOME/icons/hicolor/512x512/apps"
 
 echo "Publishing Nuvio (linux-x64, framework-dependent)..."
 rm -rf "$PREFIX"
@@ -32,7 +33,8 @@ exec dotnet "$PREFIX/nuvio.dll" "\$@"
 EOF
 chmod 755 "$BIN_DIR/nuvio"
 cp "$ROOT/packaging/nuvio.desktop" "$APP_DIR/nuvio.desktop"
-cp "$ROOT/packaging/nuvio.svg" "$ICON_DIR/nuvio.svg"
+cp "$ROOT/packaging/nuvio.png" "$ICON_DIR/nuvio.png"
+rm -f "$DATA_HOME/icons/hicolor/scalable/apps/nuvio.svg"
 
 echo
 echo "Installed to $PREFIX"

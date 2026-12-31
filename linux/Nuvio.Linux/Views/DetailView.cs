@@ -18,7 +18,7 @@ public sealed class DetailView : UserControl
     private Dictionary<string, WatchProgressItem> _progressByNumber = new(StringComparer.OrdinalIgnoreCase);
     private int _selectedSeason;
 
-    private readonly Image _backdrop = new() { Height = 240, Stretch = Stretch.UniformToFill };
+    private readonly BackdropBanner _backdrop = new(260, 12);
     private readonly Image _poster = new() { Width = 150, Height = 225, Stretch = Stretch.UniformToFill };
     private readonly TextBlock _title = Ui.Label("", 32, true);
     private readonly TextBlock _metaLine = Ui.Label("", 14, true, Ui.Accent);
@@ -47,7 +47,7 @@ public sealed class DetailView : UserControl
         _episodeFilter.TextChanged += (_, _) => RenderEpisodes();
 
         var back = Ui.Btn("← Back", () => _shell.GoBack());
-        var backdropBorder = new Border { Height = 240, CornerRadius = new CornerRadius(12), ClipToBounds = true, Child = _backdrop };
+        var backdropBorder = _backdrop;
         var posterBorder = new Border
         {
             Width = 150,
@@ -104,7 +104,7 @@ public sealed class DetailView : UserControl
         _desc.Text = preview.Description ?? "";
         UpdateDescription();
         _metaLine.Text = BuildMetaLine(preview.Type, preview.ReleaseInfo, preview.ImdbRating, preview.Genres);
-        RemoteImages.Set(_backdrop, preview.DisplayBackdrop);
+        _backdrop.SetImage(preview.DisplayBackdrop);
         RemoteImages.Set(_poster, preview.Poster);
     }
 
@@ -156,7 +156,7 @@ public sealed class DetailView : UserControl
             _desc.Text = meta.Description ?? "";
             UpdateDescription();
             _metaLine.Text = BuildMetaLine(meta.Type, meta.ReleaseInfo, meta.ImdbRating, meta.Genres);
-            RemoteImages.Set(_backdrop, meta.DisplayBackdrop);
+            _backdrop.SetImage(meta.DisplayBackdrop);
             RemoteImages.Set(_poster, meta.Poster);
             BuildSeasons();
             UpdateButtons();

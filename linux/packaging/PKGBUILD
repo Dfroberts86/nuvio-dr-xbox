@@ -1,6 +1,6 @@
 # Maintainer: Dfroberts86
 pkgname=nuvio-dr-git
-pkgver=1.9.20.3
+pkgver=1.9.21
 pkgrel=1
 pkgdesc="Nuvio for Linux - Stremio addon streaming client (UWP/Linux port of NuvioTV)"
 arch=('x86_64')
@@ -17,7 +17,7 @@ sha256sums=('SKIP')
 
 pkgver() {
   cd "$srcdir/nuvio-dr-xbox"
-  printf "1.9.20.3.r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+  printf "1.9.21.r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
 }
 
 build() {
@@ -32,12 +32,12 @@ package() {
   install -d "$pkgdir/opt/nuvio" \
              "$pkgdir/usr/bin" \
              "$pkgdir/usr/share/applications" \
-             "$pkgdir/usr/share/icons/hicolor/scalable/apps"
+             "$pkgdir/usr/share/icons/hicolor/512x512/apps"
   cp -a "$srcdir/nuvio-out/." "$pkgdir/opt/nuvio/"
   install -Dm644 "$srcdir/nuvio-dr-xbox/linux/packaging/nuvio.desktop" \
     "$pkgdir/usr/share/applications/nuvio.desktop"
-  install -Dm644 "$srcdir/nuvio-dr-xbox/linux/packaging/nuvio.svg" \
-    "$pkgdir/usr/share/icons/hicolor/scalable/apps/nuvio.svg"
+  install -Dm644 "$srcdir/nuvio-dr-xbox/linux/packaging/nuvio.png" \
+    "$pkgdir/usr/share/icons/hicolor/512x512/apps/nuvio.png"
 
   cat > "$pkgdir/usr/bin/nuvio" <<'EOF'
 #!/bin/sh

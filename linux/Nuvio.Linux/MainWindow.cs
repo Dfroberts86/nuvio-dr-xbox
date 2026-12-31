@@ -28,7 +28,9 @@ public sealed class MainWindow : Window
     private readonly Border _railBorder;
     private readonly List<TextBlock> _railLabels = new();
     private readonly Dictionary<string, Button> _navButtons = new(StringComparer.OrdinalIgnoreCase);
-    private readonly TextBlock _profileInitial;
+    private readonly AvatarBadge _profileAvatar;
+    private TextBlock _profileLabel;
+    private Image _brandImage;
     private readonly TextBlock _hintText;
     private readonly Border _toastBorder;
     private readonly TextBlock _toastText;
@@ -39,6 +41,12 @@ public sealed class MainWindow : Window
     private bool _fullscreen;
     private bool _initializedChrome;
     private string _activeSection = "Home";
+    private bool _updatePromptShown;
+    private bool _updateCheckInFlight;
+    private bool _updateDialogOpen;
+    private Grid _rootGrid;
+    private Border _updateDialogOverlay;
+    private TaskCompletionSource<bool> _updateDialogTcs;
 
     public PlayerView ActivePlayer { get; set; }
 
@@ -52,8 +60,9 @@ public sealed class MainWindow : Window
         MinHeight = 600;
         Background = Ui.Bg;
         WindowState = WindowState.Maximized;
+        Icon = AppAssets.LoadWindowIcon();
 
-        _railBorder = BuildRail(out _profileInitial);
+        _railBorder = BuildRail(out _profileAvatar);
         Grid.SetColumn(_railBorder, 0);
 
         _hintText = Ui.Label("", 12, false, Ui.Subtle, wrap: false);
@@ -100,6 +109,7 @@ public sealed class MainWindow : Window
         root.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
         root.Children.Add(_railBorder);
         root.Children.Add(mainGrid);
+        _rootGrid = root;
         Content = root;
 
         _content.Content = new Border
@@ -137,26 +147,42 @@ public sealed class MainWindow : Window
                 P2PDiagnostics.LogException("[linux] startup init failed", ex);
             }
             ShowHome();
+            if (NuvioAccountService.Instance.IsSignedIn)
+                _ = SyncAccountAtStartupAsync();
         };
     }
 
-    private Border BuildRail(out TextBlock profileInitial)
+    private async Task SyncAccountAtStartupAsync()
     {
-        var profileText = Ui.Label("?", 12, true, Brushes.White, wrap: false);
-        profileText.HorizontalAlignment = HorizontalAlignment.Center;
-        profileText.VerticalAlignment = VerticalAlignment.Center;
-        var avatar = new Border
+        try
         {
-            Width = 24,
-            Height = 24,
-            CornerRadius = new CornerRadius(12),
-            Background = Ui.Accent,
-            Child = profileText
-        };
-        profileInitial = profileText;
+            var account = NuvioAccountService.Instance;
+            await account.PullProfilesAsync();
+            try { await account.PullProfileAddonsAsync(); } catch { }
+            try { await account.PullAndMergeWatchProgressAsync(); } catch { }
+            try { await CollectionService.Instance.ReloadForActiveProfileAsync(); } catch { }
+        }
+        catch (Exception ex)
+        {
+            P2PDiagnostics.LogException("[linux] startup account sync failed", ex);
+        }
+    }
+
+    private Border BuildRail(out AvatarBadge profileAvatar)
+    {
+        var avatar = new AvatarBadge(24, 12, Ui.Accent);
+        profileAvatar = avatar;
 
         var stack = new StackPanel { Spacing = 3 };
-        stack.Children.Add(RailButton("👤", "Profile", () => _ = OnProfileButtonAsync(), avatar, out _));
+        _brandImage = new Image
+        {
+            Height = 24,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Source = AppAssets.Mark
+        };
+        stack.Children.Add(_brandImage);
+        stack.Children.Add(RailButton("👤", "Profile", () => _ = OnProfileButtonAsync(), avatar, out _profileLabel));
         stack.Children.Add(new Border { Height = 1, Background = Ui.Line, Margin = new Thickness(6, 4, 6, 4) });
         stack.Children.Add(RegisterNav("Home", "⌂", ShowHome));
         stack.Children.Add(RegisterNav("Search", "⌕", () => ShowSearch()));
@@ -271,6 +297,13 @@ public sealed class MainWindow : Window
         _railBorder.IsVisible = true;
         _railBorder.Width = _sidebarExpanded ? 196 : 58;
         _sidebarColumn.Width = new GridLength(_sidebarExpanded ? 218 : 76);
+        if (_brandImage != null)
+        {
+            _brandImage.Source = _sidebarExpanded ? AppAssets.Wordmark : AppAssets.Mark;
+            _brandImage.Height = _sidebarExpanded ? 26 : 24;
+            _brandImage.HorizontalAlignment = _sidebarExpanded ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+            _brandImage.Margin = _sidebarExpanded ? new Thickness(8, 2, 0, 2) : new Thickness(0, 2, 0, 2);
+        }
     }
 
     private async Task OnProfileButtonAsync()
@@ -302,9 +335,16 @@ public sealed class MainWindow : Window
         {
             var account = NuvioAccountService.Instance;
             var profile = account.ActiveProfile;
-            _profileInitial.Text = profile != null && !string.IsNullOrWhiteSpace(profile.Initial)
+            string initial = profile != null && !string.IsNullOrWhiteSpace(profile.Initial)
                 ? profile.Initial
                 : (account.IsSignedIn ? "U" : "?");
+            _profileAvatar.Set(initial, profile?.AvatarColorHex, profile?.AvatarUrl, Ui.Accent);
+            if (_profileLabel != null)
+            {
+                _profileLabel.Text = profile != null && !string.IsNullOrWhiteSpace(profile.DisplayName)
+                    ? profile.DisplayName
+                    : "Profile";
+            }
         }
         catch { }
     }
@@ -412,6 +452,12 @@ public sealed class MainWindow : Window
         }
         if (e.Key == Key.Escape)
         {
+            if (_updateDialogOpen)
+            {
+                DismissUpdateDialog();
+                e.Handled = true;
+                return;
+            }
             if (ActivePlayer != null)
             {
                 ActivePlayer.HandleGamepad(GamepadAction.Back);
@@ -431,6 +477,11 @@ public sealed class MainWindow : Window
         {
             try
             {
+                if (_updateDialogOpen)
+                {
+                    if (action == GamepadAction.Back) DismissUpdateDialog();
+                    return;
+                }
                 if (ActivePlayer != null && ActivePlayer.HandleGamepad(action)) return;
                 switch (action)
                 {
@@ -473,7 +524,12 @@ public sealed class MainWindow : Window
         _hintText.Text = hints;
     }
 
-    public void ShowHome() => NavigateRoot(new HomeView(this));
+    public void ShowHome()
+    {
+        NavigateRoot(new HomeView(this));
+        _ = MaybePromptForUpdateAsync();
+    }
+
     public void ShowSearch() => NavigateRoot(new SearchView(this));
     public void ShowDiscover() => NavigateRoot(new DiscoverView(this));
     public void ShowLibrary() => NavigateRoot(new LibraryView(this));
@@ -550,6 +606,218 @@ public sealed class MainWindow : Window
         var player = new PlayerView(this, args);
         ActivePlayer = player;
         Navigate(player);
+    }
+
+    private async Task MaybePromptForUpdateAsync()
+    {
+        if (_updatePromptShown || _updateCheckInFlight) return;
+        var settings = SettingsService.Instance.Settings;
+        if (settings.LastUpdateCheckUtc != DateTimeOffset.MinValue &&
+            DateTimeOffset.UtcNow - settings.LastUpdateCheckUtc < TimeSpan.FromHours(24))
+            return;
+
+        _updateCheckInFlight = true;
+        P2PDiagnostics.Log("[update] check start");
+        try
+        {
+            var info = await UpdateService.CheckAsync();
+            P2PDiagnostics.Log(
+                $"[update] check done available={info?.IsUpdateAvailable} latest={info?.LatestVersionText} current={UpdateService.CurrentVersionText}");
+
+            settings.LastUpdateCheckUtc = DateTimeOffset.UtcNow;
+            await SettingsService.Instance.SaveSettingsAsync();
+
+            if (info == null || !info.IsUpdateAvailable) return;
+            if (string.Equals(settings.DismissedUpdateVersion, info.LatestVersionText, StringComparison.OrdinalIgnoreCase))
+            {
+                P2PDiagnostics.Log("[update] prompt skipped (dismissed version)");
+                return;
+            }
+            if (!(_current is HomeView) || ActivePlayer != null || _updateDialogOpen)
+            {
+                P2PDiagnostics.Log("[update] prompt skipped (not on Home or dialog open)");
+                return;
+            }
+
+            _updatePromptShown = true;
+            P2PDiagnostics.Log("[update] showing prompt");
+            bool opened = await ShowUpdateDialogAsync(info);
+            P2PDiagnostics.Log($"[update] prompt closed opened={opened}");
+            if (!opened)
+            {
+                settings.DismissedUpdateVersion = info.LatestVersionText;
+                await SettingsService.Instance.SaveSettingsAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            P2PDiagnostics.LogException("[update] check/prompt failed", ex);
+        }
+        finally
+        {
+            _updateCheckInFlight = false;
+        }
+    }
+
+    public async Task<bool> ShowUpdateDialogAsync(UpdateInfo info)
+    {
+        if (info == null || _updateDialogOpen || _rootGrid == null) return false;
+        _updateDialogOpen = true;
+        var tcs = new TaskCompletionSource<bool>();
+        _updateDialogTcs = tcs;
+
+        string notes = UpdateService.SanitizeReleaseNotes(info.ReleaseBody);
+        string releaseName = string.IsNullOrWhiteSpace(info.ReleaseName) ? "Nuvio DR" : info.ReleaseName;
+        bool canOpen = !string.IsNullOrWhiteSpace(info.ReleaseUrl);
+
+        var card = new StackPanel { Spacing = 14 };
+        card.Children.Add(Ui.Label("Update available", 26, true));
+        card.Children.Add(Ui.Label($"{releaseName} ({info.LatestVersionText}) is available.\nYou have {UpdateService.CurrentVersionText}.",
+            15, false, Ui.TextBrush));
+        if (!string.IsNullOrWhiteSpace(notes))
+        {
+            card.Children.Add(Ui.Label("What's new", 17, true, Ui.Accent));
+            var notesView = new ScrollViewer
+            {
+                Content = Ui.Label(notes, 13, false, Ui.Muted),
+                MaxHeight = 320,
+                HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto
+            };
+            card.Children.Add(notesView);
+        }
+        card.Children.Add(Ui.Label(canOpen
+            ? (info.HasLinuxAsset
+                ? "Update Now downloads the Linux build, verifies it, installs it and restarts Nuvio. You can also open the GitHub release page."
+                : "Open the GitHub release page to download the newest version.")
+            : "This release has no release page URL.", 13, false, Ui.Subtle));
+
+        var status = Ui.Label("", 13, false, Ui.Muted);
+        status.IsVisible = false;
+        card.Children.Add(status);
+
+        var later = Ui.Btn("Later", () => DismissUpdateDialog(), width: 110);
+        var releaseBtn = Ui.Btn(canOpen ? "Open Release Page" : "Close", () =>
+        {
+            if (canOpen) CompleteUpdateDialog(true);
+            else DismissUpdateDialog();
+        }, width: 180);
+        Button updateBtn = null;
+        if (info.HasLinuxAsset)
+        {
+            updateBtn = Ui.Btn("Update Now", () => _ = RunUpdateAsync(), primary: true, width: 150);
+        }
+        var buttons = Ui.HRow(6);
+        if (updateBtn != null) buttons.Children.Add(updateBtn);
+        buttons.Children.Add(releaseBtn);
+        buttons.Children.Add(later);
+        card.Children.Add(buttons);
+
+        async Task RunUpdateAsync()
+        {
+            if (updateBtn == null) return;
+            updateBtn.IsEnabled = false;
+            releaseBtn.IsEnabled = false;
+            later.IsEnabled = false;
+            status.IsVisible = true;
+            status.Foreground = Ui.Muted;
+            status.Text = "Preparing update...";
+            try
+            {
+                bool ok = await UpdateService.DownloadAndInstallAsync(info,
+                    msg => Dispatcher.UIThread.Post(() =>
+                    {
+                        if (!tcs.Task.IsCompleted) status.Text = msg ?? string.Empty;
+                    }));
+                if (tcs.Task.IsCompleted) return;
+                if (ok)
+                {
+                    status.Text = "Update installed. Restarting Nuvio...";
+                    updateBtn.Content = "Restarting...";
+                    await Task.Delay(800);
+                    UpdateService.RestartApp();
+                    return;
+                }
+                status.Foreground = Ui.Accent;
+                status.Text = "No Linux update package was available for this release.";
+            }
+            catch (Exception ex)
+            {
+                P2PDiagnostics.LogException("[update] install failed", ex);
+                if (!tcs.Task.IsCompleted)
+                {
+                    status.Foreground = Ui.Accent;
+                    status.Text = "Update failed: " + ex.Message;
+                }
+            }
+            if (!tcs.Task.IsCompleted)
+            {
+                updateBtn.IsEnabled = true;
+                releaseBtn.IsEnabled = true;
+                later.IsEnabled = true;
+            }
+        }
+
+        var cardBorder = new Border
+        {
+            Background = Ui.Panel,
+            BorderBrush = Ui.Line,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(16),
+            Padding = new Thickness(28),
+            MaxWidth = 720,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = card
+        };
+        var overlay = new Border
+        {
+            Background = new SolidColorBrush(Color.Parse("#CC000000")),
+            Child = cardBorder,
+            ZIndex = 100
+        };
+        Grid.SetColumn(overlay, 0);
+        Grid.SetColumnSpan(overlay, Math.Max(1, _rootGrid.ColumnDefinitions.Count));
+        _updateDialogOverlay = overlay;
+        _content.IsEnabled = false;
+        _railBorder.IsEnabled = false;
+        _rootGrid.Children.Add(overlay);
+        Dispatcher.UIThread.Post(() =>
+        {
+            try { (updateBtn ?? (canOpen ? releaseBtn : later)).Focus(); } catch { }
+        }, DispatcherPriority.Background);
+
+        bool result = await tcs.Task;
+        _updateDialogOpen = false;
+        if (ReferenceEquals(_updateDialogTcs, tcs)) _updateDialogTcs = null;
+        _content.IsEnabled = true;
+        _railBorder.IsEnabled = true;
+        if (result && canOpen)
+            await UpdateService.OpenReleasePageAsync(info.ReleaseUrl);
+        if (_content.Content is Control current) FocusNavigator.FocusFirst(current);
+        return result;
+    }
+
+    private void CompleteUpdateDialog(bool openRelease)
+    {
+        if (_updateDialogOverlay != null)
+        {
+            _rootGrid.Children.Remove(_updateDialogOverlay);
+            _updateDialogOverlay = null;
+        }
+        if (_updateDialogTcs != null && !_updateDialogTcs.Task.IsCompleted)
+            _updateDialogTcs.TrySetResult(openRelease);
+    }
+
+    private void DismissUpdateDialog()
+    {
+        if (_updateDialogOverlay != null)
+        {
+            _rootGrid.Children.Remove(_updateDialogOverlay);
+            _updateDialogOverlay = null;
+        }
+        if (_updateDialogTcs != null && !_updateDialogTcs.Task.IsCompleted)
+            _updateDialogTcs.TrySetResult(false);
     }
 
     public void ReturnToStreamsAndFallback(StreamItem failed)

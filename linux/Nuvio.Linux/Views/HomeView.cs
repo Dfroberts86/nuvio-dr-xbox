@@ -19,7 +19,8 @@ public sealed class HomeView : UserControl
     private readonly TextBlock _status;
     private readonly TextBlock _addonNotice = Ui.Label("", 12, false, Ui.Subtle, maxLines: 2, trim: true);
     private bool _skeletonsShown;
-    private readonly Image _heroImage = new() { Height = 220, Stretch = Stretch.UniformToFill };
+    private readonly Image _heroImage = new() { Stretch = Stretch.UniformToFill, Opacity = 0.65, IsHitTestVisible = false };
+    private readonly TextBlock _heroMeta;
     private readonly TextBlock _heroTitle;
     private readonly TextBlock _heroDesc;
     private readonly Button _heroPlay;
@@ -32,37 +33,69 @@ public sealed class HomeView : UserControl
     {
         _shell = shell;
         _status = Ui.Label("Loading catalogs...", 14, false, Ui.Muted);
-        _heroTitle = Ui.Label("Nuvio", 34, true, wrap: true, maxLines: 2);
-        _heroDesc = Ui.Label("Loading your Stremio catalogs...", 14, false, Ui.Muted, maxLines: 3, trim: true);
-        _heroPlay = Ui.Btn("Play", () => OpenHero(), primary: true, width: 120);
-        _heroDetails = Ui.Btn("More Info", () => OpenHero(), width: 120);
-        _refresh = Ui.Btn("Refresh", () => _ = LoadAsync(true));
+        _heroMeta = Ui.Label("FEATURED", 14, true, Ui.Accent);
+        _heroTitle = Ui.Label("Nuvio", 38, true, wrap: true, maxLines: 2);
+        _heroDesc = Ui.Label("Loading your Stremio catalogs...", 15, false,
+            new SolidColorBrush(Color.Parse("#FFCCCCCC")), maxLines: 3, trim: true);
+        _heroPlay = Ui.Btn("▶  Watch Now", OpenHero, primary: true, width: 180);
+        _heroDetails = Ui.Btn("More Info", OpenHero, width: 140);
+        _refresh = Ui.Btn("↻ Refresh", () => _ = LoadAsync(true), width: 140);
 
-        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        var title = Ui.Label("Home", 28, true);
-        Grid.SetColumn(title, 0);
-        Grid.SetColumn(_refresh, 1);
-        header.Children.Add(title);
-        header.Children.Add(_refresh);
-
-        var heroInfo = new StackPanel { Spacing = 10, Margin = new Thickness(18, 14, 18, 16) };
+        var heroInfo = new StackPanel
+        {
+            Spacing = 10,
+            MaxWidth = 620,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Bottom
+        };
+        heroInfo.Children.Add(_heroMeta);
         heroInfo.Children.Add(_heroTitle);
         heroInfo.Children.Add(_heroDesc);
-        var heroButtons = Ui.HRow();
+        var heroButtons = Ui.HRow(14);
+        heroButtons.Margin = new Thickness(0, 8, 0, 0);
         heroButtons.Children.Add(_heroPlay);
         heroButtons.Children.Add(_heroDetails);
+        heroButtons.Children.Add(_refresh);
         heroInfo.Children.Add(heroButtons);
 
-        var heroBorder = Ui.Box(new StackPanel
+        var heroContent = new Grid
         {
-            Children =
-            {
-                new Border { Height = 220, ClipToBounds = true, Child = _heroImage },
-                heroInfo
-            }
-        }, Ui.Panel, new Thickness(0), 14, new Thickness(0, 0, 0, 6), Ui.Line);
+            RowDefinitions = new RowDefinitions("*,Auto"),
+            Margin = new Thickness(36, 28, 36, 28)
+        };
+        Grid.SetRow(heroInfo, 1);
+        heroContent.Children.Add(heroInfo);
 
-        _root.Children.Add(header);
+        var heroGrid = new Grid();
+        heroGrid.Children.Add(_heroImage);
+        heroGrid.Children.Add(new Border
+        {
+            IsHitTestVisible = false,
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new RelativePoint(0, 0.5, RelativeUnit.Relative),
+                EndPoint = new RelativePoint(1, 0.5, RelativeUnit.Relative),
+                GradientStops =
+                {
+                    new GradientStop(Color.Parse("#EE0D0D0D"), 0.0),
+                    new GradientStop(Color.Parse("#BB0D0D0D"), 0.45),
+                    new GradientStop(Color.Parse("#220D0D0D"), 1.0)
+                }
+            }
+        });
+        heroGrid.Children.Add(heroContent);
+
+        var heroBorder = new Border
+        {
+            Height = 380,
+            CornerRadius = new CornerRadius(16),
+            ClipToBounds = true,
+            Background = new SolidColorBrush(Color.Parse("#FF241A1A")),
+            BorderBrush = new SolidColorBrush(Color.Parse("#22FFFFFF")),
+            BorderThickness = new Thickness(1),
+            Child = heroGrid
+        };
+
         _root.Children.Add(heroBorder);
         _root.Children.Add(_status);
         _root.Children.Add(_addonNotice);
@@ -426,6 +459,12 @@ public sealed class HomeView : UserControl
     private void SetHero(MetaPreview hero)
     {
         _heroItem = hero;
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(hero.ReleaseInfo)) parts.Add(hero.ReleaseInfo);
+        if (!string.IsNullOrWhiteSpace(hero.ImdbRating)) parts.Add("★ " + hero.ImdbRating);
+        if (!string.IsNullOrWhiteSpace(hero.DisplayGenres)) parts.Add(hero.DisplayGenres);
+        string fallbackType = string.IsNullOrWhiteSpace(hero.Type) ? "FEATURED" : hero.Type.ToUpperInvariant();
+        _heroMeta.Text = parts.Count > 0 ? string.Join("  •  ", parts) : fallbackType;
         _heroTitle.Text = string.IsNullOrWhiteSpace(hero.Name) ? "Featured" : hero.Name;
         _heroDesc.Text = string.IsNullOrWhiteSpace(hero.Description)
             ? "Ready to stream from your Stremio addons."

@@ -272,18 +272,15 @@ public static class RemoteImages
             img.Source = existing;
             return;
         }
-        _ = LoadAsync(img, clean);
+        _ = SetAsync(img, clean);
     }
 
-    private static async Task LoadAsync(Image img, string url)
+    private static async Task SetAsync(Image img, string url)
     {
         try
         {
-            var task = Cache.GetOrAdd(url, LoadCoreAsync);
-            var bmp = await task;
+            var bmp = await LoadAsync(url);
             if (bmp == null) return;
-            if (Done.Count > 400) Done.Clear();
-            Done[url] = bmp;
             Dispatcher.UIThread.Post(() =>
             {
                 try { img.Source = bmp; } catch { }
@@ -291,6 +288,26 @@ public static class RemoteImages
         }
         catch
         {
+        }
+    }
+
+    public static async Task<Bitmap> LoadAsync(string url)
+    {
+        string clean = ImageUrlHelper.SanitizeHttpUrl(url);
+        if (clean == null) return null;
+        if (Done.TryGetValue(clean, out var existing)) return existing;
+        try
+        {
+            var task = Cache.GetOrAdd(clean, LoadCoreAsync);
+            var bmp = await task;
+            if (bmp == null) return null;
+            if (Done.Count > 400) Done.Clear();
+            Done[clean] = bmp;
+            return bmp;
+        }
+        catch
+        {
+            return null;
         }
     }
 
@@ -302,6 +319,132 @@ public static class RemoteImages
             if (bytes == null || bytes.Length == 0) return null;
             using var ms = new MemoryStream(bytes);
             return new Bitmap(ms);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+}
+
+/// <summary>Full-bleed backdrop that shows the complete artwork (never cropped) with a dim ambient fill.</summary>
+public sealed class BackdropBanner : UserControl
+{
+    private readonly Image _ambient = new()
+    {
+        Stretch = Stretch.UniformToFill,
+        Opacity = 0.40,
+        IsHitTestVisible = false
+    };
+    private readonly Image _image = new()
+    {
+        Stretch = Stretch.Uniform,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+        IsHitTestVisible = false
+    };
+
+    public BackdropBanner(double height, double cornerRadius = 0)
+    {
+        Height = height;
+        var grid = new Grid { ClipToBounds = true };
+        grid.Children.Add(_ambient);
+        grid.Children.Add(new Border
+        {
+            Background = new SolidColorBrush(Color.Parse("#66000000")),
+            IsHitTestVisible = false
+        });
+        grid.Children.Add(_image);
+        Content = new Border
+        {
+            Height = height,
+            CornerRadius = new CornerRadius(cornerRadius),
+            ClipToBounds = true,
+            Background = Ui.Panel,
+            Child = grid
+        };
+    }
+
+    public void SetImage(string url)
+    {
+        _ambient.Source = null;
+        _image.Source = null;
+        if (string.IsNullOrWhiteSpace(url)) return;
+        RemoteImages.Set(_ambient, url);
+        RemoteImages.Set(_image, url);
+    }
+}
+
+/// <summary>Circular profile avatar with a coloured initial fallback while the picture loads/fails.</summary>
+public sealed class AvatarBadge : UserControl
+{
+    private readonly Border _circle;
+    private readonly TextBlock _initial;
+    private readonly Image _image;
+    private readonly IBrush _fallback;
+    private int _version;
+
+    public AvatarBadge(double size = 24, double fontSize = 12, IBrush fallbackBrush = null)
+    {
+        _fallback = fallbackBrush ?? Brushes.DimGray;
+        _initial = Ui.Label("?", fontSize, true, Brushes.White, wrap: false);
+        _initial.HorizontalAlignment = HorizontalAlignment.Center;
+        _initial.VerticalAlignment = VerticalAlignment.Center;
+        _image = new Image
+        {
+            Width = size,
+            Height = size,
+            Stretch = Stretch.UniformToFill,
+            IsVisible = false
+        };
+        var grid = new Grid();
+        grid.Children.Add(_initial);
+        grid.Children.Add(_image);
+        _circle = new Border
+        {
+            Width = size,
+            Height = size,
+            CornerRadius = new CornerRadius(size / 2),
+            ClipToBounds = true,
+            Background = _fallback,
+            Child = grid
+        };
+        Width = size;
+        Height = size;
+        Content = _circle;
+    }
+
+    public void Set(string initial, string colorHex, string avatarUrl, IBrush fallbackBrush = null)
+    {
+        int version = ++_version;
+        _initial.Text = string.IsNullOrWhiteSpace(initial) ? "?" : initial;
+        _initial.IsVisible = true;
+        _image.Source = null;
+        _image.IsVisible = false;
+        _circle.Background = BrushFromHex(colorHex) ?? fallbackBrush ?? _fallback;
+        if (!string.IsNullOrWhiteSpace(avatarUrl))
+            _ = LoadAsync(version, avatarUrl);
+    }
+
+    private async Task LoadAsync(int version, string url)
+    {
+        Bitmap bmp = await RemoteImages.LoadAsync(url);
+        if (bmp == null || version != _version) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (version != _version) return;
+            _image.Source = bmp;
+            _image.IsVisible = true;
+            _initial.IsVisible = false;
+        });
+    }
+
+    private static IBrush BrushFromHex(string hex)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(hex)) return null;
+            return new SolidColorBrush(Color.Parse(hex));
         }
         catch
         {
