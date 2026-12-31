@@ -25,6 +25,13 @@ namespace NuvioXbox.Views
             public override string ToString() => Label;
         }
 
+        private sealed class AddonLimitOption
+        {
+            public string Label { get; set; }
+            public int Value { get; set; }
+            public override string ToString() => Label;
+        }
+
         private bool _loading;
         private TraktDeviceCodeInfo _pendingDeviceCode;
         private static string _lastCategory = "Account";
@@ -60,6 +67,8 @@ namespace NuvioXbox.Views
                 AutoSwitchHdmiHdrToggle.IsOn = s.AutoSwitchHdmiHdr;
                 AutoPlayNextToggle.IsOn = s.AutoPlayNextEpisode;
                 AutoFallbackToggle.IsOn = s.AutoFallbackNextStream;
+                InitStreamAddonLimitCombo(s);
+                InitHomeCatalogLimitCombo(s);
                 BlurUnwatchedToggle.IsOn = s.BlurUnwatchedEpisodes;
                 EnableP2PToggle.IsOn = s.EnableP2PTorrentStreaming;
                 SeekSecondsBox.Text = s.SeekStepSeconds.ToString();
@@ -310,6 +319,64 @@ namespace NuvioXbox.Views
             SettingsService.Instance.Settings.AutoSkipOutro = AutoSkipOutroToggle.IsOn;
             SettingsService.Instance.Settings.TraktScrobblingEnabled = TraktScrobbleToggle.IsOn;
             await SettingsService.Instance.SaveSettingsAsync();
+        }
+
+        private void InitStreamAddonLimitCombo(AppSettings s)
+        {
+            var values = new[] { 10, 15, 20, 30, 40, 50, 75, 100, 0 };
+            var options = values.Select(v => new AddonLimitOption
+            {
+                Value = v,
+                Label = v == 0 ? "All Enabled Addons" : (v == 20 ? "20 (Default)" : v.ToString())
+            }).ToList();
+            int current = Math.Max(0, s.StreamAddonLimit);
+            if (!options.Any(o => o.Value == current))
+                options.Add(new AddonLimitOption
+                {
+                    Value = current,
+                    Label = current == 0 ? "All Enabled Addons" : current.ToString()
+                });
+            StreamAddonLimitCombo.ItemsSource = options;
+            StreamAddonLimitCombo.SelectedItem = options.First(o => o.Value == current);
+        }
+
+        private async void StreamAddonLimitCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_loading) return;
+            if (StreamAddonLimitCombo.SelectedItem is AddonLimitOption option)
+            {
+                SettingsService.Instance.Settings.StreamAddonLimit = option.Value;
+                await SettingsService.Instance.SaveSettingsAsync();
+            }
+        }
+
+        private void InitHomeCatalogLimitCombo(AppSettings s)
+        {
+            var values = new[] { 10, 20, 30, 40, 50, 75, 100, 0 };
+            var options = values.Select(v => new AddonLimitOption
+            {
+                Value = v,
+                Label = v == 0 ? "All Catalog Rows" : (v == 30 ? "30 (Default)" : v.ToString())
+            }).ToList();
+            int current = Math.Max(0, s.HomeCatalogLimit);
+            if (!options.Any(o => o.Value == current))
+                options.Add(new AddonLimitOption
+                {
+                    Value = current,
+                    Label = current == 0 ? "All Catalog Rows" : current.ToString()
+                });
+            HomeCatalogLimitCombo.ItemsSource = options;
+            HomeCatalogLimitCombo.SelectedItem = options.First(o => o.Value == current);
+        }
+
+        private async void HomeCatalogLimitCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_loading) return;
+            if (HomeCatalogLimitCombo.SelectedItem is AddonLimitOption option)
+            {
+                SettingsService.Instance.Settings.HomeCatalogLimit = option.Value;
+                await SettingsService.Instance.SaveSettingsAsync();
+            }
         }
 
         private void InitPreferredSubtitleCombo(AppSettings s)

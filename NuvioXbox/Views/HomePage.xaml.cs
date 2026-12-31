@@ -555,22 +555,29 @@ namespace NuvioXbox.Views
                     ?? new List<NuvioCollection>();
                 if (gen != _loadGeneration) return;
 
-                var catalogTasks = new List<Task<CatalogRow>>();
-
+                var homeSpecs = new List<(Addon Addon, AddonCatalogDescriptor Catalog)>();
                 foreach (var addon in addons.Where(a => a.Enabled))
                 {
                     // Multi-row catalog addons (e.g. Ultra MAX) mark Discover-only
                     // rows with showInHome=false / required extras; keep every
                     // Home-eligible catalog instead of silently dropping rows
                     // after the first four.
-                    var homeCatalogs = addon.Catalogs
-                        .Where(c => c.IsHomeRequestEligible());
-
-                    foreach (var cat in homeCatalogs)
+                    foreach (var cat in addon.Catalogs.Where(c => c.IsHomeRequestEligible()))
                     {
-                        catalogTasks.Add(FetchCatalogSafeAsync(addon, cat));
+                        homeSpecs.Add((addon, cat));
                     }
                 }
+
+                int homeLimit = SettingsService.Instance.Settings.HomeCatalogLimit;
+                if (homeLimit > 0)
+                {
+                    homeLimit = Math.Max(1, Math.Min(200, homeLimit));
+                    if (homeSpecs.Count > homeLimit)
+                        homeSpecs = homeSpecs.Take(homeLimit).ToList();
+                }
+                var catalogTasks = homeSpecs
+                    .Select(spec => FetchCatalogSafeAsync(spec.Addon, spec.Catalog))
+                    .ToList();
 
                 // If none of the enabled addons provide catalogs (e.g. only stream addons like Torrentio),
                 // automatically fall back to Cinemeta so Home always has Movies & Series catalogs.

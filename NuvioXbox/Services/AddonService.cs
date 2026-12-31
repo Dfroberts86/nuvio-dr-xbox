@@ -31,6 +31,7 @@ namespace NuvioXbox.Services
         private readonly ConcurrentDictionary<string, Lazy<Task<Addon>>> _manifestInFlight = new ConcurrentDictionary<string, Lazy<Task<Addon>>>(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentDictionary<string, DateTime> _manifestFailures = new ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentDictionary<string, string> _manifestErrors = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private static readonly TimeSpan ManifestFailureTtl = TimeSpan.FromMinutes(15);
 
         private AddonService()
         {
@@ -98,9 +99,20 @@ namespace NuvioXbox.Services
             // Negative-cache failures briefly: without this, every page
             // (Home, Discover, Search, streams, subtitles) re-fires a
             // request for every dead/slow addon, multiplying the load.
+            // The failure timestamp is persisted across launches so dead
+            // addons don't add 15s timeouts to every cold start.
+            if (!forceRefresh && !_manifestFailures.ContainsKey(baseUrl))
+            {
+                var diskFailure = await ReadManifestFailureAsync(baseUrl);
+                if (diskFailure != null)
+                {
+                    _manifestFailures[baseUrl] = diskFailure.FailedAtUtc;
+                    _manifestErrors[baseUrl] = diskFailure.Error ?? "manifest fetch failed";
+                }
+            }
             if (!forceRefresh &&
                 _manifestFailures.TryGetValue(baseUrl, out var failedAt) &&
-                (DateTime.UtcNow - failedAt) < TimeSpan.FromSeconds(60))
+                (DateTime.UtcNow - failedAt) < ManifestFailureTtl)
             {
                 if (_manifestErrors.TryGetValue(baseUrl, out var lastError))
                 {
@@ -157,6 +169,7 @@ namespace NuvioXbox.Services
                             _manifestFailures.TryRemove(baseUrl, out _);
                             _manifestErrors.TryRemove(baseUrl, out _);
                             var ignored = WriteManifestCacheAsync(baseUrl, json);
+                            var ignoredFailureDelete = DeleteManifestFailureAsync(baseUrl);
                             return addon;
                         }
                     }
@@ -166,6 +179,7 @@ namespace NuvioXbox.Services
                         P2PDiagnostics.Log($"[addon] manifest {reason} for {UrlShapeOf(baseUrl)}");
                         _manifestFailures[baseUrl] = DateTime.UtcNow;
                         _manifestErrors[baseUrl] = reason;
+                        var ignored = WriteManifestFailureAsync(baseUrl, reason);
                         return null;
                     }
                     catch (Exception ex)
@@ -174,6 +188,7 @@ namespace NuvioXbox.Services
                         P2PDiagnostics.Log($"[addon] manifest error for {UrlShapeOf(baseUrl)}: {ex.GetType().Name}: {reason}");
                         _manifestFailures[baseUrl] = DateTime.UtcNow;
                         _manifestErrors[baseUrl] = reason;
+                        var ignored = WriteManifestFailureAsync(baseUrl, reason);
                         return null;
                     }
                 }
@@ -188,6 +203,77 @@ namespace NuvioXbox.Services
         {
             public Addon Addon;
             public bool IsStale;
+        }
+
+        private sealed class DiskCachedFailure
+        {
+            public DateTime FailedAtUtc;
+            public string Error;
+        }
+
+        private static string ManifestFailureFileName(string baseUrl)
+        {
+            using (var sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(baseUrl.ToLowerInvariant()));
+                var sb = new StringBuilder("manifest_fail_");
+                for (int i = 0; i < 16; i++)
+                {
+                    sb.Append(hash[i].ToString("x2"));
+                }
+                sb.Append(".txt");
+                return sb.ToString();
+            }
+        }
+
+        private async Task<DiskCachedFailure> ReadManifestFailureAsync(string baseUrl)
+        {
+            try
+            {
+                var item = await ApplicationData.Current.LocalFolder.TryGetItemAsync(ManifestFailureFileName(baseUrl));
+                if (!(item is StorageFile file)) return null;
+                string text = await FileIO.ReadTextAsync(file);
+                if (string.IsNullOrWhiteSpace(text)) return null;
+                string[] lines = text.Split('\n', 2);
+                if (lines.Length == 0 || !long.TryParse(lines[0].Trim(), out long ticks)) return null;
+                DateTime failedAt = new DateTime(ticks, DateTimeKind.Utc);
+                if ((DateTime.UtcNow - failedAt) >= ManifestFailureTtl) return null;
+                return new DiskCachedFailure
+                {
+                    FailedAtUtc = failedAt,
+                    Error = lines.Length > 1 ? lines[1].Trim() : "manifest fetch failed"
+                };
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private async Task WriteManifestFailureAsync(string baseUrl, string reason)
+        {
+            try
+            {
+                var file = await ApplicationData.Current.LocalFolder.CreateFileAsync(
+                    ManifestFailureFileName(baseUrl), CreationCollisionOption.ReplaceExisting);
+                await FileIO.WriteTextAsync(file, DateTime.UtcNow.Ticks + "\n" + (reason ?? string.Empty));
+            }
+            catch
+            {
+            }
+        }
+
+        private async Task DeleteManifestFailureAsync(string baseUrl)
+        {
+            try
+            {
+                var item = await ApplicationData.Current.LocalFolder.TryGetItemAsync(ManifestFailureFileName(baseUrl));
+                if (item is StorageFile file)
+                    await file.DeleteAsync(StorageDeleteOption.PermanentDelete);
+            }
+            catch
+            {
+            }
         }
 
         private static string ManifestCacheFileName(string baseUrl)
@@ -419,6 +505,13 @@ namespace NuvioXbox.Services
             var enabledConfigs = SettingsService.Instance.Addons
                 .Where(c => c.Enabled)
                 .ToList();
+            enabledConfigs = SelectStreamConfigsForQuery(enabledConfigs, type, videoId);
+            try
+            {
+                P2PDiagnostics.Log(
+                    $"[streams] querying {enabledConfigs.Count} addon(s) (limit={SettingsService.Instance.Settings.StreamAddonLimit})");
+            }
+            catch { }
 
             var tasks = enabledConfigs.Select(async cfg =>
             {
@@ -531,6 +624,39 @@ namespace NuvioXbox.Services
 
             var results = await Task.WhenAll(tasks);
             return results.ToList();
+        }
+
+        private List<InstalledAddonConfig> SelectStreamConfigsForQuery(
+            List<InstalledAddonConfig> enabledConfigs, string type, string videoId)
+        {
+            int limit = SettingsService.Instance.Settings.StreamAddonLimit;
+            if (limit <= 0) return enabledConfigs;
+            limit = Math.Max(1, Math.Min(200, limit));
+            if (enabledConfigs.Count <= limit) return enabledConfigs;
+
+            var preferred = new List<InstalledAddonConfig>();
+            var fallback = new List<InstalledAddonConfig>();
+            foreach (var cfg in enabledConfigs)
+            {
+                string baseUrl = SettingsService.CanonicalizeAddonUrl(cfg.Url);
+                if (_manifestCache.TryGetValue(baseUrl, out var addon) && addon != null)
+                {
+                    // Skip manifests already known to be catalog/meta/subtitle-only.
+                    if (addon.Resources.Count > 0 && !addon.DeclaresResource("stream"))
+                        continue;
+                    preferred.Add(cfg);
+                }
+                else
+                {
+                    fallback.Add(cfg);
+                }
+            }
+
+            var selected = new List<InstalledAddonConfig>(limit);
+            selected.AddRange(preferred.Take(limit));
+            if (selected.Count < limit)
+                selected.AddRange(fallback.Take(limit - selected.Count));
+            return selected;
         }
 
         private async Task<List<StreamItem>> FetchInlineStreamsFromMetaAsync(

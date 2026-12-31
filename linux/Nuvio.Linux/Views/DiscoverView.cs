@@ -312,6 +312,8 @@ public sealed class DiscoverView : UserControl
         {
             if (gen == _loadGeneration)
             {
+                _hasMore = false;
+                _loadMoreBtn.IsVisible = false;
                 _status.IsVisible = true;
                 _status.Text = "Failed to load catalog: " + ex.Message;
             }

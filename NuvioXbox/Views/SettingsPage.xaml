@@ -131,6 +131,8 @@
 
                                 <TextBlock Text="Home" Style="{StaticResource SettingsSubHeaderStyle}" Margin="0,10,0,0" />
                                 <ToggleSwitch x:Name="BlurUnwatchedToggle" Header="Hide Unwatched Episode Thumbnails (Spoiler Protection)" Toggled="PlaybackOption_Changed" />
+                                <ComboBox x:Name="HomeCatalogLimitCombo" Header="Max Home Catalog Rows" MinWidth="260" SelectionChanged="HomeCatalogLimitCombo_SelectionChanged" />
+                                <TextBlock Text="Limits how many Home catalog rows are fetched and rendered. Lower is faster with large addon collections." Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -148,6 +150,8 @@
                                 <TextBlock Text="Stream Selection" Style="{StaticResource SettingsSubHeaderStyle}" Margin="0,10,0,0" />
                                 <ToggleSwitch x:Name="AutoPlayBestStreamToggle" Header="Auto-Play Best Stream" Toggled="PlaybackOption_Changed" />
                                 <ToggleSwitch x:Name="AutoFallbackToggle" Header="Auto-Fallback to Next Stream on Failure" Toggled="PlaybackOption_Changed" />
+                                <ComboBox x:Name="StreamAddonLimitCombo" Header="Max Stream Addons to Query" MinWidth="260" SelectionChanged="StreamAddonLimitCombo_SelectionChanged" />
+                                <TextBlock Text="Limits how many enabled addons are queried for streams. Lower is faster; addons known to provide streams are checked first." Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
 
                                 <TextBlock Text="Up Next" Style="{StaticResource SettingsSubHeaderStyle}" Margin="0,10,0,0" />
                                 <ToggleSwitch x:Name="AutoPlayNextToggle" Header="Autoplay Next Episode" Toggled="PlaybackOption_Changed" />

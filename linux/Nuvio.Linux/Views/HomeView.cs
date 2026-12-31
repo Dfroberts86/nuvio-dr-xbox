@@ -256,13 +256,23 @@ public sealed class HomeView : UserControl
             var collections = await CollectionService.Instance.GetCollectionsAsync(refresh);
             RenderCollections(collections);
             var tasks = new List<Task<CatalogRow>>();
+            var homeSpecs = new List<(Addon Addon, AddonCatalogDescriptor Catalog)>();
             foreach (var addon in addons.Where(a => a.Enabled))
             {
                 foreach (var cat in addon.Catalogs.Where(c => c.IsHomeRequestEligible()))
                 {
-                    tasks.Add(FetchCatalogAsync(addon, cat));
+                    homeSpecs.Add((addon, cat));
                 }
             }
+            int homeLimit = SettingsService.Instance.Settings.HomeCatalogLimit;
+            if (homeLimit > 0)
+            {
+                homeLimit = Math.Max(1, Math.Min(200, homeLimit));
+                if (homeSpecs.Count > homeLimit)
+                    homeSpecs = homeSpecs.Take(homeLimit).ToList();
+            }
+            foreach (var spec in homeSpecs)
+                tasks.Add(FetchCatalogAsync(spec.Addon, spec.Catalog));
             if (tasks.Count == 0)
             {
                 var fallback = await AddonService.Instance.GetFallbackCatalogAddonAsync();

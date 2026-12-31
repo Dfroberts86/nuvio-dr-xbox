@@ -45,9 +45,12 @@ namespace NuvioXbox.Views
             _pendingAutoFallback = true;
         }
 
+        private static string StreamCacheKey(string contentType, string videoId)
+            => $"{contentType}|{videoId}|{Math.Max(0, SettingsService.Instance.Settings.StreamAddonLimit)}";
+
         public static bool HasCachedStreams(string contentType, string videoId)
         {
-            string key = $"{contentType}|{videoId}";
+            string key = StreamCacheKey(contentType, videoId);
             return _streamCache.TryGetValue(key, out var cached)
                    && (DateTimeOffset.UtcNow - cached.CachedAtUtc) < StreamCacheTtl;
         }
@@ -55,7 +58,7 @@ namespace NuvioXbox.Views
         public static void CacheStreams(string contentType, string videoId, List<AddonStreamsGroup> groups)
         {
             if (groups == null || groups.Count == 0) return;
-            string key = $"{contentType}|{videoId}";
+            string key = StreamCacheKey(contentType, videoId);
             _streamCache[key] = new CachedStreamResult
             {
                 CachedAtUtc = DateTimeOffset.UtcNow,
@@ -191,7 +194,7 @@ namespace NuvioXbox.Views
             QualityFilterCombo.SelectedIndex = 0;
             _suppressFilters = false;
 
-            string cacheKey = $"{_args.ContentType}|{_args.VideoId}";
+            string cacheKey = StreamCacheKey(_args.ContentType, _args.VideoId);
             if (!forceRefreshManifests
                 && _streamCache.TryGetValue(cacheKey, out var cached)
                 && (DateTimeOffset.UtcNow - cached.CachedAtUtc) < StreamCacheTtl)
@@ -397,10 +400,12 @@ namespace NuvioXbox.Views
                     $"No streams for {_args.ContentType} / {_args.VideoId}. Per-addon results:"
                 };
                 var relevantGroups = _groups.Where(g => !g.IsSkippedNonStream).ToList();
-                foreach (var group in relevantGroups)
+                foreach (var group in relevantGroups.Take(5))
                 {
                     lines.Add($"- {group.AddonName}: {group.ErrorMessage ?? "no streams"}");
                 }
+                if (relevantGroups.Count > 5)
+                    lines.Add($"- ... and {relevantGroups.Count - 5} more addon(s)");
                 if (relevantGroups.Count == 0)
                 {
                     lines.Add("- No stream addons found. Add a stream addon under Addons.");
@@ -422,10 +427,30 @@ namespace NuvioXbox.Views
                 return;
             }
 
-            var parts = relevantGroups.Select(g =>
-                g.Streams.Count > 0
-                    ? $"{g.AddonName}: {g.Streams.Count} stream(s)"
-                    : $"{g.AddonName}: {g.ErrorMessage ?? "0 streams"}");
+            // Keep the summary compact: profiles with 100+ stream addons used to
+            // produce a huge wrapped wall of text that pushed the stream list off
+            // screen. Show the top contributors + failure counts only.
+            var streamingGroups = relevantGroups
+                .Where(g => g.Streams != null && g.Streams.Count > 0)
+                .OrderByDescending(g => g.Streams.Count)
+                .ToList();
+            var failedGroups = relevantGroups
+                .Where(g => g.Streams == null || g.Streams.Count == 0)
+                .ToList();
+
+            var parts = streamingGroups.Take(3)
+                .Select(g => $"{g.AddonName}: {g.Streams.Count} stream(s)")
+                .ToList();
+            if (streamingGroups.Count > 3)
+                parts.Add($"+{streamingGroups.Count - 3} more addon(s)");
+            int errorCount = failedGroups.Count(g => !string.IsNullOrWhiteSpace(g.ErrorMessage));
+            if (failedGroups.Count > 0)
+            {
+                parts.Add(errorCount > 0
+                    ? $"{failedGroups.Count} addon(s) had no streams ({errorCount} errored/timed out)"
+                    : $"{failedGroups.Count} addon(s) had no streams");
+            }
+
             AddonSummaryText.Text = $"Sorted: {_targetDisplayLabel}  •  " + string.Join("  •  ", parts);
             AddonSummaryText.Visibility = Visibility.Visible;
         }

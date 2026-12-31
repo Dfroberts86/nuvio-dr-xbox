@@ -31,6 +31,8 @@
                 Foreground="{StaticResource NuvioTextMutedBrush}"
                 FontSize="13"
                 TextWrapping="Wrap"
+                MaxLines="2"
+                TextTrimming="CharacterEllipsis"
                 Visibility="Collapsed" />
             <StackPanel x:Name="LoadingPanel" Orientation="Horizontal" Spacing="12" Visibility="Collapsed">
                 <ProgressRing IsActive="True" Width="22" Height="22" Foreground="{StaticResource NuvioAccentBrush}" />

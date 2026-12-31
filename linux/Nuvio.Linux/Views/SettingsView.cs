@@ -26,6 +26,8 @@ public sealed class SettingsView : UserControl
     private readonly TextBlock _accountDetail = Ui.Label("", 13, false, Ui.Subtle);
     private readonly StackPanel _profilesPanel = new() { Spacing = 6 };
     private readonly ComboBox _themeCombo = new() { MinWidth = 220 };
+    private readonly ComboBox _streamAddonLimitCombo = new() { MinWidth = 220 };
+    private readonly ComboBox _homeCatalogLimitCombo = new() { MinWidth = 220 };
     private readonly TextBox _tmdbKeyBox = new() { Watermark = "TMDB API key (v3) or Read Access Token (v4)", PasswordChar = '*' };
     private readonly TextBox _traktClientIdBox = new() { Watermark = "Trakt Client ID" };
     private readonly TextBox _traktSecretBox = new() { Watermark = "Trakt Client Secret", PasswordChar = '*' };
@@ -213,6 +215,62 @@ public sealed class SettingsView : UserControl
     {
         _playbackPanel.Children.Add(Ui.Label("Playback Options", 18, true));
         _playbackPanel.Children.Add(_toggles);
+        _playbackPanel.Children.Add(Ui.Label("Stream Selection", 16, true));
+        var s = SettingsService.Instance.Settings;
+        var limitOptions = new List<string>
+        {
+            "10", "15", "20 (Default)", "30", "40", "50", "75", "100", "All Enabled Addons"
+        };
+        int currentLimit = Math.Max(0, s.StreamAddonLimit);
+        string currentLabel = currentLimit == 0 ? "All Enabled Addons"
+            : (currentLimit == 20 ? "20 (Default)" : currentLimit.ToString());
+        if (!limitOptions.Contains(currentLabel)) limitOptions.Add(currentLabel);
+        _streamAddonLimitCombo.ItemsSource = limitOptions;
+        _streamAddonLimitCombo.SelectedItem = currentLabel;
+        _streamAddonLimitCombo.SelectionChanged += async (_, _) =>
+        {
+            if (_streamAddonLimitCombo.SelectedItem is not string label) return;
+            int value = label.StartsWith("All", StringComparison.OrdinalIgnoreCase)
+                ? 0
+                : (int.TryParse(label.Split(' ')[0], out var parsed) ? parsed : 20);
+            if (value == SettingsService.Instance.Settings.StreamAddonLimit) return;
+            SettingsService.Instance.Settings.StreamAddonLimit = value;
+            await SettingsService.Instance.SaveSettingsAsync();
+            _shell.ShowToast($"Stream addon limit: {(value == 0 ? "All" : value.ToString())}");
+        };
+        _playbackPanel.Children.Add(Ui.Label("Max Stream Addons to Query", 14, true));
+        _playbackPanel.Children.Add(_streamAddonLimitCombo);
+        _playbackPanel.Children.Add(Ui.Label(
+            "Limits how many enabled addons are queried for streams. Lower is faster; addons known to provide streams are checked first.",
+            13, false, Ui.Subtle));
+
+        var homeLimitOptions = new List<string>
+        {
+            "10", "20", "30 (Default)", "40", "50", "75", "100", "All Catalog Rows"
+        };
+        int currentHomeLimit = Math.Max(0, s.HomeCatalogLimit);
+        string currentHomeLabel = currentHomeLimit == 0 ? "All Catalog Rows"
+            : (currentHomeLimit == 30 ? "30 (Default)" : currentHomeLimit.ToString());
+        if (!homeLimitOptions.Contains(currentHomeLabel)) homeLimitOptions.Add(currentHomeLabel);
+        _homeCatalogLimitCombo.ItemsSource = homeLimitOptions;
+        _homeCatalogLimitCombo.SelectedItem = currentHomeLabel;
+        _homeCatalogLimitCombo.SelectionChanged += async (_, _) =>
+        {
+            if (_homeCatalogLimitCombo.SelectedItem is not string label) return;
+            int value = label.StartsWith("All", StringComparison.OrdinalIgnoreCase)
+                ? 0
+                : (int.TryParse(label.Split(' ')[0], out var parsed) ? parsed : 30);
+            if (value == SettingsService.Instance.Settings.HomeCatalogLimit) return;
+            SettingsService.Instance.Settings.HomeCatalogLimit = value;
+            await SettingsService.Instance.SaveSettingsAsync();
+            _shell.ShowToast($"Home catalog limit: {(value == 0 ? "All" : value.ToString())}");
+        };
+        _playbackPanel.Children.Add(Ui.Label("Max Home Catalog Rows", 14, true));
+        _playbackPanel.Children.Add(_homeCatalogLimitCombo);
+        _playbackPanel.Children.Add(Ui.Label(
+            "Limits how many Home catalog rows are fetched and rendered. Lower is faster with large addon collections.",
+            13, false, Ui.Subtle));
+
         _playbackPanel.Children.Add(Ui.Label("Linux Player", 18, true));
         _playbackPanel.Children.Add(Ui.Label(
             "Playback uses the external mpv window; Nuvio minimizes while mpv is active and restores when it closes.\n" +

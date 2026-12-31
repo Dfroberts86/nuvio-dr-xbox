@@ -17,6 +17,10 @@ namespace NuvioXbox.Views
         private DetailNavigationArgs _args;
         private Meta _meta;
         private List<IGrouping<int, VideoEpisode>> _seasonGroups = new List<IGrouping<int, VideoEpisode>>();
+        private Dictionary<string, WatchProgressItem> _progressByVideoId =
+            new Dictionary<string, WatchProgressItem>(StringComparer.OrdinalIgnoreCase);
+        private Dictionary<string, WatchProgressItem> _progressByNumber =
+            new Dictionary<string, WatchProgressItem>(StringComparer.OrdinalIgnoreCase);
         private bool _isActive;
         private string _posterUrl;
         private string _backdropUrl;
@@ -114,7 +118,7 @@ namespace NuvioXbox.Views
                 if (meta != null)
                 {
                     _meta = meta;
-                    RenderMeta(_meta);
+                    await RenderMetaAsync(_meta);
                 }
             }
             catch (Exception ex)
@@ -170,7 +174,7 @@ namespace NuvioXbox.Views
             }
         }
 
-        private void RenderMeta(Meta meta)
+        private async Task RenderMetaAsync(Meta meta)
         {
             if (!_isActive)
             {
@@ -201,6 +205,7 @@ namespace NuvioXbox.Views
             CreditsText.Text = string.Join("\n", credits);
 
             Services.P2PDiagnostics.Log("[detail] RenderMeta info/credits built");
+            RebuildProgressLookup(meta.Id);
             UpdateLibraryButton();
             Services.P2PDiagnostics.Log("[detail] RenderMeta library button updated");
             UpdateWatchedButton();
@@ -209,24 +214,25 @@ namespace NuvioXbox.Views
             VideoEpisode focusEpisode = null;
             if (meta.IsSeries && meta.Videos.Count > 0)
             {
+                EpisodesSection.Visibility = Visibility.Visible;
+                var videos = meta.Videos.ToList();
                 bool blurUnwatched = SettingsService.Instance.Settings.BlurUnwatchedEpisodes;
-                foreach (var ep in meta.Videos)
+                var progressSnapshot = SettingsService.Instance.WatchProgress
+                    .Where(p => p != null && string.Equals(p.ContentId, meta.Id, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+
+                // Long-running series can have hundreds/thousands of episodes;
+                // progress matching must not run on the UI thread or write a log
+                // line per episode.
+                var states = await Task.Run(() => ComputeEpisodeStates(videos, progressSnapshot, blurUnwatched));
+                if (!_isActive) return;
+                foreach (var state in states)
                 {
-                    Services.P2PDiagnostics.Log($"[detail] RenderMeta ep start id={ep.Id}");
-                    var prog = GetEpisodeProgress(ep);
-                    Services.P2PDiagnostics.Log(
-                        $"[detail] RenderMeta ep prog id={ep.Id} found={prog != null} pos={prog?.PositionMs} dur={prog?.DurationMs} s={prog?.Season} e={prog?.Episode}");
-                    if (prog != null)
-                    {
-                        ep.ProgressRatio = prog.ProgressRatio;
-                        Services.P2PDiagnostics.Log("[detail] RenderMeta ep ratio set");
-                        ep.IsWatched = prog.IsCompleted;
-                        Services.P2PDiagnostics.Log("[detail] RenderMeta ep watched set");
-                    }
-                    ep.HideThumbnailAsSpoiler = blurUnwatched && !ep.IsWatched && ep.ProgressRatio < 0.05;
-                    Services.P2PDiagnostics.Log("[detail] RenderMeta ep spoiler set");
+                    state.Episode.ProgressRatio = state.ProgressRatio;
+                    state.Episode.IsWatched = state.IsWatched;
+                    state.Episode.HideThumbnailAsSpoiler = state.HideSpoiler;
                 }
-                Services.P2PDiagnostics.Log("[detail] episode progress applied");
+                Services.P2PDiagnostics.Log($"[detail] episode progress applied count={states.Count}");
 
                 _seasonGroups = meta.Videos
                     .Where(v => (v.Season ?? 0) > 0)
@@ -262,7 +268,6 @@ namespace NuvioXbox.Views
                 }
                 Services.P2PDiagnostics.Log(
                     $"[detail] seasons/episodes set groups={_seasonGroups.Count} selected={selectedSeasonIdx}");
-                EpisodesSection.Visibility = Visibility.Visible;
                 PlayPrimaryButton.Content = GetPrimaryPlayLabel();
             }
             else
@@ -281,6 +286,63 @@ namespace NuvioXbox.Views
             }
             Services.P2PDiagnostics.Log("[detail] RenderMeta done");
             Services.P2PDiagnostics.LogMemory("[detail] RenderMeta done");
+        }
+
+        private static List<(VideoEpisode Episode, double ProgressRatio, bool IsWatched, bool HideSpoiler)>
+            ComputeEpisodeStates(List<VideoEpisode> videos, List<WatchProgressItem> progressSnapshot, bool blurUnwatched)
+        {
+            var byVideoId = new Dictionary<string, WatchProgressItem>(StringComparer.OrdinalIgnoreCase);
+            var byNumber = new Dictionary<string, WatchProgressItem>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in progressSnapshot)
+            {
+                if (p == null) continue;
+                if (!string.IsNullOrWhiteSpace(p.VideoId) && !byVideoId.ContainsKey(p.VideoId))
+                    byVideoId[p.VideoId] = p;
+                if (p.Season.HasValue && p.Episode.HasValue)
+                {
+                    string numKey = $"{p.Season.Value}|{p.Episode.Value}";
+                    if (!byNumber.ContainsKey(numKey)) byNumber[numKey] = p;
+                }
+            }
+
+            var states = new List<(VideoEpisode, double, bool, bool)>(videos.Count);
+            foreach (var ep in videos)
+            {
+                if (ep == null) continue;
+                WatchProgressItem prog = null;
+                if (!string.IsNullOrWhiteSpace(ep.Id))
+                    byVideoId.TryGetValue(ep.Id, out prog);
+                if (prog == null && ep.Season.HasValue && ep.Episode.HasValue)
+                    byNumber.TryGetValue($"{ep.Season.Value}|{ep.Episode.Value}", out prog);
+
+                double ratio = prog?.ProgressRatio ?? 0;
+                bool watched = prog?.IsCompleted == true;
+                bool spoiler = blurUnwatched && !watched && ratio < 0.05;
+                states.Add((ep, ratio, watched, spoiler));
+            }
+            return states;
+        }
+
+        private void RebuildProgressLookup(string contentId)
+        {
+            var byVideoId = new Dictionary<string, WatchProgressItem>(StringComparer.OrdinalIgnoreCase);
+            var byNumber = new Dictionary<string, WatchProgressItem>(StringComparer.OrdinalIgnoreCase);
+            if (!string.IsNullOrWhiteSpace(contentId))
+            {
+                foreach (var p in SettingsService.Instance.WatchProgress)
+                {
+                    if (p == null || !string.Equals(p.ContentId, contentId, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!string.IsNullOrWhiteSpace(p.VideoId) && !byVideoId.ContainsKey(p.VideoId))
+                        byVideoId[p.VideoId] = p;
+                    if (p.Season.HasValue && p.Episode.HasValue)
+                    {
+                        string numKey = $"{p.Season.Value}|{p.Episode.Value}";
+                        if (!byNumber.ContainsKey(numKey)) byNumber[numKey] = p;
+                    }
+                }
+            }
+            _progressByVideoId = byVideoId;
+            _progressByNumber = byNumber;
         }
 
         private async System.Threading.Tasks.Task FocusEpisodeAfterRender(VideoEpisode episode)
@@ -341,6 +403,7 @@ namespace NuvioXbox.Views
         private void RefreshEpisodeProgress()
         {
             if (_meta == null) return;
+            RebuildProgressLookup(_meta.Id);
             bool blurUnwatched = SettingsService.Instance.Settings.BlurUnwatchedEpisodes;
             foreach (var ep in _meta.Videos)
             {
@@ -501,13 +564,13 @@ namespace NuvioXbox.Views
         private WatchProgressItem GetEpisodeProgress(VideoEpisode ep)
         {
             if (ep == null || _meta == null) return null;
-            var byId = SettingsService.Instance.GetProgressForEpisode(_meta.Id, ep.Id);
-            if (byId != null) return byId;
+            if (!string.IsNullOrWhiteSpace(ep.Id) && _progressByVideoId.TryGetValue(ep.Id, out var byId))
+                return byId;
             // Synced progress from another device/addon may key episodes by
             // season/episode numbers rather than this addon's episode ids.
-            if (ep.Season.HasValue && ep.Episode.HasValue)
-                return SettingsService.Instance.GetProgressForEpisodeByNumber(
-                    _meta.Id, ep.Season.Value, ep.Episode.Value);
+            if (ep.Season.HasValue && ep.Episode.HasValue &&
+                _progressByNumber.TryGetValue($"{ep.Season.Value}|{ep.Episode.Value}", out var byNumber))
+                return byNumber;
             return null;
         }
 
@@ -729,6 +792,8 @@ namespace NuvioXbox.Views
 
             _meta = null;
             _seasonGroups = new List<IGrouping<int, VideoEpisode>>();
+            _progressByVideoId.Clear();
+            _progressByNumber.Clear();
 
             Services.P2PDiagnostics.LogMemory("[detail] leave cleared");
             Services.P2PDiagnostics.TrimMemoryIfUnderPressure("[detail] leave", includeMedium: true);

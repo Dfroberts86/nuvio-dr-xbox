@@ -14,6 +14,8 @@ public sealed class DetailView : UserControl
     private readonly DetailArgs _args;
     private Meta _meta;
     private List<IGrouping<int, VideoEpisode>> _seasons = new();
+    private Dictionary<string, WatchProgressItem> _progressByVideoId = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, WatchProgressItem> _progressByNumber = new(StringComparer.OrdinalIgnoreCase);
     private int _selectedSeason;
 
     private readonly Image _backdrop = new() { Height = 240, Stretch = Stretch.UniformToFill };
@@ -148,6 +150,7 @@ public sealed class DetailView : UserControl
                 return;
             }
             _meta = meta;
+            RebuildProgressLookup(meta.Id);
             _status.Text = "";
             _title.Text = meta.Name ?? "";
             _desc.Text = meta.Description ?? "";
@@ -310,13 +313,36 @@ public sealed class DetailView : UserControl
         }
     }
 
+    private void RebuildProgressLookup(string contentId)
+    {
+        var byVideoId = new Dictionary<string, WatchProgressItem>(StringComparer.OrdinalIgnoreCase);
+        var byNumber = new Dictionary<string, WatchProgressItem>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(contentId))
+        {
+            foreach (var p in SettingsService.Instance.WatchProgress)
+            {
+                if (p == null || !string.Equals(p.ContentId, contentId, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!string.IsNullOrWhiteSpace(p.VideoId) && !byVideoId.ContainsKey(p.VideoId))
+                    byVideoId[p.VideoId] = p;
+                if (p.Season.HasValue && p.Episode.HasValue)
+                {
+                    string key = $"{p.Season.Value}|{p.Episode.Value}";
+                    if (!byNumber.ContainsKey(key)) byNumber[key] = p;
+                }
+            }
+        }
+        _progressByVideoId = byVideoId;
+        _progressByNumber = byNumber;
+    }
+
     private WatchProgressItem GetEpisodeProgress(VideoEpisode ep)
     {
         if (ep == null || _meta == null) return null;
-        var byId = SettingsService.Instance.GetProgressForEpisode(_meta.Id, ep.Id);
-        if (byId != null) return byId;
-        if (ep.Season.HasValue && ep.Episode.HasValue)
-            return SettingsService.Instance.GetProgressForEpisodeByNumber(_meta.Id, ep.Season.Value, ep.Episode.Value);
+        if (!string.IsNullOrWhiteSpace(ep.Id) && _progressByVideoId.TryGetValue(ep.Id, out var byId))
+            return byId;
+        if (ep.Season.HasValue && ep.Episode.HasValue &&
+            _progressByNumber.TryGetValue($"{ep.Season.Value}|{ep.Episode.Value}", out var byNumber))
+            return byNumber;
         return null;
     }
 
@@ -495,6 +521,7 @@ public sealed class DetailView : UserControl
         try
         {
             await SettingsService.Instance.SetContentWatchedAsync(_meta, !IsFullyWatched());
+            RebuildProgressLookup(_meta.Id);
             RenderEpisodes();
             UpdateButtons();
             _shell.ShowToast(IsFullyWatched() ? "Marked watched" : "Marked unwatched");

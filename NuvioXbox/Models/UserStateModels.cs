@@ -132,6 +132,10 @@ namespace NuvioXbox.Models
         public bool BlurUnwatchedEpisodes { get; set; } = false;
         public bool EnableP2PTorrentStreaming { get; set; } = true;
         public bool AutoFallbackNextStream { get; set; } = true;
+        // Maximum number of enabled addons queried for a stream request (0 = all).
+        public int StreamAddonLimit { get; set; } = 20;
+        // Maximum number of Home catalog rows fetched/rendered (0 = all).
+        public int HomeCatalogLimit { get; set; } = 30;
         public int AudioDelayMs { get; set; } = 0;
         public Dictionary<string, int> SubtitleDelayMsByLanguage { get; set; } = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         public string SubtitleFontFamily { get; set; } = "Segoe UI";

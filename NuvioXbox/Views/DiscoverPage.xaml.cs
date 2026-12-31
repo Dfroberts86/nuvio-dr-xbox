@@ -189,8 +189,12 @@ namespace NuvioXbox.Views
                     if (!entry.Catalog.SupportsSkip) _hasMorePages = false;
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                // A failed page must not be retried forever when the addon has
+                // no more usable pages; the user can switch catalog/genre to reset.
+                _hasMorePages = false;
+                try { P2PDiagnostics.Log($"[discover] page load failed: {ex.Message}"); } catch { }
             }
             finally
             {

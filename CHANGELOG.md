@@ -2,6 +2,22 @@
 
 All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file.
 
+## [1.9.20] - 2026-12-30
+
+### Added
+- **Xbox Start/Menu title actions**: press Start/Menu (or right-click) on Home, Continue Watching, Search, Discover, and collection title cards to add/remove from Library; the Library menu now includes Mark as Watched/Unwatched, status changes, and Remove from Library.
+- **Configurable stream/Home limits**: Settings → Playback → Stream Selection → Max Stream Addons to Query (default 20), and Settings → Content Discovery → Home → Max Home Catalog Rows (default 30), making large addon collections load substantially faster.
+- **Track retention**: player remembers manual audio/subtitle selections (including external subtitles and Off) across Native ↔ VLC fallback and engine rebuilds.
+
+### Improved
+- **Xbox 4K/HDR**: enabled the `hevcPlayback` capability, unlocking 4K/HEVC, HDR10/Dolby Vision display modes, and the 3.25 GB memory allocation; display detection now includes SMPTE 2084; stream sorting matches display resolution before HDR/DV and shows the actual sort policy.
+- **Home & Details performance**: staged Home rehydration avoids return-to-Home crashes; Home catalog rows are bounded by the new limit; Details progress matching for long series runs off the UI thread with cached lookups.
+- **Stream results UI**: compact addon summary (top contributors + clearer “no streams / errored/timed out” counts) instead of a wall of addon statuses; failed Discover pages stop retrying.
+- **UI polish**: recent-search chips wrap correctly without overlap; profile avatars preload to remove the fallback flash; fixed mojibake labels; movie Details show Resume; player text buttons are no longer clipped.
+
+### Fixed
+- Recent-search errors are caught instead of crashing; playback errors return to the current episode's stream list on Back; stale manifest failures are cached for 15 minutes across restarts (Refresh/Reload retries); Linux/CachyOS parity for applicable changes and version bumped to 1.9.20.
+
 ## [1.9.19] - 2026-12-29
 
 ### Fixed

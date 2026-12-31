@@ -170,7 +170,16 @@ public sealed class StreamSelectionView : UserControl
         int idx = addonNames.FindIndex(n => string.Equals(n, currentAddon, StringComparison.OrdinalIgnoreCase));
         _addonFilter.SelectedIndex = idx >= 0 ? idx : 0;
         _suppressFilterEvents = false;
-        _summary.Text = _groupSummary.Count > 0 ? string.Join("  ·  ", _groupSummary.Values) : "";
+        var groupedStreams = _streams
+            .Where(s => !string.IsNullOrWhiteSpace(s.AddonName))
+            .GroupBy(s => s.AddonName, StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(g => g.Count())
+            .ToList();
+        var summaryParts = groupedStreams.Take(3).Select(g => $"{g.Key}: {g.Count()}").ToList();
+        if (groupedStreams.Count > 3) summaryParts.Add($"+{groupedStreams.Count - 3} more");
+        int errorAddons = _groupSummary.Values.Count(v => v.Contains("error", StringComparison.OrdinalIgnoreCase));
+        if (errorAddons > 0) summaryParts.Add($"{errorAddons} addon(s) errored/timed out");
+        _summary.Text = summaryParts.Count > 0 ? string.Join("  ·  ", summaryParts) : "";
         SortAndRender();
     }
 

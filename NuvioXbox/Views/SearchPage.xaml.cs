@@ -158,6 +158,12 @@ namespace NuvioXbox.Views
                         RecentSearchesPanel.Visibility = Visibility.Visible;
                 }
             }
+            catch (Exception ex)
+            {
+                EmptyStateText.Text = $"Search failed: {ex.Message}";
+                EmptyStateText.Visibility = Visibility.Visible;
+                try { P2PDiagnostics.Log($"[search] failed: {ex.Message}"); } catch { }
+            }
             finally
             {
                 SearchLoadingPanel.Visibility = Visibility.Collapsed;
