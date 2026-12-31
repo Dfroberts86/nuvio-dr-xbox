@@ -108,6 +108,7 @@
     <Compile Include="Services\NuvioAccountService.cs" />
     <Compile Include="Services\DebridService.cs" />
     <Compile Include="Services\SettingsService.cs" />
+    <Compile Include="Services\SubtitleAutoSync.cs" />
     <Compile Include="Services\RemoteManagerService.cs" />
     <Compile Include="Services\ThemeService.cs" />
     <Compile Include="Services\TraktService.cs" />

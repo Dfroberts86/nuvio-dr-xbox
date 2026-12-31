@@ -81,7 +81,7 @@ namespace NuvioXbox.Views
         private int _targetResolutionHeight = 1080;
         private bool _supportsHdr10;
         private bool _supportsDolbyVision;
-        private string _targetDisplayLabel = "1080p SDR";
+        private string _targetDisplayLabel = "Direct first, 1080p SDR";
         private string _preferredAddonName;
         private string _preferredBingeGroup;
 
@@ -386,12 +386,21 @@ namespace NuvioXbox.Views
             }
 
             var list = filtered.ToList();
-            int resultLimit = SettingsService.Instance.Settings.StreamResultLimit;
-            if (resultLimit > 0)
+            int perAddonLimit = Math.Max(0, SettingsService.Instance.Settings.StreamsPerAddonLimit);
+            if (perAddonLimit > 0)
             {
-                resultLimit = Math.Max(1, Math.Min(200, resultLimit));
-                if (list.Count > resultLimit)
-                    list = list.Take(resultLimit).ToList();
+                var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                var limited = new List<StreamItem>();
+                foreach (var stream in list)
+                {
+                    string key = string.IsNullOrWhiteSpace(stream.AddonName) ? "Unknown" : stream.AddonName;
+                    int count;
+                    counts.TryGetValue(key, out count);
+                    if (count >= perAddonLimit) continue;
+                    counts[key] = count + 1;
+                    limited.Add(stream);
+                }
+                list = limited;
             }
             StreamsList.ItemsSource = list;
             bool showEmpty = list.Count == 0 && (!_isLoading || _allStreams.Count > 0);
@@ -768,7 +777,7 @@ namespace NuvioXbox.Views
             string drLabel = _supportsDolbyVision
                 ? "Dolby Vision > HDR10 > SDR"
                 : "HDR10 > SDR (DV-only last)";
-            _targetDisplayLabel = $"{resLabel} first, then {drLabel}";
+            _targetDisplayLabel = $"Direct first, {resLabel} first, then {drLabel}";
         }
 
         private static int NormalizeResolutionTier(uint rawHeightPx)
@@ -836,10 +845,13 @@ namespace NuvioXbox.Views
         private List<StreamItem> SortStreamsForDisplay(IEnumerable<StreamItem> streams)
         {
             return streams
-                // Match the display resolution first; then prefer the stream
+                // Direct HTTP streams start immediately and do not depend on
+                // P2P peers, so prefer them over torrent/magnet sources.
+                .OrderBy(s => string.IsNullOrWhiteSpace(s.PlayableHttpUrl) ? 1 : 0)
+                // Match the display resolution next; then prefer the stream
                 // with the most seeders (P2P health), then HDR/DV and other
                 // tie-breakers within that resolution tier.
-                .OrderBy(s => GetResolutionBucket(s.ResolutionHeight))
+                .ThenBy(s => GetResolutionBucket(s.ResolutionHeight))
                 .ThenBy(s => GetResolutionTieBreaker(s.ResolutionHeight))
                 .ThenByDescending(s => s.SeedCount)
                 .ThenBy(s => GetDynamicRangePriority(s))
@@ -847,7 +859,6 @@ namespace NuvioXbox.Views
                     : (string.Equals(s.BehaviorHints?.BingeGroup, _preferredBingeGroup, StringComparison.Ordinal) ? 0 : 1))
                 .ThenBy(s => string.IsNullOrWhiteSpace(_preferredAddonName) ? 1
                     : (string.Equals(s.AddonName, _preferredAddonName, StringComparison.OrdinalIgnoreCase) ? 0 : 1))
-                .ThenByDescending(s => !string.IsNullOrWhiteSpace(s.PlayableHttpUrl))
                 .ToList();
         }
 

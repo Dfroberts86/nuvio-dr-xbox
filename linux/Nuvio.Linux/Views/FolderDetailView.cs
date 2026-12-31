@@ -164,14 +164,16 @@ public sealed class FolderDetailView : UserControl
         {
             var captured = item;
             string sub = string.IsNullOrWhiteSpace(item.ImdbRating) ? item.ReleaseInfo : $"{item.ImdbRating}  {item.ReleaseInfo}";
-            grid.Children.Add(Ui.PosterCard(item.Poster, item.Name, sub, () =>
+            var card = Ui.PosterCard(item.Poster, item.Name, sub, () =>
                 _shell.ShowDetail(new DetailArgs
                 {
                     Id = captured.Id,
                     Type = captured.Type,
                     AddonBaseUrl = captured.AddonBaseUrl,
                     Preview = captured
-                })));
+                }));
+            TitleContextMenus.AttachTitle(card, captured);
+            grid.Children.Add(card);
         }
         _itemsPanel.Children.Add(grid);
     }

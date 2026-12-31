@@ -161,51 +161,98 @@ public static class Ui
         return img;
     }
 
-    public static Control PosterCard(string posterUrl, string title, string subtitle, Action onClick,
+    public static Button PosterCard(string posterUrl, string title, string subtitle, Action onClick,
         double width = 170, double posterHeight = 250)
     {
-        var stack = new StackPanel { Width = width, Spacing = 5 };
+        var stack = new StackPanel { Width = width, Spacing = 7 };
         var border = new Border
         {
             Width = width,
             Height = posterHeight,
             Background = Card,
-            BorderBrush = Line,
+            BorderBrush = new SolidColorBrush(Color.Parse("#14FFFFFF")),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(12),
             ClipToBounds = true,
-            Child = new Grid
-            {
-                Children =
-                {
-                    new TextBlock
-                    {
-                        Text = "▶",
-                        FontSize = Math.Max(18, Math.Min(42, width * 0.18)),
-                        Foreground = new SolidColorBrush(Color.Parse("#44FFFFFF")),
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                        VerticalAlignment = VerticalAlignment.Center
-                    },
-                    Poster(posterUrl, width, posterHeight)
-                }
-            }
+            Child = Poster(posterUrl, width, posterHeight)
         };
         stack.Children.Add(border);
-        stack.Children.Add(Label(title, 13, true, maxLines: 2, trim: true));
+        stack.Children.Add(Label(title, 14, true, maxLines: 2, trim: true));
         if (!string.IsNullOrWhiteSpace(subtitle))
-            stack.Children.Add(Label(subtitle, 11, false, Subtle, maxLines: 1, trim: true));
+            stack.Children.Add(Label(subtitle, 12, false, Subtle, maxLines: 1, trim: true));
 
         var btn = new Button
         {
             Content = stack,
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
-            Padding = new Thickness(0),
-            Margin = new Thickness(0, 0, 12, 6),
+            Padding = new Thickness(12),
+            Margin = new Thickness(-12, -8, 0, 6),
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            CornerRadius = new CornerRadius(14),
             Cursor = new Cursor(StandardCursorType.Hand)
         };
         DecorateCard(btn, border, transparentBackground: true);
+        btn.Click += (_, _) => onClick?.Invoke();
+        return btn;
+    }
+
+    public static Button ContinueWatchingCard(WatchProgressItem item, Action onClick,
+        double width = 280, double imageHeight = 158)
+    {
+        var stack = new StackPanel { Width = width, Spacing = 7 };
+        var imageGrid = new Grid { Width = width, Height = imageHeight, ClipToBounds = true };
+        imageGrid.Children.Add(Poster(item.Backdrop ?? item.Poster, width, imageHeight));
+        var badge = new Border
+        {
+            Background = new SolidColorBrush(Color.Parse("#CC000000")),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(9, 4),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 10, 10, 0),
+            Child = Label(item.TimeLeftLabel, 11, true, Brushes.White, wrap: false)
+        };
+        imageGrid.Children.Add(badge);
+        var imageBorder = new Border
+        {
+            Width = width,
+            Height = imageHeight,
+            CornerRadius = new CornerRadius(12),
+            ClipToBounds = true,
+            Background = Card,
+            BorderBrush = new SolidColorBrush(Color.Parse("#14FFFFFF")),
+            BorderThickness = new Thickness(1),
+            Child = imageGrid
+        };
+        stack.Children.Add(imageBorder);
+        stack.Children.Add(new ProgressBar
+        {
+            Minimum = 0,
+            Maximum = 1,
+            Value = item.ProgressRatio,
+            Height = 3,
+            MinHeight = 3,
+            Foreground = Accent,
+            Background = new SolidColorBrush(Color.Parse("#22FFFFFF")),
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        });
+        stack.Children.Add(Label(item.Title, 15, true, maxLines: 1, trim: true));
+        if (!string.IsNullOrWhiteSpace(item.EpisodeLine))
+            stack.Children.Add(Label(item.EpisodeLine, 12, false, Subtle, maxLines: 2, trim: true));
+
+        var btn = new Button
+        {
+            Content = stack,
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(10),
+            Margin = new Thickness(-6, -6, 6, 4),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            CornerRadius = new CornerRadius(14),
+            Cursor = new Cursor(StandardCursorType.Hand)
+        };
+        DecorateCard(btn, imageBorder, transparentBackground: true);
         btn.Click += (_, _) => onClick?.Invoke();
         return btn;
     }

@@ -289,7 +289,8 @@ public sealed class DiscoverView : UserControl
                 if (string.IsNullOrWhiteSpace(item.Id) || !_shownKeys.Add(key)) continue;
                 added++;
                 var captured = item;
-                _grid.Children.Add(Ui.PosterCard(item.Poster, item.Name,
+                if (string.IsNullOrWhiteSpace(captured.AddonBaseUrl)) captured.AddonBaseUrl = row.AddonBaseUrl;
+                var card = Ui.PosterCard(item.Poster, item.Name,
                     string.IsNullOrWhiteSpace(item.ImdbRating) ? item.ReleaseInfo : $"★ {item.ImdbRating}  {item.ReleaseInfo}",
                     () => _shell.ShowDetail(new DetailArgs
                     {
@@ -297,7 +298,9 @@ public sealed class DiscoverView : UserControl
                         Type = captured.Type,
                         AddonBaseUrl = string.IsNullOrWhiteSpace(captured.AddonBaseUrl) ? row.AddonBaseUrl : captured.AddonBaseUrl,
                         Preview = captured
-                    })));
+                    }));
+                TitleContextMenus.AttachTitle(card, captured);
+                _grid.Children.Add(card);
             }
             _currentSkip += row.Items.Count;
             _hasMore = row.Items.Count > 0 && added > 0 && entry.Catalog.SupportsSkip;

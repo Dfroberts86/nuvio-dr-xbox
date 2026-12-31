@@ -216,7 +216,8 @@ public sealed class SearchView : UserControl
             foreach (var item in row.Items.Take(24))
             {
                 var captured = item;
-                rowPanel.Children.Add(Ui.PosterCard(item.Poster, item.Name,
+                if (string.IsNullOrWhiteSpace(captured.AddonBaseUrl)) captured.AddonBaseUrl = row.AddonBaseUrl;
+                var card = Ui.PosterCard(item.Poster, item.Name,
                     string.IsNullOrWhiteSpace(item.ImdbRating) ? item.ReleaseInfo : $"★ {item.ImdbRating}  {item.ReleaseInfo}",
                     () => _shell.ShowDetail(new DetailArgs
                     {
@@ -224,7 +225,9 @@ public sealed class SearchView : UserControl
                         Type = captured.Type,
                         AddonBaseUrl = string.IsNullOrWhiteSpace(captured.AddonBaseUrl) ? row.AddonBaseUrl : captured.AddonBaseUrl,
                         Preview = captured
-                    })));
+                    }));
+                TitleContextMenus.AttachTitle(card, captured);
+                rowPanel.Children.Add(card);
             }
             _results.Children.Add(Ui.HScroll(rowPanel));
         }

@@ -26,7 +26,12 @@ public sealed class StreamSelectionView : UserControl
     private bool _isResolving;
     private bool _allowAutoPlayBest;
     private bool _autoPlayTriggered;
+    private bool _hasLoadedOnce;
     private CancellationTokenSource _loadCts;
+    private int _targetResolutionHeight = 1080;
+    private bool _supportsHdr10;
+    private bool _supportsDolbyVision;
+    private string _targetDisplayLabel = "1080p first, then HDR10 > SDR (DV-only last)";
 
     public StreamSelectionView(MainWindow shell, StreamArgs args)
     {
@@ -51,7 +56,7 @@ public sealed class StreamSelectionView : UserControl
         _addonFilter.SelectedIndex = 0;
         _qualityFilter.ItemsSource = new List<string> { "All Qualities", "4K", "1440p", "1080p", "720p", "480p" };
         _qualityFilter.SelectedIndex = 0;
-        _sortCombo.ItemsSource = new List<string> { "Best (HDR-aware)", "Seeders", "Resolution", "Direct first" };
+        _sortCombo.ItemsSource = new List<string> { "Best (Direct first)", "Seeders", "Resolution", "Direct first" };
         _sortCombo.SelectedIndex = 0;
         _suppressFilterEvents = false;
         _addonFilter.SelectionChanged += (_, _) => { if (!_suppressFilterEvents) SortAndRender(); };
@@ -82,7 +87,58 @@ public sealed class StreamSelectionView : UserControl
         content.Children.Add(_resolvingOverlay);
         Content = Ui.PageScroll(content);
 
-        Loaded += (_, _) => _ = LoadStreamsAsync(false);
+        Loaded += (_, _) =>
+        {
+            DetectDisplayOutputTarget();
+            if (_hasLoadedOnce) return;
+            _hasLoadedOnce = true;
+            _ = LoadStreamsAsync(false);
+        };
+    }
+
+    private void DetectDisplayOutputTarget()
+    {
+        uint rawHeightPx = 0;
+        try
+        {
+            var top = TopLevel.GetTopLevel(this);
+            var screen = top?.Screens?.ScreenFromVisual(this) ?? top?.Screens?.Primary;
+            if (screen != null && screen.Bounds.Height > 0)
+                rawHeightPx = (uint)screen.Bounds.Height;
+        }
+        catch
+        {
+        }
+
+        if (rawHeightPx == 0) rawHeightPx = 1080;
+        _targetResolutionHeight = NormalizeResolutionTier(rawHeightPx);
+
+        // Linux desktop has no reliable HDMI HDR/DV capability API through
+        // Avalonia. Respect the user's HDR preference and treat the output as
+        // HDR10-capable when enabled; Dolby Vision-only streams stay demoted
+        // unless the stream also carries HDR10. This mirrors the Xbox fallback
+        // used on displays without Dolby Vision.
+        bool hdrEnabled = SettingsService.Instance.Settings.AutoSwitchHdmiHdr;
+        _supportsHdr10 = hdrEnabled;
+        _supportsDolbyVision = false;
+
+        string resLabel = _targetResolutionHeight == 2160 ? "4K" : $"{_targetResolutionHeight}p";
+        string drLabel = _supportsDolbyVision
+            ? "Dolby Vision > HDR10 > SDR"
+            : "HDR10 > SDR (DV-only last)";
+        _targetDisplayLabel = $"Direct first  ·  {resLabel} first, then {drLabel}";
+        P2PDiagnostics.Log(
+            $"[linux] stream sort target={_targetResolutionHeight} hdr10={_supportsHdr10} dv={_supportsDolbyVision}");
+    }
+
+    private static int NormalizeResolutionTier(uint rawHeightPx)
+    {
+        if (rawHeightPx >= 2000) return 2160;
+        if (rawHeightPx >= 1350) return 1440;
+        if (rawHeightPx >= 1000) return 1080;
+        if (rawHeightPx >= 700) return 720;
+        if (rawHeightPx > 0) return 480;
+        return 1080;
     }
 
     private void SetBusy(string message)
@@ -103,7 +159,7 @@ public sealed class StreamSelectionView : UserControl
         Ui.Clear(_list);
         _status.Text = "Querying stream addons...";
         _autoPlayTriggered = false;
-        _allowAutoPlayBest = SettingsService.Instance.Settings.AutoPlayBestStream;
+        _allowAutoPlayBest = SettingsService.Instance.Settings.AutoPlayBestStream || _args.AutoPlayBest;
 
         try
         {
@@ -118,7 +174,10 @@ public sealed class StreamSelectionView : UserControl
 
             // Make sure all streams are shown and sorted with the latest list.
             SortAndRender();
-            _status.Text = _streams.Count > 0 ? $"{_streams.Count} stream(s)" : "No streams found.";
+            int perAddon = Math.Max(0, SettingsService.Instance.Settings.StreamsPerAddonLimit);
+            _status.Text = _streams.Count > 0
+                ? $"{_streams.Count} stream(s)  •  {(perAddon > 0 ? $"up to {perAddon} per addon" : "all per addon")}  •  sorted: {_targetDisplayLabel}"
+                : "No streams found.";
 
             if (_allowAutoPlayBest && !_autoPlayTriggered)
             {
@@ -126,6 +185,8 @@ public sealed class StreamSelectionView : UserControl
                 if (best != null)
                 {
                     _autoPlayTriggered = true;
+                    _allowAutoPlayBest = false;
+                    if (_args != null) _args.AutoPlayBest = false;
                     await LaunchStreamAsync(best);
                 }
             }
@@ -183,44 +244,106 @@ public sealed class StreamSelectionView : UserControl
         SortAndRender();
     }
 
-    private static int DynamicRangeRank(StreamItem s)
+    private int GetResolutionBucket(int streamHeight)
     {
-        if (!SettingsService.Instance.Settings.AutoSwitchHdmiHdr) return 3;
-        if (s.HasDolbyVision) return 0;
-        if (s.HasHdr10) return 1;
+        if (streamHeight == _targetResolutionHeight) return 0; // Exact match first
+        if (streamHeight > 0 && streamHeight < _targetResolutionHeight) return 1; // Lower resolutions next
+        if (streamHeight > _targetResolutionHeight) return 2; // Higher-than-output resolutions
+        return 3; // Unknown resolution last
+    }
+
+    private int GetResolutionTieBreaker(int streamHeight)
+    {
+        if (streamHeight > 0 && streamHeight < _targetResolutionHeight)
+            return -streamHeight; // Highest lower resolution first
+        if (streamHeight > _targetResolutionHeight)
+            return streamHeight; // Closest above output first
+        return 0;
+    }
+
+    private int GetDynamicRangePriority(StreamItem s)
+    {
+        bool hasDv = s.HasDolbyVision;
+        bool hasHdr = s.HasHdr10;
+        bool isSdr = !hasDv && !hasHdr;
+
+        if (_supportsDolbyVision)
+        {
+            if (hasDv) return 0;   // Dolby Vision (including DV+HDR hybrids)
+            if (hasHdr) return 1;  // HDR10
+            return 2;              // SDR
+        }
+
+        if (_supportsHdr10)
+        {
+            if (hasHdr) return 0;  // HDR10 (including DV+HDR hybrids with HDR10 fallback)
+            if (isSdr) return 1;   // SDR
+            return 2;              // Dolby Vision-only (demoted to avoid bad colours)
+        }
+
+        // SDR/unknown display: HDR10 tone-maps safely, DV-only is risky.
+        if (hasHdr) return 0;
+        if (isSdr) return 1;
         return 2;
     }
 
-    private static int CompareBest(StreamItem a, StreamItem b)
+    private static int SourcePriority(StreamItem s)
     {
-        int c = DynamicRangeRank(a).CompareTo(DynamicRangeRank(b));
+        // Direct HTTP links start immediately and do not depend on P2P peers.
+        return string.IsNullOrWhiteSpace(s?.PlayableHttpUrl) ? 1 : 0;
+    }
+
+    private int CompareBest(StreamItem a, StreamItem b)
+    {
+        // Direct streams are always preferred over P2P/torrent sources.
+        int c = SourcePriority(a).CompareTo(SourcePriority(b));
         if (c != 0) return c;
-        c = string.IsNullOrWhiteSpace(b.PlayableHttpUrl).CompareTo(string.IsNullOrWhiteSpace(a.PlayableHttpUrl));
+        c = GetResolutionBucket(a.ResolutionHeight).CompareTo(GetResolutionBucket(b.ResolutionHeight));
+        if (c != 0) return c;
+        c = GetResolutionTieBreaker(a.ResolutionHeight).CompareTo(GetResolutionTieBreaker(b.ResolutionHeight));
         if (c != 0) return c;
         c = b.SeedCount.CompareTo(a.SeedCount);
         if (c != 0) return c;
-        c = b.ResolutionHeight.CompareTo(a.ResolutionHeight);
+        c = GetDynamicRangePriority(a).CompareTo(GetDynamicRangePriority(b));
         if (c != 0) return c;
-        return string.Compare(a.AddonName, b.AddonName, StringComparison.OrdinalIgnoreCase);
+        c = PreferredBingeRank(a).CompareTo(PreferredBingeRank(b));
+        if (c != 0) return c;
+        c = PreferredAddonRank(a).CompareTo(PreferredAddonRank(b));
+        if (c != 0) return c;
+        c = string.Compare(a.AddonName, b.AddonName, StringComparison.OrdinalIgnoreCase);
+        if (c != 0) return c;
+        return string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static int CompareSeeders(StreamItem a, StreamItem b)
+    private int PreferredBingeRank(StreamItem s)
+    {
+        if (string.IsNullOrWhiteSpace(_args?.PreferredBingeGroup)) return 1;
+        return string.Equals(s.BehaviorHints?.BingeGroup, _args.PreferredBingeGroup, StringComparison.Ordinal) ? 0 : 1;
+    }
+
+    private int PreferredAddonRank(StreamItem s)
+    {
+        if (string.IsNullOrWhiteSpace(_args?.PreferredAddonName)) return 1;
+        return string.Equals(s.AddonName, _args.PreferredAddonName, StringComparison.OrdinalIgnoreCase) ? 0 : 1;
+    }
+
+    private int CompareSeeders(StreamItem a, StreamItem b)
     {
         int c = b.SeedCount.CompareTo(a.SeedCount);
         if (c != 0) return c;
         return CompareBest(a, b);
     }
 
-    private static int CompareResolution(StreamItem a, StreamItem b)
+    private int CompareResolution(StreamItem a, StreamItem b)
     {
         int c = b.ResolutionHeight.CompareTo(a.ResolutionHeight);
         if (c != 0) return c;
         return CompareBest(a, b);
     }
 
-    private static int CompareDirect(StreamItem a, StreamItem b)
+    private int CompareDirect(StreamItem a, StreamItem b)
     {
-        int c = string.IsNullOrWhiteSpace(b.PlayableHttpUrl).CompareTo(string.IsNullOrWhiteSpace(a.PlayableHttpUrl));
+        int c = SourcePriority(a).CompareTo(SourcePriority(b));
         if (c != 0) return c;
         return CompareBest(a, b);
     }
@@ -244,7 +367,7 @@ public sealed class StreamSelectionView : UserControl
         _streams.Sort(CompareBest);
         string addonFilter = _addonFilter.SelectedItem as string ?? "All Addons";
         string qualityFilter = _qualityFilter.SelectedItem as string ?? "All Qualities";
-        string sortMode = _sortCombo.SelectedItem as string ?? "Best (HDR-aware)";
+        string sortMode = _sortCombo.SelectedItem as string ?? "Best (Direct first)";
 
         var display = _streams.Where(s =>
         {
@@ -261,12 +384,19 @@ public sealed class StreamSelectionView : UserControl
             _ => CompareBest
         };
         display.Sort(comparison);
-        int resultLimit = SettingsService.Instance.Settings.StreamResultLimit;
-        if (resultLimit > 0)
+
+        int perAddonLimit = Math.Max(0, SettingsService.Instance.Settings.StreamsPerAddonLimit);
+        if (perAddonLimit > 0)
         {
-            resultLimit = Math.Max(1, Math.Min(200, resultLimit));
-            if (display.Count > resultLimit)
-                display = display.Take(resultLimit).ToList();
+            var limited = new List<StreamItem>();
+            foreach (var group in display.GroupBy(s =>
+                         string.IsNullOrWhiteSpace(s.AddonName) ? "Unknown" : s.AddonName,
+                         StringComparer.OrdinalIgnoreCase))
+            {
+                limited.AddRange(group.Take(perAddonLimit));
+            }
+            display = limited;
+            display.Sort(comparison);
         }
 
         Ui.Clear(_list);

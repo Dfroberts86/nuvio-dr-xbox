@@ -4,7 +4,7 @@ namespace Nuvio.Linux;
 
 public enum GamepadAction
 {
-    Up, Down, Left, Right, Accept, Back, Menu, LeftShoulder, RightShoulder
+    Up, Down, Left, Right, Accept, Back, Menu, LeftShoulder, RightShoulder, Context, Search
 }
 
 /// <summary>
@@ -47,7 +47,7 @@ public static class GamepadService
         }
 
         IntPtr controller = IntPtr.Zero;
-        bool up = false, down = false, left = false, right = false, accept = false, back = false, menu = false, lb = false, rb = false;
+        bool up = false, down = false, left = false, right = false, accept = false, back = false, menu = false, lb = false, rb = false, xbtn = false, ybtn = false;
         while (true)
         {
             try
@@ -84,6 +84,8 @@ public static class GamepadService
                     EmitEdge(Press(6), ref menu, GamepadAction.Menu);
                     EmitEdge(Press(9), ref lb, GamepadAction.LeftShoulder);
                     EmitEdge(Press(10), ref rb, GamepadAction.RightShoulder);
+                    EmitEdge(Press(2), ref xbtn, GamepadAction.Context);
+                    EmitEdge(Press(3), ref ybtn, GamepadAction.Search);
                 }
             }
             catch

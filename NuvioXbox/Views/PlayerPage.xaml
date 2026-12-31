@@ -287,6 +287,7 @@
                         <Button Content="-0.5s" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="SubSyncMinus_Click" />
                         <Button Content="Reset" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="SubSyncReset_Click" />
                         <Button Content="+0.5s" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="SubSyncPlus_Click" />
+                        <Button Content="Auto Sync" Style="{StaticResource NuvioPrimaryButtonStyle}" Click="AutoSyncButton_Click" />
                     </StackPanel>
                 </StackPanel>
                 <StackPanel x:Name="AudioDelayBar" Grid.Row="1" Spacing="8" Margin="0,0,0,14" Visibility="Collapsed">

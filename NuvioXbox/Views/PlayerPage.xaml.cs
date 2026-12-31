@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -174,6 +175,11 @@ namespace NuvioXbox.Views
             _nativeFallbackTriggered = false;
             _nativeExternalSubRequested = false;
             _nativeAppliedExternalSubUrls.Clear();
+            CancelSubtitleAutoSync();
+            _subtitleEditGeneration++;
+            _activeExternalSubtitleUrl = string.Empty;
+            _activeExternalSubtitlePath = string.Empty;
+            _activeExternalSubtitleCues = new List<SubtitleAutoSync.Cue>();
             _lastProgressSaveTickMs = 0;
             _pausedAtMs = 0;
             _resumeOverrideMs = 0;
@@ -316,6 +322,7 @@ namespace NuvioXbox.Views
             base.OnNavigatedFrom(e);
             Window.Current.CoreWindow.KeyDown -= CoreWindow_KeyDown;
             _disposed = true;
+            CancelSubtitleAutoSync();
             try { TorrentStreamingService.Instance.FirstByteTimeout -= OnP2PFirstByteTimeout; } catch { }
             try
             {
@@ -1003,8 +1010,9 @@ namespace NuvioXbox.Views
             {
                 SetKeepScreenAwake(false);
                 if (_disposed) return;
+                long endedDurationMs = GetCurrentDurationMs();
                 await SaveProgressAsync(isStopping: true, ended: true);
-                if (SettingsService.Instance.Settings.AutoPlayNextEpisode && TryGetNextEpisode(out var nextEp))
+                if (endedDurationMs >= 60000 && SettingsService.Instance.Settings.AutoPlayNextEpisode && TryGetNextEpisode(out var nextEp))
                 {
                     MainShellPage.Current.NavigateToStreams(new StreamNavigationArgs
                     {
@@ -1382,12 +1390,22 @@ namespace NuvioXbox.Views
                 ApplyVlcSubtitleDelay();
                 return true;
             }
-            string subUri = await DownloadAndSanitizeExternalSubtitleAsync(url);
-            if (_disposed || _mediaPlayer == null || string.IsNullOrWhiteSpace(subUri)) return false;
-            _mediaPlayer.AddSlave(MediaSlaveType.Subtitle, subUri, true);
+            DownloadedSubtitleFile downloaded = await DownloadAndSanitizeExternalSubtitleFileAsync(url);
+            if (downloaded == null || string.IsNullOrWhiteSpace(downloaded.UriString)) return false;
+            if (_disposed || _mediaPlayer == null) return false;
+            _mediaPlayer.AddSlave(MediaSlaveType.Subtitle, downloaded.UriString, true);
             _vlcAppliedExternalSubUrl = url;
+            _activeExternalSubtitleUrl = url ?? string.Empty;
+            _activeExternalSubtitlePath = downloaded.LocalPath ?? string.Empty;
+            _activeExternalSubtitleCues = !string.IsNullOrWhiteSpace(downloaded.LocalPath)
+                ? SubtitleAutoSync.ParseSubtitleFile(downloaded.LocalPath)
+                : new List<SubtitleAutoSync.Cue>();
+            CancelSubtitleAutoSync();
+            _subtitleEditGeneration++;
             if (!string.IsNullOrWhiteSpace(languageKey)) LoadSubtitleOffsetFor(languageKey);
             ApplyVlcSubtitleDelay();
+            if (_activeExternalSubtitleCues.Count >= 8 && !string.IsNullOrWhiteSpace(downloaded.LocalPath))
+                StartSubtitleAutoSync(automatic: true);
             return true;
         }
 
@@ -1778,13 +1796,15 @@ namespace NuvioXbox.Views
             return sb.ToString();
         }
 
-        private static async Task<string> DownloadAndSanitizeExternalSubtitleAsync(string url)
+        private static async Task<DownloadedSubtitleFile> DownloadAndSanitizeExternalSubtitleFileAsync(string url)
         {
-            if (string.IsNullOrWhiteSpace(url)) return url;
+            if (string.IsNullOrWhiteSpace(url))
+                return new DownloadedSubtitleFile { UriString = url, LocalPath = null };
             try
             {
                 string content = await _subHttp.GetStringAsync(url);
-                if (string.IsNullOrWhiteSpace(content)) return url;
+                if (string.IsNullOrWhiteSpace(content))
+                    return new DownloadedSubtitleFile { UriString = url, LocalPath = null };
                 bool isAss = IsAssOrSsaUrl(url) ||
                              content.TrimStart().StartsWith("[Script Info]", StringComparison.OrdinalIgnoreCase) ||
                              Regex.IsMatch(content, @"(?m)^\s*Dialogue\s*:");
@@ -1794,11 +1814,15 @@ namespace NuvioXbox.Views
                 string fileName = $"nuvio_sub_{Guid.NewGuid():N}{ext}";
                 var file = await ApplicationData.Current.TemporaryFolder.CreateFileAsync(fileName, CreationCollisionOption.ReplaceExisting);
                 await FileIO.WriteTextAsync(file, cleaned, Windows.Storage.Streams.UnicodeEncoding.Utf8);
-                return new Uri(file.Path).AbsoluteUri;
+                return new DownloadedSubtitleFile
+                {
+                    UriString = new Uri(file.Path).AbsoluteUri,
+                    LocalPath = file.Path
+                };
             }
             catch
             {
-                return url;
+                return new DownloadedSubtitleFile { UriString = url, LocalPath = null };
             }
         }
 
@@ -2145,7 +2169,11 @@ namespace NuvioXbox.Views
             }
             else if (key == VirtualKey.Escape)
             {
-                if (!HandleBackPressed())
+                if (_playbackErrorActive && _args != null)
+                {
+                    ReturnToCurrentEpisodeStreamsFromError();
+                }
+                else
                 {
                     MainShellPage.Current.GoBack();
                 }
@@ -2675,6 +2703,7 @@ namespace NuvioXbox.Views
                 if (choice.DisableSubtitles)
                 {
                     _subtitlePreferenceApplied = true;
+                    ResetSubtitleAutoSyncState();
                     ClearNativeSubtitleOverlay();
                     for (int i = 0; i < _nativeItem.TimedMetadataTracks.Count; i++)
                     {
@@ -2738,6 +2767,7 @@ namespace NuvioXbox.Views
                 if (choice.DisableSubtitles)
                 {
                     _subtitlePreferenceApplied = true;
+                    ResetSubtitleAutoSyncState();
                     _mediaPlayer.SetSpu(-1);
                 }
                 else if (choice.IsAudio && choice.TrackId.HasValue)
@@ -2747,6 +2777,7 @@ namespace NuvioXbox.Views
                 else if (choice.TrackId.HasValue)
                 {
                     _subtitlePreferenceApplied = true;
+                    ResetSubtitleAutoSyncState();
                     _mediaPlayer.SetSpu(choice.TrackId.Value);
                     LoadSubtitleOffsetFor(choice.LanguageKey);
                 }
@@ -2944,7 +2975,7 @@ namespace NuvioXbox.Views
                     }
                 }
             }
-            _subtitleDelayMs = Math.Max(-30000, Math.Min(30000, saved));
+            _subtitleDelayMs = Math.Max(-300000, Math.Min(300000, saved));
             UpdateSubtitleSyncLabel();
             if (!_useNativeEngine) ApplyVlcSubtitleDelay();
         }
@@ -3532,9 +3563,189 @@ namespace NuvioXbox.Views
             }
         }
 
+        private void AutoSyncButton_Click(object sender, RoutedEventArgs e)
+        {
+            StartSubtitleAutoSync(automatic: false);
+        }
+
+        private void CancelSubtitleAutoSync()
+        {
+            try { if (_autoSyncCts != null) _autoSyncCts.Cancel(); } catch { }
+            _autoSyncCts = null;
+        }
+
+        private void ResetSubtitleAutoSyncState()
+        {
+            CancelSubtitleAutoSync();
+            _subtitleEditGeneration++;
+            _activeExternalSubtitleUrl = string.Empty;
+            _activeExternalSubtitlePath = string.Empty;
+            _activeExternalSubtitleCues = new List<SubtitleAutoSync.Cue>();
+        }
+
+        private void StartSubtitleAutoSync(bool automatic)
+        {
+            if (_disposed) return;
+            if (_useNativeEngine)
+            {
+                if (!automatic) ShowSeekToast("Auto Sync requires the VLC player engine");
+                return;
+            }
+            if (_mediaPlayer == null || string.IsNullOrWhiteSpace(_activeExternalSubtitlePath) ||
+                _activeExternalSubtitleCues == null || _activeExternalSubtitleCues.Count < 8)
+            {
+                if (!automatic) ShowSeekToast("Select an add-on subtitle to auto-sync");
+                return;
+            }
+            if (_args == null || string.IsNullOrWhiteSpace(_args.StreamUrl)) return;
+            if (TorrentStreamingService.IsLocalTorrentUrl(_args.StreamUrl))
+            {
+                if (!automatic) ShowSeekToast("Auto Sync is unavailable on P2P streams; use -0.5s / +0.5s");
+                return;
+            }
+
+            CancelSubtitleAutoSync();
+            int generation = _subtitleEditGeneration;
+            string targetUrl = _activeExternalSubtitleUrl ?? string.Empty;
+            string subtitlePath = _activeExternalSubtitlePath;
+            var cues = new List<SubtitleAutoSync.Cue>(_activeExternalSubtitleCues);
+            string streamUrl = _args.StreamUrl;
+            IDictionary<string, string> headers = null;
+            try
+            {
+                headers = _args.Stream?.BehaviorHints?.ProxyHeaders?.Request;
+            }
+            catch { }
+
+            var cts = new CancellationTokenSource();
+            _autoSyncCts = cts;
+            ShowSeekToast(automatic ? "Auto-syncing add-on subtitles..." : "Auto-syncing subtitles to video...");
+            P2PDiagnostics.Log($"[sub-autosync] start automatic={automatic} cues={cues.Count} lang={_currentSubtitleLanguageKey}");
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    long duration = 0;
+                    for (int i = 0; i < 40 && !cts.IsCancellationRequested && !_disposed; i++)
+                    {
+                        try { duration = GetCurrentDurationMs(); } catch { }
+                        if (duration > 0) break;
+                        await Task.Delay(250, cts.Token);
+                    }
+                    if (duration <= 0 || cts.IsCancellationRequested || _disposed) return;
+                    var result = await SubtitleAutoSync.TryComputeAsync(
+                        streamUrl, cues, duration, headers, cts.Token);
+                    RunOnUiSafe(() =>
+                    {
+                        OnSubtitleAutoSyncCompleted(result, generation, targetUrl, subtitlePath, automatic);
+                    });
+                }
+                catch (OperationCanceledException)
+                {
+                }
+                catch (Exception ex)
+                {
+                    P2PDiagnostics.LogException("[sub-autosync] failed", ex);
+                }
+                finally
+                {
+                    RunOnUiSafe(() =>
+                    {
+                        if (ReferenceEquals(_autoSyncCts, cts)) _autoSyncCts = null;
+                        try { cts.Dispose(); } catch { }
+                    });
+                }
+            }, cts.Token);
+        }
+
+        private void OnSubtitleAutoSyncCompleted(
+            SubtitleAutoSync.Result result, int generation, string targetUrl, string subtitlePath, bool automatic)
+        {
+            if (_disposed) return;
+            if (generation != _subtitleEditGeneration ||
+                !string.Equals(_activeExternalSubtitleUrl ?? string.Empty, targetUrl ?? string.Empty, StringComparison.OrdinalIgnoreCase))
+            {
+                P2PDiagnostics.Log("[sub-autosync] result discarded (subtitle changed)");
+                return;
+            }
+            if (result == null || !result.Success)
+            {
+                P2PDiagnostics.Log($"[sub-autosync] no reliable match: {result?.Detail}");
+                ShowSeekToast("Auto-sync couldn't match this subtitle; adjust manually");
+                return;
+            }
+
+            if (result.NeedsRetime)
+            {
+                string tempDir = string.Empty;
+                try { tempDir = ApplicationData.Current.TemporaryFolder.Path; } catch { }
+                string retimed = SubtitleAutoSync.WriteRetimedSubtitleFile(
+                    subtitlePath, result.Scale, result.InterceptMs, tempDir);
+                if (string.IsNullOrWhiteSpace(retimed))
+                {
+                    ShowSeekToast("Auto-sync couldn't rescale this subtitle");
+                    return;
+                }
+                _subtitleDelayMs = 0;
+                ApplyVlcSubtitleDelay();
+                UpdateSubtitleSyncLabel();
+                _ = ReloadRetimedSubtitleAsync(retimed, generation);
+                _activeExternalSubtitlePath = retimed;
+                try
+                {
+                    var newCues = SubtitleAutoSync.ParseSubtitleFile(retimed);
+                    if (newCues.Count > 0) _activeExternalSubtitleCues = newCues;
+                }
+                catch { }
+                double pct = Math.Abs(result.Scale - 1.0) * 100.0;
+                string sign = result.Scale >= 1.0 ? "+" : "-";
+                ShowSeekToast($"Subtitles auto-synced to video ({sign}{pct:F1}% stretch)");
+                P2PDiagnostics.Log($"[sub-autosync] applied timeremap scale={result.Scale:F5} automatic={automatic} {result.Detail}");
+                return;
+            }
+
+            _subtitleDelayMs = (long)Math.Max(-300000, Math.Min(300000, result.InterceptMs));
+            ApplyVlcSubtitleDelay();
+            UpdateSubtitleSyncLabel();
+            string offsetSign = _subtitleDelayMs >= 0 ? "+" : string.Empty;
+            ShowSeekToast($"Subtitles auto-synced to video ({offsetSign}{_subtitleDelayMs / 1000.0:0.0}s)");
+            P2PDiagnostics.Log($"[sub-autosync] applied offset={_subtitleDelayMs}ms automatic={automatic} {result.Detail}");
+        }
+
+        private async Task ReloadRetimedSubtitleAsync(string localPath, int generation)
+        {
+            try
+            {
+                if (_disposed || _mediaPlayer == null || string.IsNullOrWhiteSpace(localPath) || !File.Exists(localPath)) return;
+                int beforeCount = 0;
+                try { beforeCount = _mediaPlayer.SpuDescription != null ? _mediaPlayer.SpuDescription.Length : 0; } catch { }
+                if (!_mediaPlayer.AddSlave(MediaSlaveType.Subtitle, new Uri(localPath).AbsoluteUri, true)) return;
+                await Task.Delay(450);
+                if (_disposed || _mediaPlayer == null || generation != _subtitleEditGeneration) return;
+                try
+                {
+                    var spu = _mediaPlayer.SpuDescription;
+                    if (spu != null && spu.Length > beforeCount)
+                    {
+                        var chosen = spu[spu.Length - 1];
+                        if (chosen.Id != -1 && _mediaPlayer.Spu != chosen.Id) _mediaPlayer.SetSpu(chosen.Id);
+                    }
+                }
+                catch { }
+                UpdateSubtitleSyncLabel();
+            }
+            catch (Exception ex)
+            {
+                P2PDiagnostics.LogException("[sub-autosync] reload retimed subtitle failed", ex);
+            }
+        }
+
         private void AdjustSubtitleDelay(long deltaMs)
         {
-            _subtitleDelayMs = deltaMs == 0 ? 0 : Math.Max(-30000, Math.Min(30000, _subtitleDelayMs + deltaMs));
+            CancelSubtitleAutoSync();
+            _subtitleEditGeneration++;
+            _subtitleDelayMs = deltaMs == 0 ? 0 : Math.Max(-300000, Math.Min(300000, _subtitleDelayMs + deltaMs));
             PersistSubtitleOffset();
             UpdateSubtitleSyncLabel();
 
@@ -3727,6 +3938,7 @@ namespace NuvioXbox.Views
 
         private void CleanupPlayer()
         {
+            CancelSubtitleAutoSync();
             SetKeepScreenAwake(false);
             _progressTimer?.Stop();
             _osdHideTimer?.Stop();

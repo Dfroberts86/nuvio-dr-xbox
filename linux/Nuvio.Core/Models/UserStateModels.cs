@@ -50,6 +50,31 @@ namespace Nuvio.Core.Models
                     : $"{ep}Resume";
             }
         }
+
+        public string TimeLeftLabel
+        {
+            get
+            {
+                if (DurationMs <= 0) return "Resume";
+                long remainingMs = Math.Max(0, DurationMs - PositionMs);
+                int mins = (int)Math.Ceiling(remainingMs / 60000.0);
+                if (mins <= 0) return "Finished";
+                if (mins >= 60) return $"{mins / 60}h {mins % 60}m left";
+                return $"{Math.Max(1, mins)}m left";
+            }
+        }
+
+        public string DisplayImage => !string.IsNullOrWhiteSpace(Backdrop) ? Backdrop : Poster;
+
+        public string EpisodeLine
+        {
+            get
+            {
+                if (!Season.HasValue || !Episode.HasValue) return string.Empty;
+                string code = $"S{Season.Value:D2}E{Episode.Value:D2}";
+                return string.IsNullOrWhiteSpace(EpisodeTitle) ? code : $"{code}  •  {EpisodeTitle}";
+            }
+        }
     }
 
     public static class LibraryStatus
@@ -132,11 +157,14 @@ namespace Nuvio.Core.Models
         public bool BlurUnwatchedEpisodes { get; set; } = false;
         public bool EnableP2PTorrentStreaming { get; set; } = true;
         public bool AutoFallbackNextStream { get; set; } = true;
-        // Maximum number of best-matching streams shown/returned after searching all addons (0 = all).
+        // Legacy global stream limit retained for settings compatibility.
         public int StreamResultLimit { get; set; } = 20;
+        // Maximum best-matching streams shown from each stream addon (0 = all).
+        public int StreamsPerAddonLimit { get; set; } = 5;
         // Maximum number of Home catalog rows fetched/rendered (0 = all).
         public int HomeCatalogLimit { get; set; } = 30;
         public int AudioDelayMs { get; set; } = 0;
+        public int SubtitleDelayMs { get; set; } = 0;
         public Dictionary<string, int> SubtitleDelayMsByLanguage { get; set; } = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         public string SubtitleFontFamily { get; set; } = "Segoe UI";
         public int SubtitleFontSize { get; set; } = 22;

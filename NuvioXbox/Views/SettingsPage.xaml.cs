@@ -323,18 +323,18 @@ namespace NuvioXbox.Views
 
         private void InitStreamResultLimitCombo(AppSettings s)
         {
-            var values = new[] { 10, 15, 20, 30, 40, 50, 75, 100, 0 };
+            var values = new[] { 3, 5, 8, 10, 15, 20, 0 };
             var options = values.Select(v => new AddonLimitOption
             {
                 Value = v,
-                Label = v == 0 ? "All Streams" : (v == 20 ? "20 (Default)" : v.ToString())
+                Label = v == 0 ? "All per Addon" : (v == 5 ? "5 (Default)" : v.ToString())
             }).ToList();
-            int current = Math.Max(0, s.StreamResultLimit);
+            int current = Math.Max(0, s.StreamsPerAddonLimit);
             if (!options.Any(o => o.Value == current))
                 options.Add(new AddonLimitOption
                 {
                     Value = current,
-                    Label = current == 0 ? "All Streams" : current.ToString()
+                    Label = current == 0 ? "All per Addon" : current.ToString()
                 });
             StreamResultLimitCombo.ItemsSource = options;
             StreamResultLimitCombo.SelectedItem = options.First(o => o.Value == current);
@@ -345,7 +345,7 @@ namespace NuvioXbox.Views
             if (_loading) return;
             if (StreamResultLimitCombo.SelectedItem is AddonLimitOption option)
             {
-                SettingsService.Instance.Settings.StreamResultLimit = option.Value;
+                SettingsService.Instance.Settings.StreamsPerAddonLimit = option.Value;
                 await SettingsService.Instance.SaveSettingsAsync();
             }
         }

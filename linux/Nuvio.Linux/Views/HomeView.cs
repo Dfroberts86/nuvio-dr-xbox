@@ -12,16 +12,20 @@ namespace Nuvio.Linux;
 public sealed class HomeView : UserControl
 {
     private readonly MainWindow _shell;
-    private readonly StackPanel _root = new() { Spacing = 22, Margin = new Thickness(44, 28, 44, 44) };
+    private readonly StackPanel _root = new() { Spacing = 0, Margin = new Thickness(0) };
+    private readonly StackPanel _body = new() { Spacing = 24, Margin = new Thickness(44, 22, 44, 44) };
     private readonly StackPanel _continueSection = new() { Spacing = 8, IsVisible = false };
     private readonly StackPanel _collectionPanel = new() { Spacing = 22 };
     private readonly StackPanel _catalogPanel = new() { Spacing = 22 };
     private readonly TextBlock _status;
     private readonly TextBlock _addonNotice = Ui.Label("", 12, false, Ui.Subtle, maxLines: 2, trim: true);
     private bool _skeletonsShown;
-    private readonly Image _heroImage = new() { Stretch = Stretch.UniformToFill, Opacity = 0.65, IsHitTestVisible = false };
+    private readonly Image _heroImage = new() { Stretch = Stretch.UniformToFill, Opacity = 0.86, IsHitTestVisible = false };
+    private readonly Image _heroLogo = new() { Stretch = Stretch.Uniform, MaxHeight = 112, HorizontalAlignment = HorizontalAlignment.Left, IsVisible = false, IsHitTestVisible = false };
+    private readonly TextBlock _heroOverline = Ui.Label("FEATURED", 13, true, Brushes.White, wrap: false);
     private readonly TextBlock _heroMeta;
     private readonly TextBlock _heroTitle;
+    private readonly TextBlock _heroProgress = Ui.Label("", 13, true, Ui.Accent, wrap: false);
     private readonly TextBlock _heroDesc;
     private readonly Button _heroPlay;
     private readonly Button _heroDetails;
@@ -33,25 +37,28 @@ public sealed class HomeView : UserControl
     {
         _shell = shell;
         _status = Ui.Label("Loading catalogs...", 14, false, Ui.Muted);
-        _heroMeta = Ui.Label("FEATURED", 14, true, Ui.Accent);
-        _heroTitle = Ui.Label("Nuvio", 38, true, wrap: true, maxLines: 2);
+        _heroMeta = Ui.Label("", 14, false, Brushes.White);
+        _heroTitle = Ui.Label("Nuvio", 48, true, Brushes.White, wrap: true, maxLines: 2);
         _heroDesc = Ui.Label("Loading your Stremio catalogs...", 15, false,
-            new SolidColorBrush(Color.Parse("#FFCCCCCC")), maxLines: 3, trim: true);
-        _heroPlay = Ui.Btn("▶  Watch Now", OpenHero, primary: true, width: 180);
-        _heroDetails = Ui.Btn("More Info", OpenHero, width: 140);
-        _refresh = Ui.Btn("↻ Refresh", () => _ = LoadAsync(true), width: 140);
+            new SolidColorBrush(Color.Parse("#FFE6E6E6")), maxLines: 3, trim: true);
+        _heroPlay = Ui.Btn("▶  Watch Now", OpenHero, primary: true, width: 170);
+        _heroDetails = Ui.Btn("More Info", OpenHero, width: 130);
+        _refresh = Ui.Btn("↻ Refresh", () => _ = LoadAsync(true), width: 130);
+        _heroProgress.IsVisible = false;
 
         var heroInfo = new StackPanel
         {
-            Spacing = 10,
-            MaxWidth = 620,
+            Spacing = 11,
+            MaxWidth = 780,
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Bottom
         };
-        heroInfo.Children.Add(_heroMeta);
+        heroInfo.Children.Add(_heroLogo);
         heroInfo.Children.Add(_heroTitle);
+        heroInfo.Children.Add(_heroMeta);
+        heroInfo.Children.Add(_heroProgress);
         heroInfo.Children.Add(_heroDesc);
-        var heroButtons = Ui.HRow(14);
+        var heroButtons = Ui.HRow(10);
         heroButtons.Margin = new Thickness(0, 8, 0, 0);
         heroButtons.Children.Add(_heroPlay);
         heroButtons.Children.Add(_heroDetails);
@@ -60,13 +67,16 @@ public sealed class HomeView : UserControl
 
         var heroContent = new Grid
         {
-            RowDefinitions = new RowDefinitions("*,Auto"),
-            Margin = new Thickness(36, 28, 36, 28)
+            RowDefinitions = new RowDefinitions("Auto,*,Auto"),
+            Margin = new Thickness(44, 30, 44, 34)
         };
-        Grid.SetRow(heroInfo, 1);
+        _heroOverline.HorizontalAlignment = HorizontalAlignment.Left;
+        Grid.SetRow(_heroOverline, 0);
+        heroContent.Children.Add(_heroOverline);
+        Grid.SetRow(heroInfo, 2);
         heroContent.Children.Add(heroInfo);
 
-        var heroGrid = new Grid();
+        var heroGrid = new Grid { ClipToBounds = true };
         heroGrid.Children.Add(_heroImage);
         heroGrid.Children.Add(new Border
         {
@@ -74,12 +84,27 @@ public sealed class HomeView : UserControl
             Background = new LinearGradientBrush
             {
                 StartPoint = new RelativePoint(0, 0.5, RelativeUnit.Relative),
-                EndPoint = new RelativePoint(1, 0.5, RelativeUnit.Relative),
+                EndPoint = new RelativePoint(0.72, 0.5, RelativeUnit.Relative),
                 GradientStops =
                 {
-                    new GradientStop(Color.Parse("#EE0D0D0D"), 0.0),
-                    new GradientStop(Color.Parse("#BB0D0D0D"), 0.45),
-                    new GradientStop(Color.Parse("#220D0D0D"), 1.0)
+                    new GradientStop(Color.Parse("#E60A0A0A"), 0.0),
+                    new GradientStop(Color.Parse("#990A0A0A"), 0.42),
+                    new GradientStop(Color.Parse("#000A0A0A"), 1.0)
+                }
+            }
+        });
+        heroGrid.Children.Add(new Border
+        {
+            IsHitTestVisible = false,
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new RelativePoint(0.5, 1.0, RelativeUnit.Relative),
+                EndPoint = new RelativePoint(0.5, 0.35, RelativeUnit.Relative),
+                GradientStops =
+                {
+                    new GradientStop(Color.Parse("#FF0D0D0D"), 0.0),
+                    new GradientStop(Color.Parse("#B30D0D0D"), 0.5),
+                    new GradientStop(Color.Parse("#000D0D0D"), 1.0)
                 }
             }
         });
@@ -87,25 +112,36 @@ public sealed class HomeView : UserControl
 
         var heroBorder = new Border
         {
-            Height = 380,
-            CornerRadius = new CornerRadius(16),
+            Height = 500,
+            Background = new SolidColorBrush(Color.Parse("#FF171717")),
             ClipToBounds = true,
-            Background = new SolidColorBrush(Color.Parse("#FF241A1A")),
-            BorderBrush = new SolidColorBrush(Color.Parse("#22FFFFFF")),
-            BorderThickness = new Thickness(1),
             Child = heroGrid
         };
 
+        _body.Children.Add(_status);
+        _body.Children.Add(_addonNotice);
+        _body.Children.Add(_continueSection);
+        _body.Children.Add(_collectionPanel);
+        _body.Children.Add(_catalogPanel);
         _root.Children.Add(heroBorder);
-        _root.Children.Add(_status);
-        _root.Children.Add(_addonNotice);
-        _root.Children.Add(_continueSection);
-        _root.Children.Add(_collectionPanel);
-        _root.Children.Add(_catalogPanel);
+        _root.Children.Add(_body);
         Content = Ui.PageScroll(_root);
 
-        Loaded += (_, _) => _ = LoadAsync(false);
+        Loaded += (_, _) =>
+        {
+            SettingsService.Instance.ProgressChanged += OnProgressChanged;
+            _ = LoadAsync(false);
+        };
+        Unloaded += (_, _) => SettingsService.Instance.ProgressChanged -= OnProgressChanged;
         CollectionService.Instance.CollectionsChanged += OnCollectionsChanged;
+    }
+
+    private void OnProgressChanged(object sender, EventArgs e)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (VisualRoot != null && IsLoaded) RefreshContinueWatching();
+        });
     }
 
     private void OnCollectionsChanged(object sender, EventArgs e)
@@ -244,16 +280,25 @@ public sealed class HomeView : UserControl
             return;
         }
         _continueSection.IsVisible = true;
-        _continueSection.Children.Add(Ui.Label("Continue Watching", 20, true));
-        var row = Ui.HRow();
+        var heading = Ui.Label("Continue watching", 21, true);
+        heading.Margin = new Thickness(0, 0, 0, 2);
+        _continueSection.Children.Add(heading);
+        var row = Ui.HRow(12);
         foreach (var item in items)
         {
-            var card = Ui.PosterCard(item.Backdrop ?? item.Poster, item.Title, item.ResumeSubtitle, () =>
+            var captured = item;
+            var card = Ui.ContinueWatchingCard(captured, () =>
                 _shell.ShowDetail(new DetailArgs
                 {
-                    Id = item.ContentId,
-                    Type = item.ContentType
-                }), 280, 160);
+                    Id = captured.ContentId,
+                    Type = captured.ContentType
+                }));
+            TitleContextMenus.AttachContinueWatching(card, captured, () =>
+                _shell.ShowDetail(new DetailArgs
+                {
+                    Id = captured.ContentId,
+                    Type = captured.ContentType
+                }), RefreshContinueWatching);
             row.Children.Add(card);
         }
         _continueSection.Children.Add(Ui.HScroll(row));
@@ -415,7 +460,7 @@ public sealed class HomeView : UserControl
         shownIndexes.Insert(insertAt, index);
 
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        var label = Ui.Label(row.Title, 20, true);
+        var label = Ui.Label(row.Title, 21, true);
         var seeAll = Ui.SmallBtn("See all ›", () => _shell.ShowDiscoverFor(row.AddonBaseUrl, row.CatalogId));
         seeAll.Margin = new Thickness(0);
         seeAll.VerticalAlignment = VerticalAlignment.Center;
@@ -428,15 +473,18 @@ public sealed class HomeView : UserControl
         foreach (var item in row.Items.Take(20))
         {
             var captured = item;
+            if (string.IsNullOrWhiteSpace(captured.AddonBaseUrl)) captured.AddonBaseUrl = row.AddonBaseUrl;
             string sub = string.IsNullOrWhiteSpace(item.ImdbRating) ? item.ReleaseInfo : $"★ {item.ImdbRating}  {item.ReleaseInfo}";
-            rowPanel.Children.Add(Ui.PosterCard(item.Poster, item.Name, sub, () =>
+            var card = Ui.PosterCard(item.Poster, item.Name, sub, () =>
                 _shell.ShowDetail(new DetailArgs
                 {
                     Id = captured.Id,
                     Type = captured.Type,
                     AddonBaseUrl = string.IsNullOrWhiteSpace(captured.AddonBaseUrl) ? row.AddonBaseUrl : captured.AddonBaseUrl,
                     Preview = captured
-                })));
+                }));
+            TitleContextMenus.AttachTitle(card, captured);
+            rowPanel.Children.Add(card);
         }
 
         int childIndex = Math.Min(_catalogPanel.Children.Count, insertAt * 2);
@@ -460,17 +508,64 @@ public sealed class HomeView : UserControl
     {
         _heroItem = hero;
         var parts = new List<string>();
+        string typeLabel = string.Equals(hero.Type, "series", StringComparison.OrdinalIgnoreCase) ? "Series"
+            : (string.Equals(hero.Type, "movie", StringComparison.OrdinalIgnoreCase) ? "Film"
+            : (string.IsNullOrWhiteSpace(hero.Type) ? "Featured" : hero.Type));
+        parts.Add(typeLabel);
+        if (hero.Genres != null)
+        {
+            foreach (var genre in hero.Genres.Where(g => !string.IsNullOrWhiteSpace(g)).Take(2))
+                parts.Add(genre);
+        }
+        if (!string.IsNullOrWhiteSpace(hero.Runtime)) parts.Add(hero.Runtime);
         if (!string.IsNullOrWhiteSpace(hero.ReleaseInfo)) parts.Add(hero.ReleaseInfo);
-        if (!string.IsNullOrWhiteSpace(hero.ImdbRating)) parts.Add("★ " + hero.ImdbRating);
-        if (!string.IsNullOrWhiteSpace(hero.DisplayGenres)) parts.Add(hero.DisplayGenres);
-        string fallbackType = string.IsNullOrWhiteSpace(hero.Type) ? "FEATURED" : hero.Type.ToUpperInvariant();
-        _heroMeta.Text = parts.Count > 0 ? string.Join("  •  ", parts) : fallbackType;
+        _heroMeta.Text = string.Join("  •  ", parts);
         _heroTitle.Text = string.IsNullOrWhiteSpace(hero.Name) ? "Featured" : hero.Name;
+        _heroLogo.IsVisible = false;
+        _heroLogo.Source = null;
+        _heroTitle.IsVisible = true;
+        _ = LoadHeroLogoAsync(hero);
         _heroDesc.Text = string.IsNullOrWhiteSpace(hero.Description)
             ? "Ready to stream from your Stremio addons."
             : hero.Description;
+
+        _heroProgress.IsVisible = false;
+        try
+        {
+            var progress = SettingsService.Instance.WatchProgress
+                .Where(p => p != null && string.Equals(p.ContentId, hero.Id, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(p => p.LastWatchedUtc)
+                .FirstOrDefault();
+            if (progress != null && progress.DurationMs > 0 && progress.PositionMs > 0 && !progress.IsCompleted)
+            {
+                _heroProgress.Text = "◷  " + progress.TimeLeftLabel.ToUpperInvariant();
+                _heroProgress.IsVisible = true;
+            }
+        }
+        catch
+        {
+        }
         _heroImage.Source = null;
         RemoteImages.Set(_heroImage, hero.DisplayBackdrop);
+    }
+
+    private async Task LoadHeroLogoAsync(MetaPreview hero)
+    {
+        if (hero == null || string.IsNullOrWhiteSpace(hero.Logo)) return;
+        try
+        {
+            var bmp = await RemoteImages.LoadAsync(hero.Logo);
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (bmp == null || !ReferenceEquals(_heroItem, hero)) return;
+                _heroLogo.Source = bmp;
+                _heroLogo.IsVisible = true;
+                _heroTitle.IsVisible = false;
+            });
+        }
+        catch
+        {
+        }
     }
 
     private static async Task<CatalogRow> FetchCatalogAsync(Addon addon, AddonCatalogDescriptor cat)

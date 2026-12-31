@@ -32,12 +32,15 @@ public sealed class MainWindow : Window
     private TextBlock _profileLabel;
     private Image _brandImage;
     private readonly TextBlock _hintText;
+    private readonly Border _hintBorder;
     private readonly Border _toastBorder;
     private readonly TextBlock _toastText;
     private int _toastGeneration;
     private bool _sidebarExpanded;
     private bool _minimizedForPlayer;
     private WindowState _stateBeforePlayer = WindowState.Maximized;
+    private bool _playerMode;
+    private WindowState _prePlayerWindowState = WindowState.Maximized;
     private bool _fullscreen;
     private bool _initializedChrome;
     private string _activeSection = "Home";
@@ -66,7 +69,7 @@ public sealed class MainWindow : Window
         Grid.SetColumn(_railBorder, 0);
 
         _hintText = Ui.Label("", 12, false, Ui.Subtle, wrap: false);
-        var hintBorder = new Border
+        _hintBorder = new Border
         {
             Background = new SolidColorBrush(Color.Parse("#101010")),
             BorderBrush = Ui.Line,
@@ -99,9 +102,9 @@ public sealed class MainWindow : Window
         var contentLayer = new Grid();
         contentLayer.Children.Add(_content);
         contentLayer.Children.Add(_toastBorder);
-        Grid.SetRow(hintBorder, 1);
+        Grid.SetRow(_hintBorder, 1);
         mainGrid.Children.Add(contentLayer);
-        mainGrid.Children.Add(hintBorder);
+        mainGrid.Children.Add(_hintBorder);
         Grid.SetColumn(mainGrid, 1);
 
         var root = new Grid { Background = Ui.Bg };
@@ -146,9 +149,21 @@ public sealed class MainWindow : Window
             {
                 P2PDiagnostics.LogException("[linux] startup init failed", ex);
             }
-            ShowHome();
-            if (NuvioAccountService.Instance.IsSignedIn)
-                _ = SyncAccountAtStartupAsync();
+            var account = NuvioAccountService.Instance;
+            bool showPicker = account.IsSignedIn
+                && account.Profiles.Count > 1
+                && !account.ProfilePickedThisRun
+                && SettingsService.Instance.Settings.AskProfileAtLaunch;
+            if (showPicker)
+            {
+                ShowProfilePicker();
+            }
+            else
+            {
+                ShowHome();
+                if (account.IsSignedIn)
+                    _ = SyncAccountAtStartupAsync();
+            }
         };
     }
 
@@ -275,7 +290,7 @@ public sealed class MainWindow : Window
 
     private void SetSidebarExpanded(bool expanded)
     {
-        if (_fullscreen) return;
+        if (_fullscreen || _playerMode) return;
         if (_sidebarExpanded == expanded)
         {
             ApplySidebarMetrics();
@@ -288,7 +303,7 @@ public sealed class MainWindow : Window
 
     private void ApplySidebarMetrics()
     {
-        if (_fullscreen)
+        if (_fullscreen || _playerMode)
         {
             _railBorder.IsVisible = false;
             _sidebarColumn.Width = new GridLength(0);
@@ -306,27 +321,16 @@ public sealed class MainWindow : Window
         }
     }
 
-    private async Task OnProfileButtonAsync()
+    private Task OnProfileButtonAsync()
     {
         var account = NuvioAccountService.Instance;
         if (account.IsSignedIn && account.Profiles.Count > 1)
         {
-            int idx = account.Profiles.FindIndex(p => p.ProfileIndex == account.ActiveProfileIndex);
-            var next = account.Profiles[(idx + 1) % account.Profiles.Count];
-            try
-            {
-                await account.SetActiveProfileAsync(next.ProfileIndex);
-                UpdateProfileChrome();
-                ShowToast($"Profile: {next.DisplayName}");
-                if (_current is HomeView) ShowHome();
-            }
-            catch (Exception ex)
-            {
-                ShowToast("Profile switch failed: " + ex.Message);
-            }
-            return;
+            ShowProfilePicker();
+            return Task.CompletedTask;
         }
         ShowSettings("Account");
+        return Task.CompletedTask;
     }
 
     private void UpdateProfileChrome()
@@ -368,8 +372,10 @@ public sealed class MainWindow : Window
             var s = SettingsService.Instance.Settings;
             if (Width >= MinWidth) s.LinuxWindowWidth = Width;
             if (Height >= MinHeight) s.LinuxWindowHeight = Height;
-            var state = _minimizedForPlayer ? _stateBeforePlayer : WindowState;
-            if (state == WindowState.Minimized) state = _stateBeforePlayer;
+            var state = _playerMode
+                ? _prePlayerWindowState
+                : (_minimizedForPlayer ? _stateBeforePlayer : WindowState);
+            if (state == WindowState.Minimized) state = _stateBeforePlayer == WindowState.Minimized ? WindowState.Maximized : _stateBeforePlayer;
             s.LinuxWindowState = state.ToString();
             _ = SettingsService.Instance.SaveSettingsAsync();
         }
@@ -378,6 +384,15 @@ public sealed class MainWindow : Window
 
     private void ApplyFullscreenChrome()
     {
+        if (_playerMode)
+        {
+            _fullscreen = false;
+            _railBorder.IsVisible = false;
+            _sidebarColumn.Width = new GridLength(0);
+            if (_hintBorder != null) _hintBorder.IsVisible = false;
+            return;
+        }
+        if (_hintBorder != null) _hintBorder.IsVisible = true;
         if (WindowState == WindowState.FullScreen)
         {
             _fullscreen = true;
@@ -388,6 +403,68 @@ public sealed class MainWindow : Window
         {
             _fullscreen = false;
             ApplySidebarMetrics();
+        }
+    }
+
+    /// <summary>Hide desktop chrome and enter an immersive fullscreen player window.</summary>
+    public void EnterPlayerMode()
+    {
+        try
+        {
+            if (_playerMode) return;
+            _playerMode = true;
+            _prePlayerWindowState = WindowState == WindowState.Minimized ? WindowState.Normal : WindowState;
+            SetSidebarExpanded(false);
+            _railBorder.IsVisible = false;
+            _sidebarColumn.Width = new GridLength(0);
+            if (_hintBorder != null) _hintBorder.IsVisible = false;
+            WindowState = WindowState.FullScreen;
+            ApplyFullscreenChrome();
+        }
+        catch (Exception ex)
+        {
+            P2PDiagnostics.LogException("[linux] enter player mode failed", ex);
+        }
+    }
+
+    /// <summary>Restore the desktop sidebar/hint bar and the pre-playback window state.</summary>
+    public void ExitPlayerMode()
+    {
+        try
+        {
+            if (!_playerMode) return;
+            _playerMode = false;
+            _fullscreen = false;
+            var restore = _prePlayerWindowState == WindowState.Minimized
+                ? WindowState.Normal
+                : _prePlayerWindowState;
+            WindowState = restore;
+            if (_hintBorder != null) _hintBorder.IsVisible = true;
+            ApplyFullscreenChrome();
+            ApplySidebarMetrics();
+        }
+        catch (Exception ex)
+        {
+            P2PDiagnostics.LogException("[linux] exit player mode failed", ex);
+        }
+    }
+
+    /// <summary>Toggle fullscreen for the embedded player while keeping chrome hidden.</summary>
+    public bool TogglePlayerFullscreen()
+    {
+        try
+        {
+            if (!_playerMode) return WindowState == WindowState.FullScreen;
+            if (WindowState == WindowState.FullScreen)
+                WindowState = _prePlayerWindowState == WindowState.Normal ? WindowState.Normal : WindowState.Maximized;
+            else
+                WindowState = WindowState.FullScreen;
+            ApplyFullscreenChrome();
+            return WindowState == WindowState.FullScreen;
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -443,6 +520,11 @@ public sealed class MainWindow : Window
 
     private void OnKeyDown(object sender, KeyEventArgs e)
     {
+        if (!_updateDialogOpen && ActivePlayer != null && ActivePlayer.HandleKey(e))
+        {
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.F11)
         {
             WindowState = WindowState == WindowState.FullScreen ? WindowState.Maximized : WindowState.FullScreen;
@@ -483,6 +565,7 @@ public sealed class MainWindow : Window
                     return;
                 }
                 if (ActivePlayer != null && ActivePlayer.HandleGamepad(action)) return;
+                if (TitleContextMenus.HandleGamepad(action)) return;
                 switch (action)
                 {
                     case GamepadAction.Back:
@@ -498,8 +581,13 @@ public sealed class MainWindow : Window
                         FocusNavigator.MoveFocus(this, action);
                         break;
                     case GamepadAction.Menu:
+                        if (TitleContextMenus.TryOpenForFocused(FocusManager?.GetFocusedElement() as Control))
+                            break;
                         WindowState = WindowState == WindowState.FullScreen ? WindowState.Maximized : WindowState.FullScreen;
                         ApplyFullscreenChrome();
+                        break;
+                    case GamepadAction.Search:
+                        if (_current is not PlayerView) ShowSearch();
                         break;
                 }
             }
@@ -514,13 +602,13 @@ public sealed class MainWindow : Window
     {
         string hints;
         if (_current is PlayerView)
-            hints = "A Pause  ·  D-Pad Seek / Volume  ·  LB / RB ±30s  ·  Start Fullscreen  ·  B Exit";
+            hints = "Immersive player  ·  Space / X Pause  ·  ←/→ Seek  ·  ↑/↓ Volume  ·  F11 Fullscreen  ·  Esc Back";
         else if (_current is SearchView)
             hints = "Type to search  ·  Enter Search  ·  B Back  ·  F11 Fullscreen";
         else if (_current is AddonsView)
             hints = "A Select  ·  B Back  ·  Refresh reloads manifests  ·  F11 Fullscreen";
         else
-            hints = "A Select  ·  B Back  ·  Y Search  ·  Start Fullscreen  ·  F11 Desktop fullscreen";
+            hints = "A Select  ·  B Back  ·  Y Search  ·  X/Start Context Menu  ·  F11 Desktop fullscreen";
         _hintText.Text = hints;
     }
 
@@ -530,6 +618,8 @@ public sealed class MainWindow : Window
         _ = MaybePromptForUpdateAsync();
     }
 
+    public void ShowProfilePicker() => NavigateRoot(new ProfilePickerView(this));
+    public void ShowStreamsAutoPlay(StreamArgs args) => NavigateRoot(new StreamSelectionView(this, args));
     public void ShowSearch() => NavigateRoot(new SearchView(this));
     public void ShowDiscover() => NavigateRoot(new DiscoverView(this));
     public void ShowLibrary() => NavigateRoot(new LibraryView(this));

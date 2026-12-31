@@ -354,6 +354,7 @@ namespace NuvioXbox.Views
                 CollectionRowsControl.ItemsSource = null;
                 ContinueWatchingList.ItemsSource = null;
                 HeroBackdropImage.Source = null;
+                HeroLogoImage.Source = null;
                 _heroBitmap = null;
                 _heroBitmapUrl = null;
                 SafeImageSourceConverter.ClearCache();
@@ -524,6 +525,7 @@ namespace NuvioXbox.Views
             // replaced; never steal focus from elsewhere on a background refresh.
             string focusedKey = CaptureFocusedCwKey();
             var items = SettingsService.Instance.GetContinueWatching();
+            UpdateHeroProgress();
             if (items.Count > 0)
             {
                 ContinueWatchingList.ItemsSource = items;
@@ -714,13 +716,57 @@ namespace NuvioXbox.Views
             _heroItem = item;
             HeroTitleText.Text = string.IsNullOrWhiteSpace(item.Name) ? "Featured" : item.Name;
             HeroDescriptionText.Text = string.IsNullOrWhiteSpace(item.Description) ? "Ready to stream from your Stremio addons." : item.Description;
+            HeroLogoImage.Source = null;
+            HeroLogoImage.Visibility = Visibility.Collapsed;
+            HeroTitleText.Visibility = Visibility.Visible;
 
             var parts = new List<string>();
+            string typeLabel = string.Equals(item.Type, "series", StringComparison.OrdinalIgnoreCase) ? "Series"
+                : (string.Equals(item.Type, "movie", StringComparison.OrdinalIgnoreCase) ? "Film"
+                : (string.IsNullOrWhiteSpace(item.Type) ? "Featured" : item.Type));
+            parts.Add(typeLabel);
+            if (item.Genres != null)
+            {
+                foreach (var genre in item.Genres.Where(g => !string.IsNullOrWhiteSpace(g)).Take(2))
+                    parts.Add(genre);
+            }
+            if (!string.IsNullOrWhiteSpace(item.Runtime)) parts.Add(item.Runtime);
             if (!string.IsNullOrWhiteSpace(item.ReleaseInfo)) parts.Add(item.ReleaseInfo);
-            if (!string.IsNullOrWhiteSpace(item.ImdbRating)) parts.Add($"★ {item.ImdbRating}");
-            if (!string.IsNullOrWhiteSpace(item.DisplayGenres)) parts.Add(item.DisplayGenres);
-            string fallbackType = string.IsNullOrWhiteSpace(item.Type) ? "FEATURED" : item.Type.ToUpperInvariant();
-            HeroMetaLine.Text = parts.Count > 0 ? string.Join("  •  ", parts) : fallbackType;
+            HeroMetaLine.Text = string.Join("  •  ", parts);
+            UpdateHeroProgress();
+
+            if (!string.IsNullOrWhiteSpace(item.Logo))
+            {
+                string safeLogoUrl = ImageUrlHelper.SanitizeHttpUrl(item.Logo);
+                if (safeLogoUrl != null && Uri.TryCreate(safeLogoUrl, UriKind.Absolute, out var logoUri))
+                {
+                    var logo = new BitmapImage
+                    {
+                        DecodePixelType = DecodePixelType.Physical,
+                        DecodePixelHeight = 224
+                    };
+                    var capturedItem = item;
+                    logo.ImageOpened += (s, e) =>
+                    {
+                        if (ReferenceEquals(_heroItem, capturedItem))
+                        {
+                            HeroLogoImage.Source = logo;
+                            HeroLogoImage.Visibility = Visibility.Visible;
+                            HeroTitleText.Visibility = Visibility.Collapsed;
+                        }
+                    };
+                    logo.ImageFailed += (s, e) =>
+                    {
+                        if (ReferenceEquals(_heroItem, capturedItem))
+                        {
+                            HeroLogoImage.Source = null;
+                            HeroLogoImage.Visibility = Visibility.Collapsed;
+                            HeroTitleText.Visibility = Visibility.Visible;
+                        }
+                    };
+                    logo.UriSource = logoUri;
+                }
+            }
 
             string safeImgUrl = ImageUrlHelper.SanitizeHttpUrl(item.DisplayBackdrop);
             if (DiagFlags.DisableHeroImage)
@@ -769,6 +815,35 @@ namespace NuvioXbox.Views
                 HeroBackdropImage.Source = null;
                 _heroBitmap = null;
                 _heroBitmapUrl = null;
+            }
+        }
+
+        private void UpdateHeroProgress()
+        {
+            try
+            {
+                if (_heroItem == null || HeroProgressText == null) return;
+                WatchProgressItem progress = null;
+                var all = SettingsService.Instance.WatchProgress;
+                if (all != null)
+                {
+                    progress = all
+                        .Where(p => p != null && string.Equals(p.ContentId, _heroItem.Id, StringComparison.OrdinalIgnoreCase))
+                        .OrderByDescending(p => p.LastWatchedUtc)
+                        .FirstOrDefault();
+                }
+                if (progress != null && progress.DurationMs > 0 && progress.PositionMs > 0 && !progress.IsCompleted)
+                {
+                    HeroProgressText.Text = "◷  " + progress.TimeLeftLabel.ToUpperInvariant();
+                    HeroProgressText.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    HeroProgressText.Visibility = Visibility.Collapsed;
+                }
+            }
+            catch
+            {
             }
         }
 

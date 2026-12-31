@@ -41,6 +41,18 @@ public sealed class SettingsView : UserControl
     private TextBlock _updateStatus;
     private readonly ComboBox _streamAddonLimitCombo = new() { MinWidth = 220 };
     private readonly ComboBox _homeCatalogLimitCombo = new() { MinWidth = 220 };
+    private readonly ComboBox _languageCombo = new() { MinWidth = 260 };
+    private readonly ComboBox _subFontCombo = new() { MinWidth = 200 };
+    private readonly ComboBox _subSizeCombo = new() { MinWidth = 110 };
+    private readonly ComboBox _subColorCombo = new() { MinWidth = 150 };
+    private readonly ComboBox _subBgCombo = new() { MinWidth = 150 };
+    private readonly ComboBox _subOutlineCombo = new() { MinWidth = 130 };
+    private readonly ComboBox _subShadowCombo = new() { MinWidth = 150 };
+    private readonly ComboBox _networkBufferCombo = new() { MinWidth = 140 };
+    private readonly TextBox _audioDelayBox = new() { Width = 140, Watermark = "0" };
+    private readonly TextBox _subtitleDelayBox = new() { Width = 140, Watermark = "0" };
+    private readonly TextBlock _subtitlePreview = Ui.Label("Subtitle preview — The quick brown fox", 22, true);
+    private Border _subtitlePreviewBorder;
     private readonly TextBox _tmdbKeyBox = new() { Watermark = "TMDB API key (v3) or Read Access Token (v4)", PasswordChar = '*' };
     private readonly TextBox _traktClientIdBox = new() { Watermark = "Trakt Client ID" };
     private readonly TextBox _traktSecretBox = new() { Watermark = "Trakt Client Secret", PasswordChar = '*' };
@@ -57,6 +69,13 @@ public sealed class SettingsView : UserControl
     private bool _suppressThemeEvent;
 
     private sealed record CategoryInfo(string Group, string Label, string Title, string Subtitle);
+
+    private sealed class OptionItem
+    {
+        public string Label { get; set; }
+        public string Value { get; set; }
+        public override string ToString() => Label;
+    }
 
     private static readonly (string Key, CategoryInfo Info)[] Categories =
     {
@@ -240,6 +259,24 @@ public sealed class SettingsView : UserControl
         _accountPanel.Children.Add(buttons);
         _accountPanel.Children.Add(Ui.Label("Profiles", 16, true));
         _accountPanel.Children.Add(_profilesPanel);
+        var askToggle = new ToggleSwitch
+        {
+            IsChecked = SettingsService.Instance.Settings.AskProfileAtLaunch,
+            OnContent = "On",
+            OffContent = "Off",
+            MinWidth = 0,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        askToggle.IsCheckedChanged += async (_, _) =>
+        {
+            SettingsService.Instance.Settings.AskProfileAtLaunch = askToggle.IsChecked == true;
+            try { await SettingsService.Instance.SaveSettingsAsync(); } catch { }
+        };
+        var askRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Width = 520, HorizontalAlignment = HorizontalAlignment.Left };
+        askRow.Children.Add(Ui.Label("Ask “Who's watching?” at launch", 14, true));
+        Grid.SetColumn(askToggle, 1);
+        askRow.Children.Add(askToggle);
+        _accountPanel.Children.Add(askRow);
         _accountPanel.Children.Add(Ui.Label("Profiles, addons, collections and watch progress sync through your Nuvio account.", 13, false, Ui.Subtle));
     }
 
@@ -320,11 +357,11 @@ public sealed class SettingsView : UserControl
         var s = SettingsService.Instance.Settings;
         var limitOptions = new List<string>
         {
-            "10", "15", "20 (Default)", "30", "40", "50", "75", "100", "All Streams"
+            "3", "5 (Default)", "8", "10", "15", "20", "All per Addon"
         };
-        int currentLimit = Math.Max(0, s.StreamResultLimit);
-        string currentLabel = currentLimit == 0 ? "All Streams"
-            : (currentLimit == 20 ? "20 (Default)" : currentLimit.ToString());
+        int currentLimit = Math.Max(0, s.StreamsPerAddonLimit);
+        string currentLabel = currentLimit == 0 ? "All per Addon"
+            : (currentLimit == 5 ? "5 (Default)" : currentLimit.ToString());
         if (!limitOptions.Contains(currentLabel)) limitOptions.Add(currentLabel);
         _streamAddonLimitCombo.ItemsSource = limitOptions;
         _streamAddonLimitCombo.SelectedItem = currentLabel;
@@ -333,16 +370,16 @@ public sealed class SettingsView : UserControl
             if (_streamAddonLimitCombo.SelectedItem is not string label) return;
             int value = label.StartsWith("All", StringComparison.OrdinalIgnoreCase)
                 ? 0
-                : (int.TryParse(label.Split(' ')[0], out var parsed) ? parsed : 20);
-            if (value == SettingsService.Instance.Settings.StreamResultLimit) return;
-            SettingsService.Instance.Settings.StreamResultLimit = value;
+                : (int.TryParse(label.Split(' ')[0], out var parsed) ? parsed : 5);
+            if (value == SettingsService.Instance.Settings.StreamsPerAddonLimit) return;
+            SettingsService.Instance.Settings.StreamsPerAddonLimit = value;
             await SettingsService.Instance.SaveSettingsAsync();
-            _shell.ShowToast($"Max streams shown: {(value == 0 ? "All" : value.ToString())}");
+            _shell.ShowToast($"Max streams per addon: {(value == 0 ? "All" : value.ToString())}");
         };
-        _playbackPanel.Children.Add(Ui.Label("Max Streams to Show", 14, true));
+        _playbackPanel.Children.Add(Ui.Label("Max Streams per Addon", 14, true));
         _playbackPanel.Children.Add(_streamAddonLimitCombo);
         _playbackPanel.Children.Add(Ui.Label(
-            "Only the top N best-matching streams are shown after searching all enabled addons. Lower keeps the stream list fast to browse; All shows every result.",
+            "Shows up to this many best-matching streams from each addon/stream source, so one large addon cannot crowd out the others. Direct HTTP streams are always preferred over P2P/torrent sources.",
             13, false, Ui.Subtle));
 
         var homeLimitOptions = new List<string>
@@ -372,11 +409,180 @@ public sealed class SettingsView : UserControl
             "Limits how many Home catalog rows are fetched and rendered. Lower is faster with large addon collections.",
             13, false, Ui.Subtle));
 
-        _playbackPanel.Children.Add(Ui.Label("Linux Player", 18, true));
+        // Subtitles, language and sync
+        _playbackPanel.Children.Add(Ui.Label("Subtitles & Audio", 16, true));
+        _playbackPanel.Children.Add(Ui.Label("Preferred Subtitle / Audio Language", 13, false, Ui.Subtle));
+        var langOptions = new List<OptionItem>
+        {
+            new() { Label = "System default", Value = "system" },
+            new() { Label = "English", Value = "en" },
+            new() { Label = "Spanish", Value = "es" },
+            new() { Label = "French", Value = "fr" },
+            new() { Label = "German", Value = "de" },
+            new() { Label = "Italian", Value = "it" },
+            new() { Label = "Portuguese", Value = "pt" },
+            new() { Label = "Dutch", Value = "nl" },
+            new() { Label = "Polish", Value = "pl" },
+            new() { Label = "Russian", Value = "ru" },
+            new() { Label = "Turkish", Value = "tr" },
+            new() { Label = "Swedish", Value = "sv" },
+            new() { Label = "Danish", Value = "da" },
+            new() { Label = "Norwegian", Value = "nb" },
+            new() { Label = "Finnish", Value = "fi" },
+            new() { Label = "Japanese", Value = "ja" },
+            new() { Label = "Korean", Value = "ko" },
+            new() { Label = "Chinese", Value = "zh" },
+            new() { Label = "Arabic", Value = "ar" },
+            new() { Label = "Hindi", Value = "hi" }
+        };
+        _languageCombo.ItemsSource = langOptions;
+        _languageCombo.SelectedItem = langOptions.FirstOrDefault(o => string.Equals(o.Value, s.PreferredSubtitleLanguage, StringComparison.OrdinalIgnoreCase)) ?? langOptions[0];
+        _languageCombo.SelectionChanged += async (_, _) =>
+        {
+            if (_languageCombo.SelectedItem is not OptionItem opt) return;
+            s.PreferredSubtitleLanguage = opt.Value;
+            await SettingsService.Instance.SaveSettingsAsync();
+        };
+        _playbackPanel.Children.Add(_languageCombo);
+        _playbackPanel.Children.Add(Ui.Label("Used by mpv for preferred audio and subtitle track selection (System follows your Linux locale).", 13, false, Ui.Subtle));
+
+        var fontOptions = new[] { "sans-serif", "Segoe UI", "DejaVu Sans", "Liberation Sans", "Noto Sans", "Arial", "Verdana" };
+        _subFontCombo.ItemsSource = fontOptions;
+        _subFontCombo.SelectedItem = fontOptions.Contains(s.SubtitleFontFamily) ? s.SubtitleFontFamily : "sans-serif";
+        var sizeOptions = new[] { 16, 18, 22, 26, 30, 34, 38, 42 };
+        _subSizeCombo.ItemsSource = sizeOptions;
+        _subSizeCombo.SelectedItem = sizeOptions.Contains(s.SubtitleFontSize) ? s.SubtitleFontSize : 22;
+        var colorOptions = new List<OptionItem>
+        {
+            new() { Label = "White", Value = "#FFFFFFFF" },
+            new() { Label = "Warm White", Value = "#FFFFF1D0" },
+            new() { Label = "Yellow", Value = "#FFFFFF00" },
+            new() { Label = "Cyan", Value = "#FF00FFFF" },
+            new() { Label = "Light Green", Value = "#FF80FF80" }
+        };
+        _subColorCombo.ItemsSource = colorOptions;
+        _subColorCombo.SelectedItem = colorOptions.FirstOrDefault(o => string.Equals(o.Value, s.SubtitleTextColor, StringComparison.OrdinalIgnoreCase)) ?? colorOptions[0];
+        var bgOptions = new List<OptionItem>
+        {
+            new() { Label = "Dark", Value = "#B3000000" },
+            new() { Label = "Black", Value = "#E6000000" },
+            new() { Label = "Translucent", Value = "#66000000" },
+            new() { Label = "None", Value = "#00000000" }
+        };
+        _subBgCombo.ItemsSource = bgOptions;
+        _subBgCombo.SelectedItem = bgOptions.FirstOrDefault(o => string.Equals(o.Value, s.SubtitleBackgroundColor, StringComparison.OrdinalIgnoreCase)) ?? bgOptions[0];
+        var outlineOptions = new[] { 0, 1, 2, 3 };
+        _subOutlineCombo.ItemsSource = outlineOptions;
+        _subOutlineCombo.SelectedItem = outlineOptions.Contains(s.SubtitleOutlineThickness) ? s.SubtitleOutlineThickness : 1;
+        var shadowOptions = new[] { "Off", "Soft", "Strong" };
+        _subShadowCombo.ItemsSource = shadowOptions;
+        _subShadowCombo.SelectedItem = shadowOptions.Contains(s.SubtitleShadowStrength) ? s.SubtitleShadowStrength : "Soft";
+        EventHandler<SelectionChangedEventArgs> updateStyle = async (_, _) => await SaveSubtitleStyleAsync();
+        _subFontCombo.SelectionChanged += updateStyle;
+        _subSizeCombo.SelectionChanged += updateStyle;
+        _subColorCombo.SelectionChanged += updateStyle;
+        _subBgCombo.SelectionChanged += updateStyle;
+        _subOutlineCombo.SelectionChanged += updateStyle;
+        _subShadowCombo.SelectionChanged += updateStyle;
+
+        _playbackPanel.Children.Add(Ui.Label("Subtitle Appearance", 14, true));
+        _playbackPanel.Children.Add(Ui.Label("Subtitle Font", 13, false, Ui.Subtle));
+        _playbackPanel.Children.Add(_subFontCombo);
+        var subRow1 = Ui.HRow(12);
+        var colSize = new StackPanel { Spacing = 4 };
+        colSize.Children.Add(Ui.Label("Text Size", 13, false, Ui.Subtle));
+        colSize.Children.Add(_subSizeCombo);
+        var colColor = new StackPanel { Spacing = 4 };
+        colColor.Children.Add(Ui.Label("Text Colour", 13, false, Ui.Subtle));
+        colColor.Children.Add(_subColorCombo);
+        var colBg = new StackPanel { Spacing = 4 };
+        colBg.Children.Add(Ui.Label("Background", 13, false, Ui.Subtle));
+        colBg.Children.Add(_subBgCombo);
+        subRow1.Children.Add(colSize);
+        subRow1.Children.Add(colColor);
+        subRow1.Children.Add(colBg);
+        _playbackPanel.Children.Add(subRow1);
+        var subRow2 = Ui.HRow(12);
+        var colOutline = new StackPanel { Spacing = 4 };
+        colOutline.Children.Add(Ui.Label("Outline Thickness", 13, false, Ui.Subtle));
+        colOutline.Children.Add(_subOutlineCombo);
+        var colShadow = new StackPanel { Spacing = 4 };
+        colShadow.Children.Add(Ui.Label("Shadow", 13, false, Ui.Subtle));
+        colShadow.Children.Add(_subShadowCombo);
+        subRow2.Children.Add(colOutline);
+        subRow2.Children.Add(colShadow);
+        _playbackPanel.Children.Add(subRow2);
+        _subtitlePreviewBorder = new Border
+        {
+            Background = new SolidColorBrush(Color.Parse("#B3000000")),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(16, 8),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Child = _subtitlePreview
+        };
+        _playbackPanel.Children.Add(_subtitlePreviewBorder);
+        UpdateSubtitlePreview();
+
+        _playbackPanel.Children.Add(Ui.Label("Audio & Subtitle Sync (milliseconds)", 14, true));
+        var syncBoxes = Ui.HRow(12);
+        var audioBox = new StackPanel { Spacing = 4 };
+        audioBox.Children.Add(Ui.Label("Audio Delay (ms)", 13, false, Ui.Subtle));
+        _audioDelayBox.Text = s.AudioDelayMs.ToString();
+        _audioDelayBox.LostFocus += async (_, _) =>
+        {
+            if (int.TryParse(_audioDelayBox.Text, out int ms))
+                SettingsService.Instance.Settings.AudioDelayMs = Math.Max(-5000, Math.Min(5000, ms));
+            else
+                SettingsService.Instance.Settings.AudioDelayMs = 0;
+            _audioDelayBox.Text = SettingsService.Instance.Settings.AudioDelayMs.ToString();
+            await SettingsService.Instance.SaveSettingsAsync();
+        };
+        audioBox.Children.Add(_audioDelayBox);
+        var subBox = new StackPanel { Spacing = 4 };
+        subBox.Children.Add(Ui.Label("Subtitle Delay (ms)", 13, false, Ui.Subtle));
+        _subtitleDelayBox.Text = s.SubtitleDelayMs.ToString();
+        _subtitleDelayBox.LostFocus += async (_, _) =>
+        {
+            if (int.TryParse(_subtitleDelayBox.Text, out int ms))
+                SettingsService.Instance.Settings.SubtitleDelayMs = Math.Max(-300000, Math.Min(300000, ms));
+            else
+                SettingsService.Instance.Settings.SubtitleDelayMs = 0;
+            _subtitleDelayBox.Text = SettingsService.Instance.Settings.SubtitleDelayMs.ToString();
+            await SettingsService.Instance.SaveSettingsAsync();
+        };
+        subBox.Children.Add(_subtitleDelayBox);
+        syncBoxes.Children.Add(audioBox);
+        syncBoxes.Children.Add(subBox);
+        _playbackPanel.Children.Add(syncBoxes);
+
+        _playbackPanel.Children.Add(Ui.Label("Buffer & Network", 16, true));
+        var bufferOptions = new List<int> { 5, 10, 15, 20, 30 };
+        if (!bufferOptions.Contains(s.NetworkBufferSeconds)) bufferOptions.Add(s.NetworkBufferSeconds);
+        bufferOptions.Sort();
+        _networkBufferCombo.ItemsSource = bufferOptions;
+        _networkBufferCombo.SelectedItem = s.NetworkBufferSeconds;
+        _networkBufferCombo.SelectionChanged += async (_, _) =>
+        {
+            if (_networkBufferCombo.SelectedItem is int sec && sec >= 1 && sec <= 60)
+            {
+                SettingsService.Instance.Settings.NetworkBufferSeconds = sec;
+                await SettingsService.Instance.SaveSettingsAsync();
+            }
+        };
+        _playbackPanel.Children.Add(Ui.Label("mpv Network Buffer (seconds)", 13, false, Ui.Subtle));
+        _playbackPanel.Children.Add(_networkBufferCombo);
+
+        _playbackPanel.Children.Add(Ui.Label("P2P", 16, true));
+        var clearP2P = Ui.Btn("Clear P2P Cache", () => ClearP2PCache(), width: 180);
+        clearP2P.HorizontalAlignment = HorizontalAlignment.Left;
+        _playbackPanel.Children.Add(clearP2P);
+
+        _playbackPanel.Children.Add(Ui.Label("Embedded Player", 18, true));
         _playbackPanel.Children.Add(Ui.Label(
-            "Playback uses the external mpv window; Nuvio minimizes while mpv is active and restores when it closes.\n" +
-            "mpv keyboard: Space pause · ←/→ seek · ↑/↓ volume · f fullscreen · s subtitles · j audio · q quit.\n" +
-            "Controller: A pause · D-pad seek/volume · B exit · Start fullscreen.",
+            "Playback is embedded in Nuvio using LibVLC with an Xbox-style overlay: full-bleed video, " +
+            "transport controls, seek bar, buffering status, subtitles/audio/chapters/episodes panels, and Up Next.\n" +
+            "Keyboard: Space pause · ←/→ seek (Shift ±30s) · ↑/↓ volume · M mute · S subtitles · A audio · C chapters · N next · F11 fullscreen · Esc back.\n" +
+            "Controller: A select · B back · X pause/skip intro · LB/RB ±30s · D-pad seek/volume or navigate the OSD · Start toggle OSD.",
             13, false, Ui.Muted));
     }
 
@@ -395,6 +601,25 @@ public sealed class SettingsView : UserControl
         _integrationPanel.Children.Add(_traktClientIdBox);
         _integrationPanel.Children.Add(_traktSecretBox);
         _integrationPanel.Children.Add(_traktTokenBox);
+
+        var scrobbleRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Width = 520, HorizontalAlignment = HorizontalAlignment.Left };
+        scrobbleRow.Children.Add(Ui.Label("Scrobble playback to Trakt", 14, true));
+        var scrobbleToggle = new ToggleSwitch
+        {
+            IsChecked = SettingsService.Instance.Settings.TraktScrobblingEnabled,
+            OnContent = "On",
+            OffContent = "Off",
+            MinWidth = 0,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        scrobbleToggle.IsCheckedChanged += async (_, _) =>
+        {
+            SettingsService.Instance.Settings.TraktScrobblingEnabled = scrobbleToggle.IsChecked == true;
+            try { await SettingsService.Instance.SaveSettingsAsync(); } catch { }
+        };
+        Grid.SetColumn(scrobbleToggle, 1);
+        scrobbleRow.Children.Add(scrobbleToggle);
+        _integrationPanel.Children.Add(scrobbleRow);
 
         var buttons = Ui.HRow();
         buttons.Children.Add(Ui.Btn("Save integration keys", () => _ = SaveIntegrationKeysAsync(), primary: true));
@@ -555,8 +780,9 @@ public sealed class SettingsView : UserControl
         AddToggle("Built-In P2P Torrent Streaming", s.EnableP2PTorrentStreaming, v => s.EnableP2PTorrentStreaming = v);
         AddToggle("Auto-Play Next Episode", s.AutoPlayNextEpisode, v => s.AutoPlayNextEpisode = v);
         AddToggle("Prefer HDR / Dolby Vision Streams", s.AutoSwitchHdmiHdr, v => s.AutoSwitchHdmiHdr = v);
-        AddToggle("Hardware Decoding (mpv hwdec=auto-safe)", s.HardwareDecoding, v => s.HardwareDecoding = v);
-        AddToggle("Start mpv Fullscreen", s.LinuxStartMpvFullscreen, v => s.LinuxStartMpvFullscreen = v);
+        AddToggle("Auto-Skip Intro", s.AutoSkipIntro, v => s.AutoSkipIntro = v);
+        AddToggle("Auto-Skip Outro / Credits", s.AutoSkipOutro, v => s.AutoSkipOutro = v);
+        AddToggle("Hardware Decoding (VLC)", s.HardwareDecoding, v => s.HardwareDecoding = v);
         AddToggle("Blur Unwatched Episode Thumbnails", s.BlurUnwatchedEpisodes, v => s.BlurUnwatchedEpisodes = v);
         var clear = Ui.Btn("Clear Continue Watching", async () =>
         {
@@ -565,6 +791,101 @@ public sealed class SettingsView : UserControl
         });
         clear.HorizontalAlignment = HorizontalAlignment.Left;
         _toggles.Children.Add(clear);
+    }
+
+    private async Task SaveSubtitleStyleAsync()
+    {
+        var s = SettingsService.Instance.Settings;
+        if (_subFontCombo.SelectedItem is string font && !string.IsNullOrWhiteSpace(font))
+            s.SubtitleFontFamily = font;
+        if (_subSizeCombo.SelectedItem is int size)
+            s.SubtitleFontSize = Math.Max(12, Math.Min(48, size));
+        if (_subColorCombo.SelectedItem is OptionItem textColor)
+            s.SubtitleTextColor = textColor.Value;
+        if (_subBgCombo.SelectedItem is OptionItem bgColor)
+            s.SubtitleBackgroundColor = bgColor.Value;
+        if (_subOutlineCombo.SelectedItem is int outline)
+            s.SubtitleOutlineThickness = Math.Max(0, Math.Min(3, outline));
+        if (_subShadowCombo.SelectedItem is string shadow)
+            s.SubtitleShadowStrength = shadow;
+        try { await SettingsService.Instance.SaveSettingsAsync(); } catch { }
+        UpdateSubtitlePreview();
+    }
+
+    private void UpdateSubtitlePreview()
+    {
+        if (_subtitlePreview == null) return;
+        var s = SettingsService.Instance.Settings;
+        try
+        {
+            string font = string.IsNullOrWhiteSpace(s.SubtitleFontFamily) ? "sans-serif" : s.SubtitleFontFamily;
+            _subtitlePreview.FontFamily = new FontFamily(font);
+        }
+        catch
+        {
+            try { _subtitlePreview.FontFamily = new FontFamily("sans-serif"); } catch { }
+        }
+        _subtitlePreview.FontSize = Math.Max(14, Math.Min(32, s.SubtitleFontSize));
+        try
+        {
+            if (Color.TryParse(s.SubtitleTextColor, out var fg))
+                _subtitlePreview.Foreground = new SolidColorBrush(fg);
+        }
+        catch
+        {
+        }
+        if (_subtitlePreviewBorder != null)
+        {
+            try
+            {
+                if (Color.TryParse(s.SubtitleBackgroundColor, out var bg))
+                    _subtitlePreviewBorder.Background = new SolidColorBrush(bg);
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    private void ClearP2PCache()
+    {
+        long freed = 0;
+        int removed = 0;
+        try
+        {
+            foreach (var name in new[] { "NuvioP2PMeta", "NuvioP2PRecent", "NuvioP2PCache" })
+            {
+                string path = Path.Combine(AppPaths.CacheDir, name);
+                if (!Directory.Exists(path)) continue;
+                try
+                {
+                    foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+                    {
+                        try { freed += new FileInfo(file).Length; } catch { }
+                    }
+                }
+                catch
+                {
+                }
+                try
+                {
+                    Directory.Delete(path, recursive: true);
+                    removed++;
+                }
+                catch (Exception ex)
+                {
+                    P2PDiagnostics.LogException("[linux] clear P2P cache failed for " + path, ex);
+                }
+            }
+            string size = freed >= 1024 * 1024 * 1024
+                ? $"{freed / (1024.0 * 1024.0 * 1024.0):0.00} GB"
+                : $"{freed / (1024.0 * 1024.0):0.0} MB";
+            _shell.ShowToast(removed > 0 ? $"P2P cache cleared ({size})" : "P2P cache was already empty");
+        }
+        catch (Exception ex)
+        {
+            _shell.ShowToast("Clear P2P cache failed: " + ex.Message);
+        }
     }
 
     private void AddToggle(string label, bool value, Action<bool> setter)
@@ -712,6 +1033,11 @@ public sealed class SettingsView : UserControl
             _signInStatus.Text = "Signed in.";
             RefreshAccount();
             _shell.ShowToast("Signed in to Nuvio");
+            if (NuvioAccountService.Instance.Profiles.Count > 1 && SettingsService.Instance.Settings.AskProfileAtLaunch)
+            {
+                _shell.ShowProfilePicker();
+                return;
+            }
         }
         catch (OperationCanceledException)
         {

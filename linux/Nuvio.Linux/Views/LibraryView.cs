@@ -49,8 +49,24 @@ public sealed class LibraryView : UserControl
         root.Children.Add(_status);
         root.Children.Add(_grid);
         Content = Ui.PageScroll(root);
-        Loaded += (_, _) => Refresh();
+        Loaded += (_, _) =>
+        {
+            SettingsService.Instance.LibraryChanged += OnLibraryChanged;
+            SettingsService.Instance.ProgressChanged += OnProgressChanged;
+            Refresh();
+        };
+        Unloaded += (_, _) =>
+        {
+            SettingsService.Instance.LibraryChanged -= OnLibraryChanged;
+            SettingsService.Instance.ProgressChanged -= OnProgressChanged;
+        };
     }
+
+    private void OnLibraryChanged(object sender, EventArgs e) =>
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (VisualRoot != null) Refresh(); });
+
+    private void OnProgressChanged(object sender, EventArgs e) =>
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (VisualRoot != null) Refresh(); });
 
     private void RenderTabs()
     {
@@ -94,13 +110,15 @@ public sealed class LibraryView : UserControl
         {
             var captured = item;
             var stack = new StackPanel { Width = 170, Spacing = 0, Margin = new Thickness(0, 0, 8, 14) };
-            stack.Children.Add(Ui.PosterCard(item.Poster, item.Name, LibraryStatus.Label(item.Status), () =>
+            var posterCard = Ui.PosterCard(item.Poster, item.Name, LibraryStatus.Label(item.Status), () =>
                 _shell.ShowDetail(new DetailArgs
                 {
                     Id = captured.Id,
                     Type = captured.Type,
                     AddonBaseUrl = captured.AddonBaseUrl
-                }), width: 170, posterHeight: 250));
+                }), width: 170, posterHeight: 250);
+            TitleContextMenus.AttachLibrary(posterCard, captured, Refresh);
+            stack.Children.Add(posterCard);
 
             var actions = Ui.HRow(4);
             if (!string.Equals(LibraryStatus.Normalize(item.Status), LibraryStatus.Completed, StringComparison.OrdinalIgnoreCase))

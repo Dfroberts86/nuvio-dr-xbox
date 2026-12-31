@@ -2,6 +2,24 @@
 
 All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file.
 
+## [1.9.22] - 2026-12-31
+
+### Added
+- **Embedded Linux player with Xbox-style UI**: replaced the external mpv window with an in-app LibVLC player, fullscreen immersive layout, complete OSD transport controls, Xbox-style track/chapter/episode panels, buffering stats, seek toasts, error fallback, keyboard and controller support, external add-on subtitles, subtitle/audio sync controls, Up Next countdown, chapters, Skip Intro/Auto-Skip Intro/Outro, Trakt scrobbling and progress resume/saving.
+- **Automatic subtitle sync for add-on subtitles (Linux and Xbox)**: matches OpenSubtitles/add-on files against embedded subtitle timings (Linux) or LibVLC-decoded audio callbacks (Xbox), detects constant offsets and PAL/NTSC frame-rate stretching, retimes subtitle files automatically when needed, and includes a manual **Auto Sync** button. Low-confidence matches are rejected instead of applying a wrong offset.
+- **Stream selection improvements**: defaults to **5 streams per addon** (configurable) so one addon cannot crowd out the others, and ranks **direct HTTP streams above P2P/torrent sources** on both Linux and Xbox.
+- **Profile picker + PIN support on Linux**: startup “Who's watching?” picker, profile PIN verification, profile switching from the sidebar/Settings, and routing multi-profile QR sign-in through the picker.
+- **Card context menus on Linux**: Add/Remove Library, Continue Watching resume/restart/mark watched/remove, Library statuses and watched/unwatched actions, accessible with right-click or controller Menu.
+- **Linux Settings parity**: preferred subtitle/audio language, subtitle appearance preview, audio/subtitle delay, network buffer, P2P cache clearing, Auto-Skip Intro/Outro, Trakt scrobbling toggle and Ask Profile at Launch.
+- **New Home UI on Linux and Xbox**: full-bleed cinematic hero with logo/title, type/genres/runtime/year metadata, resume time-left line, cleaner Continue Watching cards with remaining-time badges and progress bars, and updated poster styling.
+- **CachyOS/Arch desktop launcher**: install-local and current user installation now include a working `nuvio.desktop` entry and icon so Nuvio is searchable from the application launcher.
+
+### Fixed
+- **Player exit/back loops**: backing out of a stream no longer reloads and auto-plays the stream list again; very short/broken streams no longer trigger repeated next-episode auto-advance.
+- **Esc exits playback**: Esc now leaves the stream directly and returns to the stream list on Linux (and exits directly on UWP).
+- **Player seek indicator clipping**: increased slider height and bottom inset so the seek/location thumb is no longer cut off on Linux.
+- **Subtitle auto-sync reliability**: fixed PGS timing extraction, empty-window matches, timestamp retiming and embedded-vs-external timing boundaries; added safe rejection for uncertain matches.
+
 ## [1.9.21] - 2026-12-30
 
 ### Added
