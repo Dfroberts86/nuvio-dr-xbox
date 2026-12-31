@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
+using Nuvio.Core.Helpers;
 
 namespace Nuvio.Core.Models
 {
@@ -104,5 +105,10 @@ namespace Nuvio.Core.Models
             : "EP";
 
         public string DisplayTitle => string.IsNullOrWhiteSpace(Title) ? CodeLabel : $"{Episode ?? 0}. {Title}";
+        public string AirDateLabel => EpisodeAirDates.FormatCardLabel(Released, Available != false);
+        public string AirDateCompactLabel => EpisodeAirDates.FormatCompactLabel(Released, Available != false);
+        public bool HasAired => EpisodeAirDates.IsAired(Released);
+        public bool IsUpcoming => !HasAired;
+        public bool IsUnavailable => Available == false;
     }
 }

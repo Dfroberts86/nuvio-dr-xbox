@@ -269,11 +269,13 @@ namespace NuvioXbox.Views
                 Services.P2PDiagnostics.Log(
                     $"[detail] seasons/episodes set groups={_seasonGroups.Count} selected={selectedSeasonIdx}");
                 PlayPrimaryButton.Content = GetPrimaryPlayLabel();
+                UpdateNextUpText();
             }
             else
             {
                 EpisodesSection.Visibility = Visibility.Collapsed;
                 PlayPrimaryButton.Content = GetPrimaryPlayLabel();
+                UpdateNextUpText();
             }
 
             if (focusEpisode != null)
@@ -432,7 +434,38 @@ namespace NuvioXbox.Views
                 }
             }
             PlayPrimaryButton.Content = GetPrimaryPlayLabel();
+            UpdateNextUpText();
             UpdateWatchedButton();
+        }
+
+        private void UpdateNextUpText()
+        {
+            if (NextUpText == null) return;
+            if (_meta == null || !_meta.IsSeries)
+            {
+                NextUpText.Visibility = Visibility.Collapsed;
+                return;
+            }
+            var primary = GetPrimaryEpisode();
+            if (primary == null)
+            {
+                NextUpText.Visibility = Visibility.Collapsed;
+                return;
+            }
+            var prog = GetEpisodeProgress(primary);
+            string line;
+            if (prog != null && !prog.IsCompleted && prog.PositionMs > 5000)
+            {
+                line = $"Resume {primary.CodeLabel} · {primary.Title}";
+            }
+            else
+            {
+                line = $"Next Up: {primary.CodeLabel} · {primary.Title}";
+                if (primary.IsUpcoming && !string.IsNullOrWhiteSpace(primary.AirDateCompactLabel))
+                    line += " · " + primary.AirDateCompactLabel;
+            }
+            NextUpText.Text = line;
+            NextUpText.Visibility = Visibility.Visible;
         }
 
         private async void LibraryToggleButton_Click(object sender, RoutedEventArgs e)

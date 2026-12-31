@@ -230,7 +230,8 @@ public sealed class DetailView : UserControl
             ? group.ToList()
             : group.Where(e => (e.Title ?? "").IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0
                 || (e.Overview ?? "").IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0
-                || (e.CodeLabel ?? "").IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+                || (e.CodeLabel ?? "").IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0
+                || (e.AirDateLabel ?? "").IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
         if (episodes.Count == 0)
         {
             _episodes.Children.Add(Ui.Label("No episodes match your filter.", 13, false, Ui.Subtle));
@@ -247,6 +248,8 @@ public sealed class DetailView : UserControl
             }
             var text = new StackPanel { Spacing = 3 };
             text.Children.Add(Ui.Label($"{ep.CodeLabel}  {ep.Title}{progress}", 15, true, maxLines: 1, trim: true));
+            if (!string.IsNullOrWhiteSpace(ep.AirDateLabel))
+                text.Children.Add(Ui.Label(ep.AirDateLabel, 12, true, ep.IsUpcoming ? Ui.Accent : Ui.Muted, maxLines: 1, trim: true));
             if (!string.IsNullOrWhiteSpace(ep.Overview))
                 text.Children.Add(Ui.Label(ep.Overview, 12, false, Ui.Subtle, maxLines: 2, trim: true));
             if (prog != null && !prog.IsCompleted && prog.ProgressRatio > 0.01)
@@ -441,7 +444,11 @@ public sealed class DetailView : UserControl
             if (p != null && !p.IsCompleted && p.PositionMs > 5000)
                 _nextUp.Text = $"Resume {primary.CodeLabel} · {primary.Title} from {Ui.FormatTime(p.PositionMs)}";
             else
+            {
                 _nextUp.Text = $"Next Up: {primary.CodeLabel} · {primary.Title}";
+                if (primary.IsUpcoming && !string.IsNullOrWhiteSpace(primary.AirDateCompactLabel))
+                    _nextUp.Text += $" · {primary.AirDateCompactLabel}";
+            }
             _nextUp.IsVisible = true;
         }
         else

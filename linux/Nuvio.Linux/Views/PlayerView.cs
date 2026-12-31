@@ -1973,6 +1973,8 @@ public sealed class PlayerView : UserControl
             bool current = string.Equals(captured.Id, _args.VideoId, StringComparison.OrdinalIgnoreCase) ||
                            (captured.Season == _args.Season && captured.Episode == _args.EpisodeNumber);
             string label = $"{captured.CodeLabel}  •  {captured.Title}";
+            if (!string.IsNullOrWhiteSpace(captured.AirDateCompactLabel))
+                label += $"  •  {captured.AirDateCompactLabel}";
             _episodeChoices.Add(new PanelChoice
             {
                 Label = label,
@@ -2290,7 +2292,11 @@ public sealed class PlayerView : UserControl
             idx = ordered.FindIndex(v => v.Season == _args.Season && v.Episode == _args.EpisodeNumber);
         }
         if (idx < 0 || idx + 1 >= ordered.Count) return false;
-        next = ordered[idx + 1];
+        var candidate = ordered[idx + 1];
+        // Never auto-play or preload an episode whose air date is still in the
+        // future. It remains selectable from the Episodes panel.
+        if (!candidate.HasAired) return false;
+        next = candidate;
         return true;
     }
 

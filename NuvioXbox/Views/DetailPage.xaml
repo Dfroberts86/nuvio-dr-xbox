@@ -58,6 +58,7 @@
                                 <Button x:Name="LibraryToggleButton" Content="+ Add to Library" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="LibraryToggleButton_Click" />
                                 <Button x:Name="WatchedToggleButton" Content="Mark as Watched" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="WatchedToggleButton_Click" />
                             </StackPanel>
+                            <TextBlock x:Name="NextUpText" Foreground="{StaticResource NuvioAccentBrush}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Visibility="Collapsed" />
                         </StackPanel>
                     </Grid>
 
@@ -124,6 +125,13 @@
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6">
                                 <TextBlock Text="{x:Bind CodeLabel}" Foreground="{StaticResource NuvioAccentBrush}" FontSize="12" FontWeight="Bold" />
                                 <TextBlock Text="{x:Bind DisplayTitle}" Foreground="White" FontSize="17" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                <TextBlock
+                                    Text="{x:Bind AirDateLabel}"
+                                    Foreground="#FFFFC857"
+                                    FontSize="12"
+                                    FontWeight="SemiBold"
+                                    TextTrimming="CharacterEllipsis"
+                                    Visibility="{x:Bind AirDateLabel, Converter={StaticResource StringNotEmptyToVis}}" />
                                 <TextBlock Text="{x:Bind Overview}" Foreground="#FFB3B3B3" FontSize="13" TextWrapping="Wrap" MaxLines="2" />
                                 <ProgressBar
                                     Value="{x:Bind ProgressRatio}"

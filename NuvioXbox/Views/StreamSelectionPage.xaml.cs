@@ -129,9 +129,12 @@ namespace NuvioXbox.Views
             }
 
             TitleText.Text = _args.Title ?? "Select Stream";
-            SubtitleText.Text = (_args.Season.HasValue && _args.EpisodeNumber.HasValue)
+            string streamSubtitle = (_args.Season.HasValue && _args.EpisodeNumber.HasValue)
                 ? $"S{_args.Season:D2}E{_args.EpisodeNumber:D2}  •  {_args.EpisodeTitle}"
                 : _args.ContentType?.ToUpperInvariant() ?? "STREAM";
+            if (_args.Episode != null && !string.IsNullOrWhiteSpace(_args.Episode.AirDateCompactLabel))
+                streamSubtitle += $"  •  {_args.Episode.AirDateCompactLabel}";
+            SubtitleText.Text = streamSubtitle;
 
             await LoadStreamsAsync(forceRefreshManifests: false);
 

@@ -939,11 +939,18 @@ namespace Nuvio.Core.Services
             {
                 foreach (var v in vids.OfType<JObject>())
                 {
+                    string released = ReadScalarAsString(v["released"]);
+                    if (string.IsNullOrWhiteSpace(released)) released = ReadScalarAsString(v["air_date"]);
+                    if (string.IsNullOrWhiteSpace(released)) released = ReadScalarAsString(v["airDate"]);
+                    if (string.IsNullOrWhiteSpace(released)) released = ReadScalarAsString(v["first_aired"]);
+                    if (string.IsNullOrWhiteSpace(released)) released = ReadScalarAsString(v["firstAired"]);
+                    if (string.IsNullOrWhiteSpace(released)) released = ReadScalarAsString(v["release_date"]);
+                    if (string.IsNullOrWhiteSpace(released)) released = ReadScalarAsString(v["releaseDate"]);
                     meta.Videos.Add(new VideoEpisode
                     {
                         Id = v.Value<string>("id") ?? string.Empty,
                         Title = v.Value<string>("name") ?? v.Value<string>("title") ?? string.Empty,
-                        Released = v.Value<string>("released"),
+                        Released = released,
                         Thumbnail = ImageUrlHelper.SanitizeHttpUrl(ReadScalarAsString(v["thumbnail"])),
                         Season = v.Value<int?>("season"),
                         Episode = v.Value<int?>("episode") ?? v.Value<int?>("number"),

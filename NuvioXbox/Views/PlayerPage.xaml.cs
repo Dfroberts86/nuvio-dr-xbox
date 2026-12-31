@@ -3367,7 +3367,8 @@ namespace NuvioXbox.Views
                 .OrderBy(v => v.Season.Value).ThenBy(v => v.Episode.Value)
                 .Select(v => new PlayerTrackChoice
                 {
-                    Label = $"{CodeMark(v)} {v.CodeLabel}  •  {v.Title}",
+                    Label = $"{CodeMark(v)} {v.CodeLabel}  •  {v.Title}" +
+                            (string.IsNullOrWhiteSpace(v.AirDateCompactLabel) ? string.Empty : $"  •  {v.AirDateCompactLabel}"),
                     Episode = v
                 }).ToList();
             _episodePickerActive = true;
@@ -3397,7 +3398,8 @@ namespace NuvioXbox.Views
             {
                 source = source.Where(c => c.Episode != null &&
                     ((c.Label ?? string.Empty).IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                     (c.Episode.Overview ?? string.Empty).IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0));
+                     (c.Episode.Overview ?? string.Empty).IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     (c.Episode.AirDateLabel ?? string.Empty).IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0));
             }
             TrackPanelList.ItemsSource = source.ToList();
         }
@@ -3417,7 +3419,11 @@ namespace NuvioXbox.Views
             int idx = ordered.FindIndex(v => v.Id == _args.VideoId);
             if (idx >= 0 && idx + 1 < ordered.Count)
             {
-                next = ordered[idx + 1];
+                var candidate = ordered[idx + 1];
+                // Never auto-play or preload an episode whose air date is still
+                // in the future. It remains available from the Episodes panel.
+                if (!candidate.HasAired) return false;
+                next = candidate;
                 return true;
             }
             return false;

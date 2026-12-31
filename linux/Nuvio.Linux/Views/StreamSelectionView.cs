@@ -43,6 +43,8 @@ public sealed class StreamSelectionView : UserControl
         string subtitle = (_args.Season.HasValue && _args.EpisodeNumber.HasValue)
             ? $"S{_args.Season:D2}E{_args.EpisodeNumber:D2}  •  {_args.EpisodeTitle}"
             : (_args.ContentType ?? "").ToUpperInvariant();
+        if (_args.Episode != null && !string.IsNullOrWhiteSpace(_args.Episode.AirDateCompactLabel))
+            subtitle += $"  •  {_args.Episode.AirDateCompactLabel}";
         var header = new StackPanel { Spacing = 6 };
         header.Children.Add(Ui.Label(_args.Title ?? "Select Stream", 28, true));
         header.Children.Add(Ui.Label(subtitle ?? "", 14, false, Ui.Muted));
