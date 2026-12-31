@@ -27,12 +27,15 @@ ICON_DIR="$DATA_HOME/icons/hicolor/512x512/apps"
 echo "Publishing Nuvio (linux-x64, framework-dependent)..."
 rm -rf "$PREFIX"
 mkdir -p "$PREFIX" "$BIN_DIR" "$APP_DIR" "$ICON_DIR"
-dotnet publish "$ROOT/Nuvio.Linux/Nuvio.Linux.csproj" \
+dotnet publish "$ROOT/linux/Nuvio.Linux/Nuvio.Linux.csproj" \
   -c Release -r linux-x64 --self-contained false \
   -p:PublishReadyToRun=false -o "$PREFIX"
 
 cat > "$BIN_DIR/nuvio" <<EOF
 #!/bin/sh
+if [ -x "$HOME/.dotnet/dotnet" ]; then
+  exec "$HOME/.dotnet/dotnet" "$PREFIX/nuvio.dll" "\$@"
+fi
 exec dotnet "$PREFIX/nuvio.dll" "\$@"
 EOF
 chmod 755 "$BIN_DIR/nuvio"
@@ -49,7 +52,7 @@ StartupWMClass=nuvio
 Keywords=stremio;addons;torrent;debrid;streaming;
 DESKTOP
 chmod 644 "$APP_DIR/nuvio.desktop"
-cp "$ROOT/packaging/nuvio.png" "$ICON_DIR/nuvio.png"
+cp "$ROOT/linux/packaging/nuvio.png" "$ICON_DIR/nuvio.png"
 rm -f "$DATA_HOME/icons/hicolor/scalable/apps/nuvio.svg"
 
 echo
