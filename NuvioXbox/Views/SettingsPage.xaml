@@ -150,8 +150,8 @@
                                 <TextBlock Text="Stream Selection" Style="{StaticResource SettingsSubHeaderStyle}" Margin="0,10,0,0" />
                                 <ToggleSwitch x:Name="AutoPlayBestStreamToggle" Header="Auto-Play Best Stream" Toggled="PlaybackOption_Changed" />
                                 <ToggleSwitch x:Name="AutoFallbackToggle" Header="Auto-Fallback to Next Stream on Failure" Toggled="PlaybackOption_Changed" />
-                                <ComboBox x:Name="StreamAddonLimitCombo" Header="Max Stream Addons to Query" MinWidth="260" SelectionChanged="StreamAddonLimitCombo_SelectionChanged" />
-                                <TextBlock Text="Limits how many enabled addons are queried for streams. Lower is faster; addons known to provide streams are checked first." Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
+                                <ComboBox x:Name="StreamResultLimitCombo" Header="Max Streams to Show" MinWidth="260" SelectionChanged="StreamResultLimitCombo_SelectionChanged" />
+                                <TextBlock Text="Only the top N best-matching streams are shown after searching all enabled addons. Lower keeps the stream list fast to browse; All shows every result." Foreground="{StaticResource NuvioTextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" />
 
                                 <TextBlock Text="Up Next" Style="{StaticResource SettingsSubHeaderStyle}" Margin="0,10,0,0" />
                                 <ToggleSwitch x:Name="AutoPlayNextToggle" Header="Autoplay Next Episode" Toggled="PlaybackOption_Changed" />

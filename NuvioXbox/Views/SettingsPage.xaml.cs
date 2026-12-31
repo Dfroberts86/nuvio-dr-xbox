@@ -67,7 +67,7 @@ namespace NuvioXbox.Views
                 AutoSwitchHdmiHdrToggle.IsOn = s.AutoSwitchHdmiHdr;
                 AutoPlayNextToggle.IsOn = s.AutoPlayNextEpisode;
                 AutoFallbackToggle.IsOn = s.AutoFallbackNextStream;
-                InitStreamAddonLimitCombo(s);
+                InitStreamResultLimitCombo(s);
                 InitHomeCatalogLimitCombo(s);
                 BlurUnwatchedToggle.IsOn = s.BlurUnwatchedEpisodes;
                 EnableP2PToggle.IsOn = s.EnableP2PTorrentStreaming;
@@ -321,31 +321,31 @@ namespace NuvioXbox.Views
             await SettingsService.Instance.SaveSettingsAsync();
         }
 
-        private void InitStreamAddonLimitCombo(AppSettings s)
+        private void InitStreamResultLimitCombo(AppSettings s)
         {
             var values = new[] { 10, 15, 20, 30, 40, 50, 75, 100, 0 };
             var options = values.Select(v => new AddonLimitOption
             {
                 Value = v,
-                Label = v == 0 ? "All Enabled Addons" : (v == 20 ? "20 (Default)" : v.ToString())
+                Label = v == 0 ? "All Streams" : (v == 20 ? "20 (Default)" : v.ToString())
             }).ToList();
-            int current = Math.Max(0, s.StreamAddonLimit);
+            int current = Math.Max(0, s.StreamResultLimit);
             if (!options.Any(o => o.Value == current))
                 options.Add(new AddonLimitOption
                 {
                     Value = current,
-                    Label = current == 0 ? "All Enabled Addons" : current.ToString()
+                    Label = current == 0 ? "All Streams" : current.ToString()
                 });
-            StreamAddonLimitCombo.ItemsSource = options;
-            StreamAddonLimitCombo.SelectedItem = options.First(o => o.Value == current);
+            StreamResultLimitCombo.ItemsSource = options;
+            StreamResultLimitCombo.SelectedItem = options.First(o => o.Value == current);
         }
 
-        private async void StreamAddonLimitCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        private async void StreamResultLimitCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_loading) return;
-            if (StreamAddonLimitCombo.SelectedItem is AddonLimitOption option)
+            if (StreamResultLimitCombo.SelectedItem is AddonLimitOption option)
             {
-                SettingsService.Instance.Settings.StreamAddonLimit = option.Value;
+                SettingsService.Instance.Settings.StreamResultLimit = option.Value;
                 await SettingsService.Instance.SaveSettingsAsync();
             }
         }

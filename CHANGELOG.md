@@ -2,11 +2,16 @@
 
 All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file.
 
+## [1.9.20.1] - 2026-12-30
+
+### Fixed
+- **Max Streams to Show** now limits only the number of best-matching stream results displayed (default 20) while still searching every enabled addon; the previous 1.9.20 build mistakenly used that setting to limit how many addons were queried. Updated Xbox and Linux labels/descriptions accordingly.
+
 ## [1.9.20] - 2026-12-30
 
 ### Added
 - **Xbox Start/Menu title actions**: press Start/Menu (or right-click) on Home, Continue Watching, Search, Discover, and collection title cards to add/remove from Library; the Library menu now includes Mark as Watched/Unwatched, status changes, and Remove from Library.
-- **Configurable stream/Home limits**: Settings → Playback → Stream Selection → Max Stream Addons to Query (default 20), and Settings → Content Discovery → Home → Max Home Catalog Rows (default 30), making large addon collections load substantially faster.
+- **Configurable stream/Home limits**: Settings → Playback → Stream Selection → Max Streams to Show (default 20) — all enabled addons are still searched, but only the top N best-matching streams are shown; Settings → Content Discovery → Home → Max Home Catalog Rows (default 30) makes large addon collections load substantially faster.
 - **Track retention**: player remembers manual audio/subtitle selections (including external subtitles and Off) across Native ↔ VLC fallback and engine rebuilds.
 
 ### Improved

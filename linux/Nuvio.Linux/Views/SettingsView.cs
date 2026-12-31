@@ -219,10 +219,10 @@ public sealed class SettingsView : UserControl
         var s = SettingsService.Instance.Settings;
         var limitOptions = new List<string>
         {
-            "10", "15", "20 (Default)", "30", "40", "50", "75", "100", "All Enabled Addons"
+            "10", "15", "20 (Default)", "30", "40", "50", "75", "100", "All Streams"
         };
-        int currentLimit = Math.Max(0, s.StreamAddonLimit);
-        string currentLabel = currentLimit == 0 ? "All Enabled Addons"
+        int currentLimit = Math.Max(0, s.StreamResultLimit);
+        string currentLabel = currentLimit == 0 ? "All Streams"
             : (currentLimit == 20 ? "20 (Default)" : currentLimit.ToString());
         if (!limitOptions.Contains(currentLabel)) limitOptions.Add(currentLabel);
         _streamAddonLimitCombo.ItemsSource = limitOptions;
@@ -233,15 +233,15 @@ public sealed class SettingsView : UserControl
             int value = label.StartsWith("All", StringComparison.OrdinalIgnoreCase)
                 ? 0
                 : (int.TryParse(label.Split(' ')[0], out var parsed) ? parsed : 20);
-            if (value == SettingsService.Instance.Settings.StreamAddonLimit) return;
-            SettingsService.Instance.Settings.StreamAddonLimit = value;
+            if (value == SettingsService.Instance.Settings.StreamResultLimit) return;
+            SettingsService.Instance.Settings.StreamResultLimit = value;
             await SettingsService.Instance.SaveSettingsAsync();
-            _shell.ShowToast($"Stream addon limit: {(value == 0 ? "All" : value.ToString())}");
+            _shell.ShowToast($"Max streams shown: {(value == 0 ? "All" : value.ToString())}");
         };
-        _playbackPanel.Children.Add(Ui.Label("Max Stream Addons to Query", 14, true));
+        _playbackPanel.Children.Add(Ui.Label("Max Streams to Show", 14, true));
         _playbackPanel.Children.Add(_streamAddonLimitCombo);
         _playbackPanel.Children.Add(Ui.Label(
-            "Limits how many enabled addons are queried for streams. Lower is faster; addons known to provide streams are checked first.",
+            "Only the top N best-matching streams are shown after searching all enabled addons. Lower keeps the stream list fast to browse; All shows every result.",
             13, false, Ui.Subtle));
 
         var homeLimitOptions = new List<string>

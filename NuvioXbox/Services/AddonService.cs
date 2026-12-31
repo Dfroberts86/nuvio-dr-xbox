@@ -505,11 +505,9 @@ namespace NuvioXbox.Services
             var enabledConfigs = SettingsService.Instance.Addons
                 .Where(c => c.Enabled)
                 .ToList();
-            enabledConfigs = SelectStreamConfigsForQuery(enabledConfigs, type, videoId);
             try
             {
-                P2PDiagnostics.Log(
-                    $"[streams] querying {enabledConfigs.Count} addon(s) (limit={SettingsService.Instance.Settings.StreamAddonLimit})");
+                P2PDiagnostics.Log($"[streams] querying {enabledConfigs.Count} addon(s)");
             }
             catch { }
 
@@ -624,39 +622,6 @@ namespace NuvioXbox.Services
 
             var results = await Task.WhenAll(tasks);
             return results.ToList();
-        }
-
-        private List<InstalledAddonConfig> SelectStreamConfigsForQuery(
-            List<InstalledAddonConfig> enabledConfigs, string type, string videoId)
-        {
-            int limit = SettingsService.Instance.Settings.StreamAddonLimit;
-            if (limit <= 0) return enabledConfigs;
-            limit = Math.Max(1, Math.Min(200, limit));
-            if (enabledConfigs.Count <= limit) return enabledConfigs;
-
-            var preferred = new List<InstalledAddonConfig>();
-            var fallback = new List<InstalledAddonConfig>();
-            foreach (var cfg in enabledConfigs)
-            {
-                string baseUrl = SettingsService.CanonicalizeAddonUrl(cfg.Url);
-                if (_manifestCache.TryGetValue(baseUrl, out var addon) && addon != null)
-                {
-                    // Skip manifests already known to be catalog/meta/subtitle-only.
-                    if (addon.Resources.Count > 0 && !addon.DeclaresResource("stream"))
-                        continue;
-                    preferred.Add(cfg);
-                }
-                else
-                {
-                    fallback.Add(cfg);
-                }
-            }
-
-            var selected = new List<InstalledAddonConfig>(limit);
-            selected.AddRange(preferred.Take(limit));
-            if (selected.Count < limit)
-                selected.AddRange(fallback.Take(limit - selected.Count));
-            return selected;
         }
 
         private async Task<List<StreamItem>> FetchInlineStreamsFromMetaAsync(

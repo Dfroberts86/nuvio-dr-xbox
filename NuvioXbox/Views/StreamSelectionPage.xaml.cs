@@ -46,7 +46,7 @@ namespace NuvioXbox.Views
         }
 
         private static string StreamCacheKey(string contentType, string videoId)
-            => $"{contentType}|{videoId}|{Math.Max(0, SettingsService.Instance.Settings.StreamAddonLimit)}";
+            => $"{contentType}|{videoId}";
 
         public static bool HasCachedStreams(string contentType, string videoId)
         {
@@ -386,6 +386,13 @@ namespace NuvioXbox.Views
             }
 
             var list = filtered.ToList();
+            int resultLimit = SettingsService.Instance.Settings.StreamResultLimit;
+            if (resultLimit > 0)
+            {
+                resultLimit = Math.Max(1, Math.Min(200, resultLimit));
+                if (list.Count > resultLimit)
+                    list = list.Take(resultLimit).ToList();
+            }
             StreamsList.ItemsSource = list;
             bool showEmpty = list.Count == 0 && (!_isLoading || _allStreams.Count > 0);
             EmptyText.Visibility = showEmpty ? Visibility.Visible : Visibility.Collapsed;

@@ -261,6 +261,13 @@ public sealed class StreamSelectionView : UserControl
             _ => CompareBest
         };
         display.Sort(comparison);
+        int resultLimit = SettingsService.Instance.Settings.StreamResultLimit;
+        if (resultLimit > 0)
+        {
+            resultLimit = Math.Max(1, Math.Min(200, resultLimit));
+            if (display.Count > resultLimit)
+                display = display.Take(resultLimit).ToList();
+        }
 
         Ui.Clear(_list);
         if (display.Count == 0 && _streams.Count > 0)

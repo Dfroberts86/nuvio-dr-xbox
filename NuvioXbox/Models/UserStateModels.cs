@@ -132,8 +132,8 @@ namespace NuvioXbox.Models
         public bool BlurUnwatchedEpisodes { get; set; } = false;
         public bool EnableP2PTorrentStreaming { get; set; } = true;
         public bool AutoFallbackNextStream { get; set; } = true;
-        // Maximum number of enabled addons queried for a stream request (0 = all).
-        public int StreamAddonLimit { get; set; } = 20;
+        // Maximum number of best-matching streams shown/returned after searching all addons (0 = all).
+        public int StreamResultLimit { get; set; } = 20;
         // Maximum number of Home catalog rows fetched/rendered (0 = all).
         public int HomeCatalogLimit { get; set; } = 30;
         public int AudioDelayMs { get; set; } = 0;
