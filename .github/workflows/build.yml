@@ -102,6 +102,21 @@ jobs:
           tar -czf Nuvio-Linux-x64.tar.gz -C dist nuvio-linux-x64
           sha256sum Nuvio-Linux-x64.tar.gz > Nuvio-Linux-x64.tar.gz.sha256
 
+      - name: Build Linux packages (.deb and AppImage)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y squashfs-tools
+          curl -fsSL -o /tmp/appimagetool \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x /tmp/appimagetool
+          chmod +x linux/packaging/build-linux-packages.sh
+          APPIMAGE_EXTRACT_AND_RUN=1 APPIMAGETOOL=/tmp/appimagetool \
+            linux/packaging/build-linux-packages.sh dist/nuvio-linux-x64 dist/packages
+          cp dist/packages/Nuvio-Linux-x64.deb Nuvio-Linux-x64.deb
+          cp dist/packages/Nuvio-Linux-x64.AppImage Nuvio-Linux-x64.AppImage
+          sha256sum Nuvio-Linux-x64.deb > Nuvio-Linux-x64.deb.sha256
+          sha256sum Nuvio-Linux-x64.AppImage > Nuvio-Linux-x64.AppImage.sha256
+
       - name: Upload Linux workflow artifact
         uses: actions/upload-artifact@v4
         with:
@@ -109,6 +124,10 @@ jobs:
           path: |
             Nuvio-Linux-x64.tar.gz
             Nuvio-Linux-x64.tar.gz.sha256
+            Nuvio-Linux-x64.deb
+            Nuvio-Linux-x64.deb.sha256
+            Nuvio-Linux-x64.AppImage
+            Nuvio-Linux-x64.AppImage.sha256
           retention-days: 30
 
       - name: Attach Linux build to GitHub Release (on tag push)
@@ -118,3 +137,7 @@ jobs:
           files: |
             Nuvio-Linux-x64.tar.gz
             Nuvio-Linux-x64.tar.gz.sha256
+            Nuvio-Linux-x64.deb
+            Nuvio-Linux-x64.deb.sha256
+            Nuvio-Linux-x64.AppImage
+            Nuvio-Linux-x64.AppImage.sha256
