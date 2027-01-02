@@ -2,6 +2,25 @@
 
 All notable changes to **Nuvio (Xbox Dev Mode)** will be documented in this file.
 
+## [1.9.23] - 2027-01-01
+
+### Added
+- **Linux .deb and AppImage packages**: releases now ship `Nuvio-Linux-x64.deb` and `Nuvio-Linux-x64.AppImage` (with SHA-256 files) alongside the tarball, built automatically by CI for every tagged release.
+- **Episode air dates (Linux and Xbox)**: episode cards show formatted air dates (`Aired December 15, 2026`, `Airs Tomorrow`, `Airs in 5 days`, `Unavailable`), the player episode panel and stream-selection header include air dates, episode search matches dates, and the Detail "Next Up" line shows upcoming dates. Unaired episodes are never auto-played, preloaded, or auto-advanced into.
+- **Rotating hero carousel**: Home cycles through up to 5 featured titles every 10 seconds with prev/next arrows and clickable dots (Linux arrows show on hover; Xbox arrows are always visible for gamepad). Manual navigation resets the timer.
+- **Full-bleed hero art**: the Home hero backdrop now runs all the way to the left edge of the window on Linux and Xbox, with the floating sidebar rail drawn on top.
+
+### Changed
+- **Performance pass**: viewport-lazy poster loading with resized decode buckets and a bounded LRU image cache; windowed Home/Detail/Library rendering; catalog/meta response caches with in-flight coalescing; off-UI-thread JSON parsing; queued async diagnostics logging; compact settings/progress JSON; debounced remote progress pushes; indexed progress/library lookups; pooled torrent-server buffers; parallel CI jobs with NuGet caching.
+- **Linux progress saving**: local saves every 30 seconds (was 15s), with remote sync debounced to the latest snapshot.
+
+### Fixed
+- **Security/thread-safety**: stream/subtitle URLs are redacted in logs (scheme+host only); Linux config/state files are owner-only (0600/0700); progress flush is bounded so a slow sync server can't stall player exit; settings indexes are lock-guarded against concurrent mutation; cached metadata is cloned and profile/addon-scoped; caches clear on addon changes; event-handler leaks on Home/Settings/Search/Discover fixed.
+- **Cancellation**: manifest/catalog semaphore waits and fetches now honor caller cancellation (search no longer leaves queued requests running).
+- **Self-update safety**: Linux updates stage and swap the whole install directory with rollback; Xbox MSIX downloads stream to a temp file and verify SHA-256 when the release provides a checksum.
+- **Linux lazy images**: fixed posters never loading when an image arranged to zero size before its source was set.
+- **Linux installer**: fixed publish/icon paths in `install-local.sh`; the launcher now finds `~/.dotnet/dotnet` from desktop sessions.
+
 ## [1.9.22] - 2026-12-31
 
 ### Added
