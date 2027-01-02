@@ -43,6 +43,8 @@ namespace NuvioXbox.Views
 
         protected override async void OnNavigatedTo(NavigationEventArgs e)
         {
+          try
+          {
             base.OnNavigatedTo(e);
             _isActive = true;
             SettingsService.Instance.AddonsChanged += OnAddonsChanged;
@@ -55,6 +57,8 @@ namespace NuvioXbox.Views
             {
                 AddonUrlBox.Focus(FocusState.Programmatic);
             }
+          }
+          catch (Exception ex) { P2PDiagnostics.LogException("[addons] OnNavigatedTo", ex); }
         }
 
         protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -89,6 +93,8 @@ namespace NuvioXbox.Views
 
         private async void OnAppResuming(object sender, object e)
         {
+          try
+          {
             if (!_isActive) return;
             await Dispatcher.RunAsync(CoreDispatcherPriority.Normal, async () =>
             {
@@ -97,23 +103,33 @@ namespace NuvioXbox.Views
                 RemoteManagerService.Instance.Stop();
                 await StartPhoneManagerAsync();
             });
+          }
+          catch (Exception ex) { P2PDiagnostics.LogException("[addons] OnAppResuming", ex); }
         }
 
         private async void OnAddonsChanged(object sender, EventArgs e)
         {
+          try
+          {
             // Fires for changes made here and from the phone; refresh the list.
             await Dispatcher.RunAsync(CoreDispatcherPriority.Normal, async () =>
             {
                 await LoadAddonsAsync(false);
             });
+          }
+          catch (Exception ex) { P2PDiagnostics.LogException("[addons] OnAddonsChanged", ex); }
         }
 
         private async void OnPhoneConnected(object sender, EventArgs e)
         {
+          try
+          {
             await Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
             {
                 QrStatusText.Text = "Phone connected. Changes apply right away.";
             });
+          }
+          catch (Exception ex) { P2PDiagnostics.LogException("[addons] OnPhoneConnected", ex); }
         }
 
         private async Task StartPhoneManagerAsync()

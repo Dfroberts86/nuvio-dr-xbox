@@ -137,16 +137,24 @@ namespace Nuvio.Core.Services
             try { SettingsService.Instance.AddonsChanged += (_, _) => ClearResponseCaches(); } catch { }
         }
 
-        public async Task<List<Addon>> GetInstalledAddonsAsync(
+        public Task<List<Addon>> GetInstalledAddonsAsync(
             bool forceRefresh = false,
             ConcurrentDictionary<string, string> errors = null)
+        {
+            return GetInstalledAddonsAsync(forceRefresh, errors, CancellationToken.None);
+        }
+
+        public async Task<List<Addon>> GetInstalledAddonsAsync(
+            bool forceRefresh,
+            ConcurrentDictionary<string, string> errors,
+            CancellationToken cancellationToken)
         {
             if (forceRefresh) ClearResponseCaches();
             var configs = SettingsService.Instance.Addons.ToList();
             var tasks = configs.Select(async cfg =>
             {
                 var addon = await FetchManifestAsync(cfg.Url, forceRefresh,
-                    err => { if (errors != null) errors[cfg.Url] = err; });
+                    err => { if (errors != null) errors[cfg.Url] = err; }, cancellationToken);
                 if (addon != null)
                 {
                     addon.Enabled = cfg.Enabled;
@@ -158,7 +166,7 @@ namespace Nuvio.Core.Services
             return results.Where(a => a != null).ToList();
         }
 
-        public async Task<Addon> FetchManifestAsync(string rawBaseUrl, bool forceRefresh = false, Action<string> onError = null)
+        public async Task<Addon> FetchManifestAsync(string rawBaseUrl, bool forceRefresh = false, Action<string> onError = null, CancellationToken cancellationToken = default)
         {
             string baseUrl = SettingsService.CanonicalizeAddonUrl(rawBaseUrl);
             if (string.IsNullOrWhiteSpace(baseUrl)) return null;
@@ -178,7 +186,7 @@ namespace Nuvio.Core.Services
                     _manifestCache[baseUrl] = diskCached.Addon;
                     if (diskCached.IsStale)
                     {
-                        var ignored = FetchManifestCoreAsync(baseUrl);
+                        var ignored = FetchManifestCoreAsync(baseUrl, CancellationToken.None);
                     }
                     return diskCached.Addon;
                 }
@@ -210,7 +218,7 @@ namespace Nuvio.Core.Services
             if (!forceRefresh)
             {
                 var inFlight = _manifestInFlight.GetOrAdd(baseUrl,
-                    key => new Lazy<Task<Addon>>(() => FetchManifestCoreAsync(key))).Value;
+                    key => new Lazy<Task<Addon>>(() => FetchManifestCoreAsync(key, cancellationToken))).Value;
                 try
                 {
                     var result = await inFlight;
@@ -226,7 +234,7 @@ namespace Nuvio.Core.Services
                 }
             }
 
-            var fetched = await FetchManifestCoreAsync(baseUrl);
+            var fetched = await FetchManifestCoreAsync(baseUrl, cancellationToken);
             if (fetched == null && _manifestErrors.TryGetValue(baseUrl, out var fetchError))
             {
                 onError?.Invoke(fetchError);
@@ -234,14 +242,15 @@ namespace Nuvio.Core.Services
             return fetched;
         }
 
-        private async Task<Addon> FetchManifestCoreAsync(string baseUrl)
+        private async Task<Addon> FetchManifestCoreAsync(string baseUrl, CancellationToken cancellationToken = default)
         {
             string manifestUrl = BuildAddonUrl(baseUrl, "/manifest.json");
-            await _manifestGate.WaitAsync();
+            await _manifestGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+                using (var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
                 {
+                    cts.CancelAfter(TimeSpan.FromSeconds(15));
                     try
                     {
                         using (var response = await _http.GetAsync(manifestUrl, cts.Token))
@@ -260,7 +269,7 @@ namespace Nuvio.Core.Services
                     }
                     catch (OperationCanceledException) when (cts.IsCancellationRequested)
                     {
-                        const string reason = "timed out after 15s";
+                        const string reason = "timed out or cancelled after 15s";
                         P2PDiagnostics.Log($"[addon] manifest {reason} for {UrlShapeOf(baseUrl)}");
                         _manifestFailures[baseUrl] = DateTime.UtcNow;
                         _manifestErrors[baseUrl] = reason;
@@ -614,7 +623,7 @@ namespace Nuvio.Core.Services
 
         private async Task<Meta> GetMetaCoreAsync(string type, string id, string preferredAddonBaseUrl, CancellationToken cancellationToken)
         {
-            var addons = await GetInstalledAddonsAsync().ConfigureAwait(false);
+            var addons = await GetInstalledAddonsAsync(false, null, cancellationToken).ConfigureAwait(false);
             var candidates = addons
                 .Where(a => a.Enabled && a.SupportsResource("meta", type, id))
                 .OrderByDescending(a => string.Equals(a.BaseUrl, preferredAddonBaseUrl, StringComparison.OrdinalIgnoreCase))
@@ -622,7 +631,7 @@ namespace Nuvio.Core.Services
 
             if (candidates.Count == 0 && !string.IsNullOrWhiteSpace(preferredAddonBaseUrl))
             {
-                var pref = await FetchManifestAsync(preferredAddonBaseUrl).ConfigureAwait(false);
+                var pref = await FetchManifestAsync(preferredAddonBaseUrl, cancellationToken: cancellationToken).ConfigureAwait(false);
                 if (pref != null) candidates.Add(pref);
             }
 
@@ -706,7 +715,7 @@ namespace Nuvio.Core.Services
                 try
                 {
                     string manifestError = null;
-                    var addon = await FetchManifestAsync(cfg.Url, forceRefresh: forceRefreshManifests, onError: err => manifestError = err).ConfigureAwait(false);
+                    var addon = await FetchManifestAsync(cfg.Url, forceRefresh: forceRefreshManifests, onError: err => manifestError = err, cancellationToken: cancellationToken).ConfigureAwait(false);
                     if (addon == null)
                     {
                         string shape = UrlShapeOf(SettingsService.CanonicalizeAddonUrl(cfg.Url));
@@ -933,9 +942,9 @@ namespace Nuvio.Core.Services
             }
         }
 
-        public async Task<List<SubtitleTrack>> GetSubtitlesAsync(string type, string videoId)
+        public async Task<List<SubtitleTrack>> GetSubtitlesAsync(string type, string videoId, CancellationToken cancellationToken = default)
         {
-            var addons = await GetInstalledAddonsAsync();
+            var addons = await GetInstalledAddonsAsync(false, null, cancellationToken);
             var subAddons = addons
                 .Where(a => a.Enabled && a.SupportsResource("subtitles", type, videoId))
                 .ToList();
@@ -948,11 +957,14 @@ namespace Nuvio.Core.Services
                     string path = $"/subtitles/{Uri.EscapeDataString(type)}/{Uri.EscapeDataString(videoId)}.json";
                     string url = BuildAddonUrl(addon.BaseUrl, path);
                     string json;
-                    using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(12)))
+                    using (var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+                    {
+                        cts.CancelAfter(TimeSpan.FromSeconds(12));
                     using (var response = await _http.GetAsync(url, cts.Token))
                     {
                         response.EnsureSuccessStatusCode();
                         json = await response.Content.ReadAsStringAsync();
+                    }
                     }
                     list = await Task.Run(() =>
                     {

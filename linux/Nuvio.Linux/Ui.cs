@@ -331,7 +331,46 @@ public static class RemoteImages
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Image, ImageHolder> Holders =
         new System.Runtime.CompilerServices.ConditionalWeakTable<Image, ImageHolder>();
 
-    private static readonly HashSet<Image> PendingLazy = new HashSet<Image>();
+    // Weak pending list: WeakReference entries vanish when their Image is
+    // collected, so offscreen/detached images can't be retained forever.
+    private static readonly List<WeakReference<Image>> PendingLazy = new List<WeakReference<Image>>();
+    private static readonly object PendingLazyLock = new object();
+
+    private static void PendingAdd(Image img)
+    {
+        lock (PendingLazyLock)
+        {
+            foreach (var wr in PendingLazy)
+            {
+                if (wr.TryGetTarget(out var existing) && ReferenceEquals(existing, img)) return;
+            }
+            PendingLazy.Add(new WeakReference<Image>(img));
+        }
+    }
+
+    private static void PendingRemove(Image img)
+    {
+        lock (PendingLazyLock)
+        {
+            PendingLazy.RemoveAll(wr => !wr.TryGetTarget(out var t) || ReferenceEquals(t, img));
+        }
+    }
+
+    private static List<Image> PendingSnapshot()
+    {
+        lock (PendingLazyLock)
+        {
+            var live = new List<Image>();
+            PendingLazy.RemoveAll(wr =>
+            {
+                if (!wr.TryGetTarget(out var img)) return true;
+                live.Add(img);
+                return false;
+            });
+            return live;
+        }
+    }
+
     private static DispatcherTimer _lazyTimer;
 
     private static void EnsureLazyTimer()
@@ -342,10 +381,11 @@ public static class RemoteImages
         {
             try
             {
-                // Prune images already claimed/detached so the set can't retain them.
-                PendingLazy.RemoveWhere(img => img.GetVisualRoot() == null);
-                foreach (var pending in PendingLazy.ToList()) TryLoadLazy(pending);
-                if (PendingLazy.Count == 0) _lazyTimer.Stop();
+                // Prune dead refs + images already claimed/detached.
+                var snapshot = PendingSnapshot();
+                snapshot.RemoveAll(img => img.GetVisualRoot() == null);
+                foreach (var pending in snapshot) TryLoadLazy(pending);
+                if (PendingSnapshot().Count == 0) _lazyTimer.Stop();
             }
             catch { }
         };
@@ -392,11 +432,11 @@ public static class RemoteImages
         if (!holder.Subscribed)
         {
             holder.Subscribed = true;
-            img.AttachedToVisualTree += (_, _) => { PendingLazy.Add(img); EnsureLazyTimer(); _lazyTimer.Start(); TryLoadLazy(img); };
-            img.DetachedFromVisualTree += (_, _) => PendingLazy.Remove(img);
+            img.AttachedToVisualTree += (_, _) => { PendingAdd(img); EnsureLazyTimer(); _lazyTimer.Start(); TryLoadLazy(img); };
+            img.DetachedFromVisualTree += (_, _) => PendingRemove(img);
             img.EffectiveViewportChanged += (_, _) => TryLoadLazy(img);
         }
-        PendingLazy.Add(img);
+        PendingAdd(img);
         EnsureLazyTimer();
         _lazyTimer.Start();
         TryLoadLazy(img);
@@ -407,7 +447,7 @@ public static class RemoteImages
         var holder = Holders.GetOrCreateValue(img);
         if (holder.LoadStarted || string.IsNullOrWhiteSpace(holder.Url))
         {
-            PendingLazy.Remove(img);
+            PendingRemove(img);
             return;
         }
         try
@@ -430,7 +470,7 @@ public static class RemoteImages
             var viewport = new Rect(0, 0, top.ClientSize.Width, top.ClientSize.Height);
             if (!rect.Intersects(viewport)) return;
             holder.LoadStarted = true;
-            PendingLazy.Remove(img);
+            PendingRemove(img);
             _ = SetAsync(img, holder.Url, holder.TargetWidth, holder.Generation);
         }
         catch

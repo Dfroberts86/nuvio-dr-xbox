@@ -217,16 +217,34 @@ namespace Nuvio.Core.Services
                     throw new InvalidDataException("Update archive does not contain a Nuvio executable.");
 
                 onStatus?.Invoke("Installing update...");
-                foreach (string src in Directory.EnumerateFiles(stagedRoot, "*", SearchOption.AllDirectories))
+                // Atomic-ish swap: stage the full new tree next to the install,
+                // rename old -> backup, new -> install, then drop the backup.
+                // Interruption leaves either the old or the new tree intact, and
+                // a failed swap rolls back to the backup.
+                string parentDir = Path.GetDirectoryName(baseDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)) ?? baseDir;
+                string installName = Path.GetFileName(baseDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                if (string.IsNullOrWhiteSpace(installName)) installName = "nuvio";
+                string backupDir = Path.Combine(parentDir, "." + installName + ".backup-" + Guid.NewGuid().ToString("N"));
+                string newDir = Path.Combine(parentDir, "." + installName + ".new-" + Guid.NewGuid().ToString("N"));
+                try
                 {
-                    string relative = Path.GetRelativePath(stagedRoot, src);
-                    if (string.IsNullOrEmpty(relative) || relative.StartsWith("..", StringComparison.Ordinal)) continue;
-                    string dest = Path.Combine(baseDir, relative);
-                    string destDir = Path.GetDirectoryName(dest);
-                    if (!string.IsNullOrEmpty(destDir)) Directory.CreateDirectory(destDir);
-                    string tempDest = dest + ".nuvio-update";
-                    File.Copy(src, tempDest, overwrite: true);
-                    File.Move(tempDest, dest, overwrite: true);
+                    CopyDirectory(stagedRoot, newDir);
+                    try { Directory.Move(baseDir, backupDir); }
+                    catch (Exception ex) { throw new InvalidOperationException("Could not back up current installation for update.", ex); }
+                    try
+                    {
+                        Directory.Move(newDir, baseDir);
+                    }
+                    catch
+                    {
+                        try { Directory.Move(backupDir, baseDir); } catch { }
+                        throw;
+                    }
+                    try { Directory.Delete(backupDir, recursive: true); } catch { }
+                }
+                finally
+                {
+                    try { if (Directory.Exists(newDir)) Directory.Delete(newDir, recursive: true); } catch { }
                 }
 
                 string appExe = Path.Combine(baseDir, "nuvio");
@@ -251,6 +269,20 @@ namespace Nuvio.Core.Services
             finally
             {
                 try { Directory.Delete(workDir, true); } catch { }
+            }
+        }
+
+        private static void CopyDirectory(string sourceDir, string destDir)
+        {
+            Directory.CreateDirectory(destDir);
+            foreach (string file in Directory.GetFiles(sourceDir))
+            {
+                string dest = Path.Combine(destDir, Path.GetFileName(file));
+                File.Copy(file, dest, overwrite: true);
+            }
+            foreach (string dir in Directory.GetDirectories(sourceDir))
+            {
+                CopyDirectory(dir, Path.Combine(destDir, Path.GetFileName(dir)));
             }
         }
 

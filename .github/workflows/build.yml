@@ -71,14 +71,20 @@ jobs:
             throw "signtool failed with exit code $LASTEXITCODE"
           }
 
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $msix.FullName).Hash.ToLowerInvariant()
+          "$hash  $($msix.Name)" | Set-Content -LiteralPath "$($msix.FullName).sha256" -Encoding ascii
+
           "MSIX_PATH=$($msix.FullName)" >> $env:GITHUB_ENV
           "MSIX_NAME=$($msix.Name)" >> $env:GITHUB_ENV
+          "MSIX_CHECKSUM_PATH=$($msix.FullName).sha256" >> $env:GITHUB_ENV
 
       - name: Upload MSIX workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.MSIX_NAME }}
-          path: ${{ env.MSIX_PATH }}
+          path: |
+            ${{ env.MSIX_PATH }}
+            ${{ env.MSIX_CHECKSUM_PATH }}
           retention-days: 30
 
 

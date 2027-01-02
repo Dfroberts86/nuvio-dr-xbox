@@ -32,6 +32,8 @@ namespace NuvioXbox.Views
 
         protected override async void OnNavigatedTo(NavigationEventArgs e)
         {
+          try
+          {
             base.OnNavigatedTo(e);
             _isActive = true;
             _args = e.Parameter as DetailNavigationArgs;
@@ -52,6 +54,8 @@ namespace NuvioXbox.Views
 
             await LoadMetaAsync();
             Services.P2PDiagnostics.Log($"[detail] LoadMetaAsync returned active={_isActive}");
+          }
+          catch (Exception ex) { Services.P2PDiagnostics.LogException("[detail] OnNavigatedTo", ex); }
         }
 
         private void ApplyPreview(MetaPreview preview)

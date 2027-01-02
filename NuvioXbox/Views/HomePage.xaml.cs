@@ -91,12 +91,10 @@ namespace NuvioXbox.Views
                             _collectionsDirty = true;
                         }
                     }
-                    catch { }
+                    catch (Exception ex) { Services.P2PDiagnostics.LogException("[home] OnCollectionsChanged apply", ex); }
                 });
             }
-            catch
-            {
-            }
+            catch (Exception ex) { Services.P2PDiagnostics.LogException("[home] OnCollectionsChanged", ex); }
         }
 
         private void ApplyCollectionsToUi()
@@ -171,10 +169,7 @@ namespace NuvioXbox.Views
                     }
                 });
             }
-            catch
-            {
-                // Ignore dispatcher failures if window is closing.
-            }
+            catch (Exception ex) { Services.P2PDiagnostics.LogException("[home] OnAddonsChanged", ex); }
         }
 
         private async void OnProgressChanged(object sender, EventArgs e)
@@ -183,10 +178,7 @@ namespace NuvioXbox.Views
             {
                 await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, RefreshContinueWatching);
             }
-            catch
-            {
-                // Ignore dispatcher failures if window is closing.
-            }
+            catch (Exception ex) { Services.P2PDiagnostics.LogException("[home] OnProgressChanged", ex); }
         }
 
         private async void OnLibraryChanged(object sender, EventArgs e)
@@ -195,9 +187,7 @@ namespace NuvioXbox.Views
             {
                 await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, RefreshLibraryBadges);
             }
-            catch
-            {
-            }
+            catch (Exception ex) { Services.P2PDiagnostics.LogException("[home] OnLibraryChanged", ex); }
         }
 
         private void RefreshLibraryBadges()

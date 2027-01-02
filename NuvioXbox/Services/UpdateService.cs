@@ -1,5 +1,7 @@
 using System;
+using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Net.Http;
 using System.Text;
 using System.Threading.Tasks;
@@ -21,6 +23,7 @@ namespace NuvioXbox.Services
         public string ReleaseBody { get; set; } = string.Empty;
         public string AssetName { get; set; } = string.Empty;
         public string AssetDownloadUrl { get; set; } = string.Empty;
+        public string ChecksumDownloadUrl { get; set; } = string.Empty;
     }
 
     public static class UpdateService
@@ -82,7 +85,10 @@ namespace NuvioXbox.Services
                                 {
                                     info.AssetName = assetName;
                                     info.AssetDownloadUrl = asset.Value<string>("browser_download_url") ?? string.Empty;
-                                    break;
+                                }
+                                else if (assetName.EndsWith(".msix.sha256", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    info.ChecksumDownloadUrl = asset.Value<string>("browser_download_url") ?? string.Empty;
                                 }
                             }
                         }
@@ -171,25 +177,68 @@ namespace NuvioXbox.Services
             try
             {
                 P2PDiagnostics.Log($"[update] downloading asset {info.AssetName}");
-                byte[] bytes;
+                var folder = await ApplicationData.Current.LocalFolder
+                    .CreateFolderAsync("Updates", CreationCollisionOption.OpenIfExists);
+                string fileName = string.IsNullOrWhiteSpace(info.AssetName) ? "NuvioXbox.msix" : info.AssetName;
+                var tempFile = await folder.CreateFileAsync(fileName + ".tmp", CreationCollisionOption.ReplaceExisting);
+                long downloaded = 0;
                 using (var http = AppInfo.CreateHttpClient(TimeSpan.FromMinutes(10)))
-                using (var response = await http.GetAsync(new Uri(info.AssetDownloadUrl)))
+                using (var response = await http.GetAsync(new Uri(info.AssetDownloadUrl), HttpCompletionOption.ResponseHeadersRead))
                 {
                     if (!response.IsSuccessStatusCode)
                     {
                         P2PDiagnostics.Log($"[update] asset download HTTP {(int)response.StatusCode}");
                         return false;
                     }
-                    bytes = await response.Content.ReadAsByteArrayAsync();
+                    using (var input = await response.Content.ReadAsStreamAsync())
+                    using (var output = await tempFile.OpenStreamForWriteAsync())
+                    {
+                        byte[] buffer = new byte[81920];
+                        int read;
+                        while ((read = await input.ReadAsync(buffer, 0, buffer.Length)) > 0)
+                        {
+                            await output.WriteAsync(buffer, 0, read);
+                            downloaded += read;
+                        }
+                    }
                 }
 
-                var folder = await ApplicationData.Current.LocalFolder
-                    .CreateFolderAsync("Updates", CreationCollisionOption.OpenIfExists);
-                string fileName = string.IsNullOrWhiteSpace(info.AssetName) ? "NuvioXbox.msix" : info.AssetName;
-                var file = await folder.CreateFileAsync(fileName, CreationCollisionOption.ReplaceExisting);
-                await FileIO.WriteBytesAsync(file, bytes);
+                if (!string.IsNullOrWhiteSpace(info.ChecksumDownloadUrl))
+                {
+                    using (var http = AppInfo.CreateHttpClient(TimeSpan.FromSeconds(30)))
+                    {
+                        string checksumText = await http.GetStringAsync(info.ChecksumDownloadUrl);
+                        string expected = (checksumText ?? string.Empty).Trim()
+                            .Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                            .FirstOrDefault() ?? string.Empty;
+                        if (expected.Length != 64)
+                        {
+                            P2PDiagnostics.Log("[update] checksum file invalid");
+                            return false;
+                        }
+                        string actual;
+                        using (var stream = await tempFile.OpenStreamForReadAsync())
+                        using (var sha = SHA256.Create())
+                        {
+                            actual = BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", string.Empty);
+                        }
+                        if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
+                        {
+                            P2PDiagnostics.Log("[update] MSIX checksum mismatch");
+                            return false;
+                        }
+                    }
+                }
 
-                P2PDiagnostics.Log($"[update] downloaded {bytes.Length} bytes, launching installer");
+                var file = await folder.CreateFileAsync(fileName, CreationCollisionOption.ReplaceExisting);
+                using (var input = await tempFile.OpenStreamForReadAsync())
+                using (var output = await file.OpenStreamForWriteAsync())
+                {
+                    await input.CopyToAsync(output);
+                }
+                try { await tempFile.DeleteAsync(); } catch { }
+
+                P2PDiagnostics.Log($"[update] downloaded {downloaded} bytes, launching installer");
                 return await Launcher.LaunchFileAsync(file);
             }
             catch (Exception ex)
