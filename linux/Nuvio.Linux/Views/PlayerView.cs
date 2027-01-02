@@ -738,7 +738,7 @@ public sealed class PlayerView : UserControl
             ApplyProxyHeaderOptions(_currentMedia);
 
             P2PDiagnostics.Log(
-                $"[linux] VLC start url={(_args.StreamUrl ?? string.Empty).Split('?')[0]} localP2P={isLocalP2P} cacheMs={cacheMs} hw={SettingsService.Instance.Settings.HardwareDecoding}");
+                $"[linux] VLC start url={SafeUrlForLog(_args.StreamUrl)} localP2P={isLocalP2P} cacheMs={cacheMs} hw={SettingsService.Instance.Settings.HardwareDecoding}");
             TorrentStreamingService.Instance.LogPlaybackEvent("player: VLC start requested");
 
             if (isLocalP2P)
@@ -1341,7 +1341,7 @@ public sealed class PlayerView : UserControl
             bool ok = mp.AddSlave(MediaSlaveType.Subtitle, subUri, true);
             if (!ok)
             {
-                P2PDiagnostics.Log($"[linux] AddSlave returned false for {url}");
+                P2PDiagnostics.Log($"[linux] AddSlave returned false for {SafeUrlForLog(url)}");
                 return false;
             }
             CancelAutoSync();
@@ -1727,7 +1727,7 @@ public sealed class PlayerView : UserControl
         try
         {
             var uri = new Uri(url);
-            return uri.Scheme + "://" + uri.Host + uri.AbsolutePath.Split('?')[0];
+            return uri.Scheme + "://" + uri.Host;
         }
         catch
         {

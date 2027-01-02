@@ -161,6 +161,8 @@ public sealed class SettingsView : UserControl
         SelectCategory(Categories.Any(c => c.Key == initialCategory) ? initialCategory : "Account");
         Loaded += (_, _) =>
         {
+            NuvioAccountService.Instance.AccountChanged -= OnAccountChanged;
+            NuvioAccountService.Instance.AccountChanged += OnAccountChanged;
             _loaded = true;
             BuildToggles();
             RefreshAccount();
@@ -172,7 +174,6 @@ public sealed class SettingsView : UserControl
             CancelSignIn();
             NuvioAccountService.Instance.AccountChanged -= OnAccountChanged;
         };
-        NuvioAccountService.Instance.AccountChanged += OnAccountChanged;
     }
 
     private void OnAccountChanged(object sender, EventArgs e)

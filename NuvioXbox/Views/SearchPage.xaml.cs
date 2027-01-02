@@ -23,11 +23,20 @@ namespace NuvioXbox.Views
         public SearchPage()
         {
             InitializeComponent();
-            SettingsService.Instance.LibraryChanged += async (s, ev) =>
-            {
-                try { await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, RefreshLibraryBadges); }
-                catch { }
-            };
+            SettingsService.Instance.LibraryChanged += OnLibraryChangedForBadges;
+        }
+
+        private async void OnLibraryChangedForBadges(object sender, EventArgs e)
+        {
+            try { await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, RefreshLibraryBadges); }
+            catch { }
+        }
+
+        protected override void OnNavigatedFrom(Windows.UI.Xaml.Navigation.NavigationEventArgs e)
+        {
+            SettingsService.Instance.LibraryChanged -= OnLibraryChangedForBadges;
+            try { _searchCts?.Cancel(); } catch { }
+            base.OnNavigatedFrom(e);
         }
 
         private void RefreshLibraryBadges()

@@ -136,7 +136,11 @@ public sealed class HomeView : UserControl
             SettingsService.Instance.ProgressChanged += OnProgressChanged;
             _ = LoadAsync(false);
         };
-        Unloaded += (_, _) => SettingsService.Instance.ProgressChanged -= OnProgressChanged;
+        Unloaded += (_, _) =>
+        {
+            SettingsService.Instance.ProgressChanged -= OnProgressChanged;
+            CollectionService.Instance.CollectionsChanged -= OnCollectionsChanged;
+        };
         CollectionService.Instance.CollectionsChanged += OnCollectionsChanged;
     }
 
@@ -152,12 +156,7 @@ public sealed class HomeView : UserControl
     {
         Dispatcher.UIThread.Post(() =>
         {
-            if (VisualRoot == null)
-            {
-                CollectionService.Instance.CollectionsChanged -= OnCollectionsChanged;
-                return;
-            }
-            if (!IsLoaded) return;
+            if (VisualRoot == null || !IsLoaded) return;
             _ = RefreshCollectionsAsync();
         });
     }

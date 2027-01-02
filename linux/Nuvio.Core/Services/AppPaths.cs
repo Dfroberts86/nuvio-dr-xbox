@@ -31,10 +31,10 @@ namespace Nuvio.Core.Services
 
         public static void EnsureCreated()
         {
-            Directory.CreateDirectory(ConfigDir);
-            Directory.CreateDirectory(DataDir);
-            Directory.CreateDirectory(CacheDir);
-            Directory.CreateDirectory(StateDir);
+            SecureFiles.EnsurePrivateDirectory(ConfigDir);
+            SecureFiles.EnsurePrivateDirectory(DataDir);
+            SecureFiles.EnsurePrivateDirectory(CacheDir);
+            SecureFiles.EnsurePrivateDirectory(StateDir);
         }
     }
 }

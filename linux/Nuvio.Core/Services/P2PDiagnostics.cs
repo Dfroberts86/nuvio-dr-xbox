@@ -114,6 +114,7 @@ namespace Nuvio.Core.Services
             {
             }
             File.AppendAllText(path, payload, Encoding.UTF8);
+            SecureFiles.EnsurePrivateFile(path);
         }
 
         public static void LogMemory(string tag)

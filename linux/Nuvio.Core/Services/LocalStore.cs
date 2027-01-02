@@ -54,6 +54,7 @@ namespace Nuvio.Core.Services
                 string json = JsonConvert.SerializeObject(_values, Formatting.None);
                 string temp = FilePath + ".tmp";
                 File.WriteAllText(temp, json);
+                SecureFiles.EnsurePrivateFile(temp);
                 File.Move(temp, FilePath, overwrite: true);
             }
             catch

@@ -6,6 +6,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Nuvio.Core.Helpers;
 using Nuvio.Core.Models;
 using Nuvio.Core.Services;
@@ -341,6 +342,8 @@ public static class RemoteImages
         {
             try
             {
+                // Prune images already claimed/detached so the set can't retain them.
+                PendingLazy.RemoveWhere(img => img.GetVisualRoot() == null);
                 foreach (var pending in PendingLazy.ToList()) TryLoadLazy(pending);
                 if (PendingLazy.Count == 0) _lazyTimer.Stop();
             }

@@ -473,7 +473,8 @@ namespace Nuvio.Core.Services
                 string json = await Task.Run(() => JsonConvert.SerializeObject(collections ?? new List<NuvioCollection>(), Formatting.None));
                 string path = FilePathFor(fileName);
                 string temp = path + ".tmp";
-                await File.WriteAllTextAsync(temp, json);
+                await File.WriteAllTextAsync(temp, json).ConfigureAwait(false);
+                SecureFiles.EnsurePrivateFile(temp);
                 File.Move(temp, path, overwrite: true);
             }
             catch

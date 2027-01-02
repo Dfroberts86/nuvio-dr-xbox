@@ -21,6 +21,12 @@ namespace NuvioXbox.Services
 
         private readonly SemaphoreSlim _ioLock = new SemaphoreSlim(1, 1);
         private Dictionary<string, WatchProgressItem> _progressByContentVideo;
+
+        // Guards index rebuild/invalidation against concurrent UI-thread reads
+        // racing _ioLock-held mutations. Lists are always mutated under _ioLock;
+        // readers snapshot under this lock before enumerating.
+        private readonly object _indexLock = new object();
+
         private Dictionary<string, WatchProgressItem> _progressByNumberKey;
         private HashSet<string> _libraryKeys;
 
@@ -404,8 +410,24 @@ namespace NuvioXbox.Services
             _pendingPushItem = null;
             _progressPushVersion++;
             try { _progressPushCts?.Cancel(); } catch { }
-            try { await NuvioAccountService.Instance.PushWatchProgressAsync(new[] { pending }, _pendingPushProfile).ConfigureAwait(false); }
-            catch { }
+            int profile = _pendingPushProfile;
+            // Bounded flush: local save already succeeded, so never let a slow
+            // sync server stall stop/end navigation. Push in the background
+            // with a short deadline; the 90s debounce would retry anyway.
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var push = NuvioAccountService.Instance.PushWatchProgressAsync(new[] { pending }, profile);
+                    var done = await Task.WhenAny(push, Task.Delay(TimeSpan.FromSeconds(4))).ConfigureAwait(false);
+                    if (done != push)
+                    {
+                        _ = push.ContinueWith(t => { var ignored = t.Exception; }, TaskScheduler.Default);
+                    }
+                }
+                catch { }
+            });
+            await Task.CompletedTask.ConfigureAwait(false);
         }
 
         private void QueueDeleteProgress(List<string> keys)
@@ -562,66 +584,95 @@ namespace NuvioXbox.Services
 
         private void EnsureProgressIndex()
         {
-            if (_progressByContentVideo != null) return;
-            var byVideo = new Dictionary<string, WatchProgressItem>(StringComparer.OrdinalIgnoreCase);
-            var byNumber = new Dictionary<string, WatchProgressItem>(StringComparer.OrdinalIgnoreCase);
-            foreach (var p in WatchProgress.ToList())
+            lock (_indexLock)
             {
-                if (p == null || string.IsNullOrWhiteSpace(p.ContentId)) continue;
-                string key = p.ContentId + "\n" + (p.VideoId ?? string.Empty);
-                if (!byVideo.ContainsKey(key)) byVideo[key] = p;
-                if (p.Season.HasValue && p.Episode.HasValue)
+                if (_progressByContentVideo != null) return;
+                var byVideo = new Dictionary<string, WatchProgressItem>(StringComparer.OrdinalIgnoreCase);
+                var byNumber = new Dictionary<string, WatchProgressItem>(StringComparer.OrdinalIgnoreCase);
+                List<WatchProgressItem> snapshot;
+                try { snapshot = WatchProgress.ToList(); }
+                catch { snapshot = new List<WatchProgressItem>(); }
+                foreach (var p in snapshot)
                 {
-                    string numKey = p.ContentId + "\n" + p.Season.Value + "|" + p.Episode.Value;
-                    if (!byNumber.ContainsKey(numKey)) byNumber[numKey] = p;
+                    if (p == null || string.IsNullOrWhiteSpace(p.ContentId)) continue;
+                    string key = p.ContentId + "\n" + (p.VideoId ?? string.Empty);
+                    if (!byVideo.ContainsKey(key)) byVideo[key] = p;
+                    if (p.Season.HasValue && p.Episode.HasValue)
+                    {
+                        string numKey = p.ContentId + "\n" + p.Season.Value + "|" + p.Episode.Value;
+                        if (!byNumber.ContainsKey(numKey)) byNumber[numKey] = p;
+                    }
                 }
+                _progressByNumberKey = byNumber;
+                _progressByContentVideo = byVideo;
             }
-            _progressByNumberKey = byNumber;
-            _progressByContentVideo = byVideo;
         }
 
         private void InvalidateProgressIndex()
         {
-            _progressByContentVideo = null;
-            _progressByNumberKey = null;
+            lock (_indexLock)
+            {
+                _progressByContentVideo = null;
+                _progressByNumberKey = null;
+            }
         }
 
         private void EnsureLibraryIndex()
         {
-            if (_libraryKeys != null) return;
-            var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var x in Library.ToList())
+            lock (_indexLock)
             {
-                if (x == null || string.IsNullOrWhiteSpace(x.Id)) continue;
-                keys.Add(x.Id + "\n" + (x.Type ?? string.Empty));
+                if (_libraryKeys != null) return;
+                var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                List<SavedLibraryItem> snapshot;
+                try { snapshot = Library.ToList(); }
+                catch { snapshot = new List<SavedLibraryItem>(); }
+                foreach (var x in snapshot)
+                {
+                    if (x == null || string.IsNullOrWhiteSpace(x.Id)) continue;
+                    keys.Add(x.Id + "\n" + (x.Type ?? string.Empty));
+                }
+                _libraryKeys = keys;
             }
-            _libraryKeys = keys;
         }
 
         private void InvalidateLibraryIndex()
         {
-            _libraryKeys = null;
+            lock (_indexLock)
+            {
+                _libraryKeys = null;
+            }
         }
 
         public WatchProgressItem GetProgressForEpisode(string contentId, string videoId)
         {
             if (string.IsNullOrWhiteSpace(contentId)) return null;
             EnsureProgressIndex();
-            return _progressByContentVideo.TryGetValue(contentId + "\n" + (videoId ?? string.Empty), out var item) ? item : null;
+            lock (_indexLock)
+            {
+                return _progressByContentVideo != null &&
+                       _progressByContentVideo.TryGetValue(contentId + "\n" + (videoId ?? string.Empty), out var item) ? item : null;
+            }
         }
 
         public WatchProgressItem GetProgressForEpisodeByNumber(string contentId, int season, int episode)
         {
             if (string.IsNullOrWhiteSpace(contentId)) return null;
             EnsureProgressIndex();
-            return _progressByNumberKey.TryGetValue(contentId + "\n" + season + "|" + episode, out var item) ? item : null;
+            lock (_indexLock)
+            {
+                return _progressByNumberKey != null &&
+                       _progressByNumberKey.TryGetValue(contentId + "\n" + season + "|" + episode, out var item) ? item : null;
+            }
         }
 
         public List<WatchProgressItem> GetContinueWatching()
         {
+            List<WatchProgressItem> snapshot;
+            try { snapshot = WatchProgress.ToList(); }
+            catch { snapshot = new List<WatchProgressItem>(); }
             // One entry per series: keep only the most recently watched
             // episode per content id instead of one card per episode.
-            return WatchProgress
+            return snapshot
                 .Where(p => !p.IsCompleted && p.PositionMs > 5000)
                 .OrderByDescending(p => p.LastWatchedUtc)
                 .GroupBy(p => p.ContentId, StringComparer.OrdinalIgnoreCase)
@@ -750,7 +801,10 @@ namespace NuvioXbox.Services
         {
             if (string.IsNullOrWhiteSpace(id)) return false;
             EnsureLibraryIndex();
-            return _libraryKeys.Contains(id + "\n" + (type ?? string.Empty));
+            lock (_indexLock)
+            {
+                return _libraryKeys != null && _libraryKeys.Contains(id + "\n" + (type ?? string.Empty));
+            }
         }
 
         public SavedLibraryItem GetLibraryItem(string id, string type)

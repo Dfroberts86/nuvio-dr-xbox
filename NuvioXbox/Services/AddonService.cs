@@ -61,6 +61,68 @@ namespace NuvioXbox.Services
             _catalogCache.Clear();
             _metaCache.Clear();
         }
+        private static Meta CloneMeta(Meta source)
+        {
+            if (source == null) return null;
+            return new Meta
+            {
+                Id = source.Id,
+                Type = source.Type,
+                Name = source.Name,
+                Poster = source.Poster,
+                Background = source.Background,
+                Logo = source.Logo,
+                Description = source.Description,
+                ReleaseInfo = source.ReleaseInfo,
+                Status = source.Status,
+                ImdbRating = source.ImdbRating,
+                ImdbId = source.ImdbId,
+                Genres = source.Genres != null ? new List<string>(source.Genres) : new List<string>(),
+                Runtime = source.Runtime,
+                Directors = source.Directors != null ? new List<string>(source.Directors) : new List<string>(),
+                Writers = source.Writers != null ? new List<string>(source.Writers) : new List<string>(),
+                Cast = source.Cast != null ? source.Cast.Select(c => c == null ? null : new MetaCastMember
+                {
+                    Name = c.Name,
+                    Character = c.Character,
+                    Photo = c.Photo
+                }).ToList() : new List<MetaCastMember>(),
+                Videos = source.Videos != null ? source.Videos.Select(v => v == null ? null : new VideoEpisode
+                {
+                    Id = v.Id,
+                    Title = v.Title,
+                    Released = v.Released,
+                    Thumbnail = v.Thumbnail,
+                    Season = v.Season,
+                    Episode = v.Episode,
+                    Overview = v.Overview,
+                    Runtime = v.Runtime,
+                    Available = v.Available,
+                    ProgressRatio = v.ProgressRatio,
+                    IsWatched = v.IsWatched,
+                    HideThumbnailAsSpoiler = v.HideThumbnailAsSpoiler
+                }).ToList() : new List<VideoEpisode>(),
+                Country = source.Country,
+                Language = source.Language,
+                AddonBaseUrl = source.AddonBaseUrl
+            };
+        }
+
+        private static string ProfileAddonKey()
+        {
+            try
+            {
+                var settings = SettingsService.Instance.Settings;
+                return SettingsService.Instance.ActiveProfileIndex + "|" +
+                    string.Join(",", SettingsService.Instance.Addons
+                        .Select(a => (a.Url ?? string.Empty) + (a.Enabled ? ":1" : ":0")));
+            }
+            catch
+            {
+                return "default";
+            }
+        }
+
 
         private AddonService()
         {
@@ -76,6 +138,7 @@ namespace NuvioXbox.Services
             // Never serve a cached addon response: an empty stream result
             // cached before an addon was reconfigured would stick around.
             _http.DefaultRequestHeaders.TryAddWithoutValidation("Cache-Control", "no-cache");
+            try { SettingsService.Instance.AddonsChanged += (_, _) => ClearResponseCaches(); } catch { }
         }
 
         public async Task<List<Addon>> GetInstalledAddonsAsync(bool forceRefresh = false, ConcurrentDictionary<string, string> errors = null)
@@ -392,7 +455,7 @@ namespace NuvioXbox.Services
                 foreach (var kv in extraArgs) cacheArgs[kv.Key] = kv.Value;
             }
             if (skip > 0 && !cacheArgs.ContainsKey("skip")) cacheArgs["skip"] = skip.ToString();
-            string cacheKey = addon.BaseUrl + "|" + catalog.Type + "|" + catalog.Id + "|" + skip + "|" +
+            string cacheKey = ProfileAddonKey() + "|" + addon.BaseUrl + "|" + catalog.Type + "|" + catalog.Id + "|" + skip + "|" +
                 string.Join("&", cacheArgs.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
                     .Select(kv => kv.Key + "=" + kv.Value));
 
@@ -463,7 +526,7 @@ namespace NuvioXbox.Services
 
             string url = BuildAddonUrl(addon.BaseUrl, path);
             string json;
-            await _catalogGate.WaitAsync().ConfigureAwait(false);
+            await _catalogGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
                 using (var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
@@ -531,13 +594,13 @@ namespace NuvioXbox.Services
         public async Task<Meta> GetMetaAsync(string type, string id, string preferredAddonBaseUrl = null, CancellationToken cancellationToken = default)
         {
             bool cancellable = cancellationToken.CanBeCanceled;
-            string cacheKey = type + "|" + id + "|" + (preferredAddonBaseUrl ?? string.Empty);
+            string cacheKey = ProfileAddonKey() + "|" + type + "|" + id + "|" + (preferredAddonBaseUrl ?? string.Empty);
             if (!cancellable)
             {
                 if (_metaCache.TryGetValue(cacheKey, out var hit) &&
                     (DateTime.UtcNow - hit.CachedAtUtc) < MetaCacheTtl)
                 {
-                    return hit.Meta;
+                    return CloneMeta(hit.Meta);
                 }
                 var lazy = _metaInFlight.GetOrAdd(cacheKey, _ => new Lazy<Task<Meta>>(
                     () => GetMetaCoreAsync(type, id, preferredAddonBaseUrl, CancellationToken.None),
@@ -547,8 +610,8 @@ namespace NuvioXbox.Services
                     var meta = await lazy.Value.ConfigureAwait(false);
                     bool expectEpisodes = string.Equals(type, "series", StringComparison.OrdinalIgnoreCase);
                     if (meta != null && (!expectEpisodes || meta.Videos.Count > 0))
-                        _metaCache[cacheKey] = new MetaCacheEntry { Meta = meta, CachedAtUtc = DateTime.UtcNow };
-                    return meta;
+                        _metaCache[cacheKey] = new MetaCacheEntry { Meta = CloneMeta(meta), CachedAtUtc = DateTime.UtcNow };
+                    return CloneMeta(meta);
                 }
                 finally
                 {
