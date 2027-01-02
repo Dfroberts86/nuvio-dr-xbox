@@ -13,7 +13,7 @@
 
             <!-- Full-bleed cinematic hero -->
             <Grid x:Name="HeroContainer" Height="520" Background="{StaticResource NuvioCardBrush}">
-                <Image x:Name="HeroBackdropImage" Stretch="UniformToFill" Opacity="0.86" />
+                <Image x:Name="HeroBackdropImage" Stretch="UniformToFill" Opacity="0.86" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
                 <Border IsHitTestVisible="False">
                     <Border.Background>
                         <LinearGradientBrush StartPoint="0,0.5" EndPoint="0.72,0.5">

@@ -20,7 +20,7 @@ public sealed class HomeView : UserControl
     private readonly TextBlock _status;
     private readonly TextBlock _addonNotice = Ui.Label("", 12, false, Ui.Subtle, maxLines: 2, trim: true);
     private bool _skeletonsShown;
-    private readonly Image _heroImage = new() { Stretch = Stretch.UniformToFill, Opacity = 0.86, IsHitTestVisible = false };
+    private readonly Image _heroImage = new() { Stretch = Stretch.UniformToFill, Opacity = 0.86, IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
     private readonly Image _heroLogo = new() { Stretch = Stretch.Uniform, MaxHeight = 112, HorizontalAlignment = HorizontalAlignment.Left, IsVisible = false, IsHitTestVisible = false };
     private readonly TextBlock _heroOverline = Ui.Label("FEATURED", 13, true, Brushes.White, wrap: false);
     private readonly TextBlock _heroMeta;
@@ -91,7 +91,9 @@ public sealed class HomeView : UserControl
         Grid.SetRow(heroInfo, 2);
         heroContent.Children.Add(heroInfo);
 
+        var heroBorderBg = new Border { Background = new SolidColorBrush(Color.Parse("#FF171717")), IsHitTestVisible = false };
         var heroGrid = new Grid { ClipToBounds = true };
+        heroGrid.Children.Add(heroBorderBg);
         heroGrid.Children.Add(_heroImage);
         heroGrid.Children.Add(new Border
         {
