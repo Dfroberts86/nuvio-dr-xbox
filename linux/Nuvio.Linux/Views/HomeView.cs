@@ -69,10 +69,12 @@ public sealed class HomeView : UserControl
         heroButtons.Children.Add(_refresh);
         heroInfo.Children.Add(heroButtons);
 
+        // Left inset clears the floating sidebar rail (16 margin + 58 collapsed /
+        // 196 expanded); the hero art itself bleeds to the window's left edge.
         var heroContent = new Grid
         {
             RowDefinitions = new RowDefinitions("Auto,*,Auto"),
-            Margin = new Thickness(44, 30, 44, 34)
+            Margin = new Thickness(92, 30, 44, 34)
         };
         _heroOverline.HorizontalAlignment = HorizontalAlignment.Left;
         Grid.SetRow(_heroOverline, 0);

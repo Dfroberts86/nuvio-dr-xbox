@@ -33,7 +33,7 @@
                     </Border.Background>
                 </Border>
 
-                <Grid Padding="44,30,44,34">
+                <Grid Padding="92,30,44,34">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />

@@ -24,7 +24,6 @@ public sealed class MainWindow : Window
     private Control _current;
     private bool _initialized;
 
-    private readonly ColumnDefinition _sidebarColumn = new(76, GridUnitType.Pixel);
     private readonly Border _railBorder;
     private readonly List<TextBlock> _railLabels = new();
     private readonly Dictionary<string, Button> _navButtons = new(StringComparer.OrdinalIgnoreCase);
@@ -67,6 +66,9 @@ public sealed class MainWindow : Window
 
         _railBorder = BuildRail(out _profileAvatar);
         Grid.SetColumn(_railBorder, 0);
+        _railBorder.HorizontalAlignment = HorizontalAlignment.Left;
+        _railBorder.VerticalAlignment = VerticalAlignment.Center;
+        _railBorder.Margin = new Thickness(16, 0, 0, 0);
 
         _hintText = Ui.Label("", 12, false, Ui.Subtle, wrap: false);
         _hintBorder = new Border
@@ -108,10 +110,14 @@ public sealed class MainWindow : Window
         Grid.SetColumn(mainGrid, 1);
 
         var root = new Grid { Background = Ui.Bg };
-        root.ColumnDefinitions.Add(_sidebarColumn);
+        // Overlay layout: content spans the full window width (so the Home
+        // hero art bleeds under the sidebar rail), and the floating rail is
+        // drawn on top. SidebarColumn reserves the rail's width so views can
+        // inset top/hero content past it when needed.
         root.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
-        root.Children.Add(_railBorder);
         root.Children.Add(mainGrid);
+        _railBorder.ZIndex = 40;
+        root.Children.Add(_railBorder);
         _rootGrid = root;
         Content = root;
 
@@ -306,12 +312,10 @@ public sealed class MainWindow : Window
         if (_fullscreen || _playerMode)
         {
             _railBorder.IsVisible = false;
-            _sidebarColumn.Width = new GridLength(0);
             return;
         }
         _railBorder.IsVisible = true;
         _railBorder.Width = _sidebarExpanded ? 196 : 58;
-        _sidebarColumn.Width = new GridLength(_sidebarExpanded ? 218 : 76);
         if (_brandImage != null)
         {
             _brandImage.Source = _sidebarExpanded ? AppAssets.Wordmark : AppAssets.Mark;
@@ -388,7 +392,6 @@ public sealed class MainWindow : Window
         {
             _fullscreen = false;
             _railBorder.IsVisible = false;
-            _sidebarColumn.Width = new GridLength(0);
             if (_hintBorder != null) _hintBorder.IsVisible = false;
             return;
         }
@@ -397,7 +400,6 @@ public sealed class MainWindow : Window
         {
             _fullscreen = true;
             _railBorder.IsVisible = false;
-            _sidebarColumn.Width = new GridLength(0);
         }
         else
         {
@@ -416,7 +418,6 @@ public sealed class MainWindow : Window
             _prePlayerWindowState = WindowState == WindowState.Minimized ? WindowState.Normal : WindowState;
             SetSidebarExpanded(false);
             _railBorder.IsVisible = false;
-            _sidebarColumn.Width = new GridLength(0);
             if (_hintBorder != null) _hintBorder.IsVisible = false;
             WindowState = WindowState.FullScreen;
             ApplyFullscreenChrome();

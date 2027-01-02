@@ -141,8 +141,17 @@ namespace NuvioXbox.Services
             try { SettingsService.Instance.AddonsChanged += (sender, args) => ClearResponseCaches(); } catch { }
         }
 
-        public async Task<List<Addon>> GetInstalledAddonsAsync(bool forceRefresh = false, ConcurrentDictionary<string, string> errors = null)
+        public Task<List<Addon>> GetInstalledAddonsAsync(bool forceRefresh = false, ConcurrentDictionary<string, string> errors = null)
         {
+            return GetInstalledAddonsAsync(forceRefresh, errors, CancellationToken.None);
+        }
+
+        public async Task<List<Addon>> GetInstalledAddonsAsync(
+            bool forceRefresh,
+            ConcurrentDictionary<string, string> errors,
+            CancellationToken cancellationToken)
+        {
+            if (forceRefresh) ClearResponseCaches();
             var configs = SettingsService.Instance.Addons.ToList();
             var tasks = configs.Select(async cfg =>
             {

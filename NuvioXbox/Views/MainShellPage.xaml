@@ -7,14 +7,17 @@
 
     <Grid>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition x:Name="SidebarColumn" Width="Auto" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
-        <!-- Compact Floating Left Sidebar Rail -->
+        <!-- Main Content Host (full window width; the hero bleeds under the rail) -->
+        <Frame x:Name="ContentFrame" Grid.Column="0" Navigated="ContentFrame_Navigated" />
+
+        <!-- Compact Floating Left Sidebar Rail (drawn on top of content) -->
         <Border
             x:Name="SidebarPanel"
             Grid.Column="0"
+            ZIndex="40"
             Width="44"
             VerticalAlignment="Center"
             Margin="24,0,0,0"
@@ -80,8 +83,5 @@
                 </Button>
             </StackPanel>
         </Border>
-
-        <!-- Main Content Host -->
-        <Frame x:Name="ContentFrame" Grid.Column="1" Navigated="ContentFrame_Navigated" />
     </Grid>
 </Page>
