@@ -53,8 +53,12 @@
                             <Button x:Name="HeroDetailsButton" Content="More Info" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="HeroDetailsButton_Click" />
                             <Button x:Name="RefreshHomeButton" Content="↻ Refresh" Style="{StaticResource NuvioSecondaryButtonStyle}" Click="RefreshHomeButton_Click" />
                         </StackPanel>
+                        <StackPanel x:Name="HeroDotsPanel" Orientation="Horizontal" Spacing="6" Margin="2,10,0,0" />
                     </StackPanel>
                 </Grid>
+
+                <Button x:Name="HeroPrevButton" Content="\u2039" FontSize="28" Width="48" Height="64" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,104,34" Visibility="Collapsed" Click="HeroPrev_Click" />
+                <Button x:Name="HeroNextButton" Content="\u203a" FontSize="28" Width="48" Height="64" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,52,34" Visibility="Collapsed" Click="HeroNext_Click" />
             </Grid>
 
             <!-- Scrolling content below hero -->

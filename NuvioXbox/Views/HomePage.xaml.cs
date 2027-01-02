@@ -16,6 +16,10 @@ namespace NuvioXbox.Views
     public sealed partial class HomePage : Page
     {
         private MetaPreview _heroItem;
+        private readonly List<MetaPreview> _heroSlides = new List<MetaPreview>();
+        private int _heroSlideIndex;
+        private DispatcherTimer _heroTimer;
+        private bool _heroPointerOver;
         private ObservableCollection<CatalogRow> _rows = new ObservableCollection<CatalogRow>();
         private ObservableCollection<CatalogRow> _displayRows;
         private int _rehydrateGeneration;
@@ -65,6 +69,11 @@ namespace NuvioXbox.Views
             if (DiagFlags.DisableHomeCache)
             {
                 this.NavigationCacheMode = Windows.UI.Xaml.Navigation.NavigationCacheMode.Disabled;
+            }
+            if (HeroContainer != null)
+            {
+                HeroContainer.PointerEntered += (s, e) => { _heroPointerOver = true; };
+                HeroContainer.PointerExited += (s, e) => { _heroPointerOver = false; };
             }
             SettingsService.Instance.AddonsChanged += OnAddonsChanged;
             SettingsService.Instance.ProgressChanged += OnProgressChanged;
@@ -205,6 +214,8 @@ namespace NuvioXbox.Views
         {
             base.OnNavigatedTo(e);
             _isActive = true;
+            EnsureHeroTimer();
+            _heroTimer?.Start();
             Services.P2PDiagnostics.Log(
                 $"[home] navigatedTo mode={e.NavigationMode} hasLoaded={_hasLoadedOnce} needsReload={_needsReload}");
             if (DiagFlags.SkipHomeContent)
@@ -480,6 +491,7 @@ namespace NuvioXbox.Views
         {
             CaptureFocusedKeys();
             _isActive = false;
+            _heroTimer?.Stop();
             base.OnNavigatedFrom(e);
 
             if (DiagFlags.KeepHomeVisualsOnLeave)
@@ -590,6 +602,7 @@ namespace NuvioXbox.Views
                 // the slowest catalog of the slowest addon. With a multi-row
                 // addon like Ultra MAX the all-or-nothing wait was seconds.
                 _rows = new ObservableCollection<CatalogRow>();
+                if (gen == _loadGeneration) { _heroSlides.Clear(); _heroSlideIndex = 0; }
                 if (_isActive)
                 {
                     CatalogRowsControl.ItemsSource = _rows;
@@ -669,17 +682,7 @@ namespace NuvioXbox.Views
                 _displayRows.Insert(Math.Min(insertAt, _displayRows.Count), row);
             LoadingPanel.Visibility = Visibility.Collapsed;
 
-            if (!heroState[0])
-            {
-                var heroCandidate = row.Items.FirstOrDefault(i =>
-                    !string.IsNullOrWhiteSpace(i.Background) || !string.IsNullOrWhiteSpace(i.Poster));
-                if (heroCandidate != null)
-                {
-                    heroState[0] = true;
-                    _heroItem = heroCandidate;
-                    if (_isActive) SetHero(heroCandidate);
-                }
-            }
+            CollectHeroSlides(row);
 
             if (!_isActive) return;
 
@@ -698,6 +701,84 @@ namespace NuvioXbox.Views
             catch
             {
                 return null;
+            }
+        }
+
+
+        private void CollectHeroSlides(CatalogRow row)
+        {
+            if (row?.Items == null || _heroSlides.Count >= 5) return;
+            foreach (var item in row.Items.Take(2))
+            {
+                if (_heroSlides.Count >= 5) break;
+                if (item == null) continue;
+                if (string.IsNullOrWhiteSpace(item.Background) && string.IsNullOrWhiteSpace(item.Poster)) continue;
+                if (_heroSlides.Any(h => string.Equals(h.Id, item.Id, StringComparison.OrdinalIgnoreCase))) continue;
+                _heroSlides.Add(item);
+            }
+            if (_heroSlides.Count > 0 && _heroSlideIndex == 0 && _heroItem == null && _isActive)
+            {
+                ShowSlide(0);
+            }
+            UpdateHeroDots();
+            UpdateHeroArrows();
+        }
+
+        private void EnsureHeroTimer()
+        {
+            if (_heroTimer != null) return;
+            _heroTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
+            _heroTimer.Tick += (s, e) =>
+            {
+                if (!_isActive || _heroPointerOver) return;
+                if (_heroSlides.Count > 1) ShowSlide(_heroSlideIndex + 1);
+            };
+        }
+
+        private void ShowSlide(int index)
+        {
+            if (_heroSlides.Count == 0) return;
+            int count = _heroSlides.Count;
+            _heroSlideIndex = ((index % count) + count) % count;
+            SetHero(_heroSlides[_heroSlideIndex]);
+            UpdateHeroDots();
+            UpdateHeroArrows();
+            EnsureHeroTimer();
+            _heroTimer.Stop();
+            if (_isActive) _heroTimer.Start();
+        }
+
+        private void HeroPrev_Click(object sender, RoutedEventArgs e) => ShowSlide(_heroSlideIndex - 1);
+        private void HeroNext_Click(object sender, RoutedEventArgs e) => ShowSlide(_heroSlideIndex + 1);
+
+        private void UpdateHeroArrows()
+        {
+            if (HeroPrevButton == null || HeroNextButton == null) return;
+            var vis = _heroSlides.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+            HeroPrevButton.Visibility = vis;
+            HeroNextButton.Visibility = vis;
+        }
+
+        private void UpdateHeroDots()
+        {
+            if (HeroDotsPanel == null) return;
+            HeroDotsPanel.Children.Clear();
+            if (_heroSlides.Count < 2) return;
+            for (int i = 0; i < _heroSlides.Count; i++)
+            {
+                int idx = i;
+                bool active = i == _heroSlideIndex;
+                var dot = new Button
+                {
+                    Content = active ? "\u25cf" : "\u25cb",
+                    FontSize = 10,
+                    Padding = new Windows.UI.Xaml.Thickness(8, 2, 8, 2),
+                    MinWidth = 0,
+                    MinHeight = 0
+                };
+                dot.Resources.Remove(typeof(Style));
+                dot.Click += (s, e) => ShowSlide(idx);
+                HeroDotsPanel.Children.Add(dot);
             }
         }
 

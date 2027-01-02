@@ -13,7 +13,7 @@ public sealed class HomeView : UserControl
 {
     private readonly MainWindow _shell;
     private readonly StackPanel _root = new() { Spacing = 0, Margin = new Thickness(0) };
-    private readonly StackPanel _body = new() { Spacing = 24, Margin = new Thickness(44, 22, 44, 44) };
+    private readonly StackPanel _body = new() { Spacing = 24, Margin = new Thickness(92, 22, 44, 44) };
     private readonly StackPanel _continueSection = new() { Spacing = 8, IsVisible = false };
     private readonly StackPanel _collectionPanel = new() { Spacing = 22 };
     private readonly StackPanel _catalogPanel = new() { Spacing = 22 };
@@ -32,6 +32,13 @@ public sealed class HomeView : UserControl
     private readonly Button _refresh;
     private MetaPreview _heroItem;
     private bool _loading;
+    private readonly List<MetaPreview> _heroSlides = new();
+    private int _heroSlideIndex;
+    private DispatcherTimer _heroTimer;
+    private readonly StackPanel _heroDots = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
+    private Button _heroPrevButton;
+    private Button _heroNextButton;
+    private bool _heroHover;
     private readonly Dictionary<int, CatalogRow> _pendingCatalogRows = new();
     private readonly List<int> _renderedCatalogIndexes = new();
     private int _catalogRenderLimit = 10;
@@ -68,6 +75,8 @@ public sealed class HomeView : UserControl
         heroButtons.Children.Add(_heroDetails);
         heroButtons.Children.Add(_refresh);
         heroInfo.Children.Add(heroButtons);
+        _heroDots.Margin = new Thickness(2, 10, 0, 0);
+        heroInfo.Children.Add(_heroDots);
 
         // Left inset clears the floating sidebar rail (16 margin + 58 collapsed /
         // 196 expanded); the hero art itself bleeds to the window's left edge.
@@ -116,6 +125,26 @@ public sealed class HomeView : UserControl
         });
         heroGrid.Children.Add(heroContent);
 
+        _heroPrevButton = Ui.Btn("\u2039", () => ShowSlide(_heroSlideIndex - 1), width: 40);
+        _heroPrevButton.HorizontalAlignment = HorizontalAlignment.Right;
+        _heroPrevButton.VerticalAlignment = VerticalAlignment.Bottom;
+        _heroPrevButton.Margin = new Thickness(0, 0, 104, 34);
+        _heroPrevButton.IsVisible = false;
+        _heroPrevButton.FontSize = 20;
+        _heroPrevButton.ZIndex = 20;
+        heroGrid.Children.Add(_heroPrevButton);
+
+        _heroNextButton = Ui.Btn("\u203a", () => ShowSlide(_heroSlideIndex + 1), width: 40);
+        _heroNextButton.HorizontalAlignment = HorizontalAlignment.Right;
+        _heroNextButton.VerticalAlignment = VerticalAlignment.Bottom;
+        _heroNextButton.Margin = new Thickness(0, 0, 52, 34);
+        _heroNextButton.IsVisible = false;
+        _heroNextButton.FontSize = 20;
+        _heroNextButton.ZIndex = 20;
+        heroGrid.Children.Add(_heroNextButton);
+        heroGrid.PointerEntered += (_, _) => { _heroHover = true; UpdateHeroArrows(); };
+        heroGrid.PointerExited += (_, _) => { _heroHover = false; UpdateHeroArrows(); };
+
         var heroBorder = new Border
         {
             Height = 500,
@@ -136,12 +165,15 @@ public sealed class HomeView : UserControl
         Loaded += (_, _) =>
         {
             SettingsService.Instance.ProgressChanged += OnProgressChanged;
+            EnsureHeroTimer();
+            _heroTimer?.Start();
             _ = LoadAsync(false);
         };
         Unloaded += (_, _) =>
         {
             SettingsService.Instance.ProgressChanged -= OnProgressChanged;
             CollectionService.Instance.CollectionsChanged -= OnCollectionsChanged;
+            _heroTimer?.Stop();
         };
         CollectionService.Instance.CollectionsChanged += OnCollectionsChanged;
     }
@@ -371,6 +403,8 @@ public sealed class HomeView : UserControl
             // slowest catalog/addon. Show skeleton rows while the first rows load.
             Ui.Clear(_catalogPanel);
             _pendingCatalogRows.Clear();
+            _heroSlides.Clear();
+            _heroSlideIndex = 0;
             _renderedCatalogIndexes.Clear();
             _catalogRenderLimit = 10;
             _showMoreCatalogButton = null;
@@ -465,17 +499,7 @@ public sealed class HomeView : UserControl
             _skeletonsShown = false;
         }
 
-        if (!heroState[0])
-        {
-            var hero = row.Items.FirstOrDefault(i =>
-                !string.IsNullOrWhiteSpace(i.Background) || !string.IsNullOrWhiteSpace(i.Poster));
-            if (hero != null)
-            {
-                heroState[0] = true;
-                SetHero(hero);
-            }
-        }
-
+        CollectHeroSlides(row);
         _pendingCatalogRows[index] = row;
         PromoteCatalogRows(shownIndexes);
     }
@@ -553,6 +577,76 @@ public sealed class HomeView : UserControl
         {
             _catalogPanel.Children.Remove(_showMoreCatalogButton);
             _showMoreCatalogButton = null;
+        }
+    }
+
+
+    private void CollectHeroSlides(CatalogRow row)
+    {
+        if (row?.Items == null || _heroSlides.Count >= 5) return;
+        foreach (var item in row.Items.Take(2))
+        {
+            if (_heroSlides.Count >= 5) break;
+            if (item == null) continue;
+            if (string.IsNullOrWhiteSpace(item.Background) && string.IsNullOrWhiteSpace(item.Poster)) continue;
+            if (_heroSlides.Any(h => string.Equals(h.Id, item.Id, StringComparison.OrdinalIgnoreCase))) continue;
+            _heroSlides.Add(item);
+        }
+        if (_heroSlides.Count > 0 && _heroSlideIndex == 0 && _heroItem == null)
+        {
+            ShowSlide(0);
+        }
+        UpdateHeroDots();
+    }
+
+    private void EnsureHeroTimer()
+    {
+        if (_heroTimer != null) return;
+        _heroTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
+        _heroTimer.Tick += (_, _) =>
+        {
+            if (_heroHover) return;
+            if (_heroSlides.Count > 1) ShowSlide(_heroSlideIndex + 1);
+        };
+    }
+
+    private void ShowSlide(int index)
+    {
+        if (_heroSlides.Count == 0) return;
+        int count = _heroSlides.Count;
+        _heroSlideIndex = ((index % count) + count) % count;
+        SetHero(_heroSlides[_heroSlideIndex]);
+        UpdateHeroDots();
+        UpdateHeroArrows();
+        RestartHeroTimer();
+    }
+
+    private void RestartHeroTimer()
+    {
+        EnsureHeroTimer();
+        _heroTimer?.Stop();
+        _heroTimer?.Start();
+    }
+
+    private void UpdateHeroArrows()
+    {
+        bool show = _heroSlides.Count > 1 && _heroHover;
+        if (_heroPrevButton != null) _heroPrevButton.IsVisible = show;
+        if (_heroNextButton != null) _heroNextButton.IsVisible = show;
+    }
+
+    private void UpdateHeroDots()
+    {
+        Ui.Clear(_heroDots);
+        if (_heroSlides.Count < 2) return;
+        for (int i = 0; i < _heroSlides.Count; i++)
+        {
+            int idx = i;
+            bool active = i == _heroSlideIndex;
+            var dot = Ui.Btn(active ? "\u25cf" : "\u25cb", () => ShowSlide(idx), width: 28);
+            dot.FontSize = 10;
+            dot.Padding = new Thickness(4, 1);
+            _heroDots.Children.Add(dot);
         }
     }
 
