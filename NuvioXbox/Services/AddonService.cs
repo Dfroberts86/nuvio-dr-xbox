@@ -138,7 +138,7 @@ namespace NuvioXbox.Services
             // Never serve a cached addon response: an empty stream result
             // cached before an addon was reconfigured would stick around.
             _http.DefaultRequestHeaders.TryAddWithoutValidation("Cache-Control", "no-cache");
-            try { SettingsService.Instance.AddonsChanged += (_, _) => ClearResponseCaches(); } catch { }
+            try { SettingsService.Instance.AddonsChanged += (sender, args) => ClearResponseCaches(); } catch { }
         }
 
         public async Task<List<Addon>> GetInstalledAddonsAsync(bool forceRefresh = false, ConcurrentDictionary<string, string> errors = null)
