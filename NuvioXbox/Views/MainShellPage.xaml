@@ -17,7 +17,7 @@
         <Border
             x:Name="SidebarPanel"
             Grid.Column="0"
-            ZIndex="40"
+            Canvas.ZIndex="40"
             Width="44"
             VerticalAlignment="Center"
             Margin="24,0,0,0"
